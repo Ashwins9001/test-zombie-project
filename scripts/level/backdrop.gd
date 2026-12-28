@@ -14,6 +14,14 @@ extends Node3D
 ##   "refinery" - chimney stacks with burning gas flares lighting the clouds orange
 ##   "hospital" - Mercy General's tower with a red cross and a blinking helipad light
 ##   "fleet"    - the quarantine fleet's lights in the sky over the sea
+##   "ferris"   - the Brightwater pier's Ferris wheel (Blender model), slowly turning
+##   "smoke"    - columns of black smoke rising from fires across the city
+##   "dunes"    - rolling dunes and flat-topped mesas ringing the desert
+##   "carrier"  - the crashed evacuation carrier, broken in two on the dunes (Blender model)
+##   "cathedral"- a gothic cathedral with twin spires and lit windows (Blender model)
+##
+## By day (chapter "daylight") the skyline uses pale concrete and glass
+## instead of dark towers, and the windows aren't lit.
 
 const Mat = preload("res://scripts/fx/materials.gd")
 const Fx = preload("res://scripts/fx/fx.gd")
@@ -21,6 +29,8 @@ const Fx = preload("res://scripts/fx/fx.gd")
 var _blinkers: Array = []
 var _pulse: Array = [] # [material, base energy]
 var _t := 0.0
+var _spin: Array = [] # [node, radians per second]
+var _day := false
 
 
 func build(chapter: Dictionary, bounds: AABB) -> void:
@@ -30,6 +40,7 @@ func build(chapter: Dictionary, bounds: AABB) -> void:
 	var center := bounds.get_center()
 	center.y = 0.0
 	var radius := maxf(bounds.size.x, bounds.size.z) * 0.5 + 40.0
+	_day = chapter.get("daylight", false)
 	var kinds: Array = chapter.get("backdrop", ["skyline"])
 	if "skyline" in kinds or kinds.is_empty():
 		_skyline(rng, center, radius)
@@ -47,10 +58,24 @@ func build(chapter: Dictionary, bounds: AABB) -> void:
 				_hospital(p)
 			"fleet":
 				_fleet(center, radius, rng)
+			"ferris":
+				_ferris(chapter, center, radius)
+			"smoke":
+				_smoke(center, radius, rng)
+			"dunes":
+				_dunes(center, radius, rng)
+			"carrier":
+				_model("carrier.glb", p, -a + PI * 0.5 + 0.4, 1.0)
+				_light(p + Vector3(0, 20, 0), Color(1.0, 0.55, 0.25), 6.0, 90.0)
+				Fx.fire(self, p + Vector3(8, 6, 0), 3.0).scale = Vector3.ONE * 4.0
+			"cathedral":
+				_model("cathedral.glb", p, -a + PI * 0.5, 1.0)
 
 
 func _process(delta: float) -> void:
 	_t += delta
+	for s in _spin:
+		(s[0] as Node3D).rotate_object_local(Vector3.RIGHT, float(s[1]) * delta) # the axle runs along local x
 	for b in _blinkers:
 		b.visible = fmod(_t + float(b.get_meta("offset")), 1.6) < 0.25
 	for p in _pulse:
@@ -85,6 +110,9 @@ func _skyline(rng: RandomNumberGenerator, center: Vector3, radius: float) -> voi
 			add_child(beacon)
 			_blinkers.append(beacon)
 	var box := BoxMesh.new()
+	if _day:
+		_mm(towers, box, Mat.curtain_wall(Color(0.62, 0.7, 0.78)))
+		return
 	_mm(towers, box, Mat.surface("concrete_wall_008", 8.0, Color(0.16, 0.17, 0.19)))
 	var win := QuadMesh.new()
 	win.size = Vector2(1.6, 1.2)
@@ -235,3 +263,111 @@ func _fleet(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
 			add_child(l)
 			if k % 2 == 1:
 				_blinkers.append(l)
+
+
+## One mesh from a Blender landmark glb (assets/models), placed whole.
+func _model(file: String, p: Vector3, yaw: float, scl: float) -> Node3D:
+	var path := "res://assets/models/" + file
+	if not ResourceLoader.exists(path):
+		return null
+	var n: Node3D = (load(path) as PackedScene).instantiate()
+	n.position = p
+	n.rotation.y = yaw
+	n.scale = Vector3.ONE * scl
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(n)
+	return n
+
+
+## The pier's Ferris wheel. It stands out at sea past the end of the route
+## (the pier the chapter ends on), so it's in view down the whole boardwalk.
+func _ferris(chapter: Dictionary, center: Vector3, radius: float) -> void:
+	var p := center + Vector3(-radius - 30.0, 0, 0)
+	var n := _model("ferris.glb", p, PI * 0.5, 1.0)
+	if n == null:
+		return
+	var wheel := n.find_child("FerrisWheel", true, false) as Node3D
+	if wheel:
+		_spin.append([wheel, 0.05])
+
+
+## Black smoke columns: tall stretched particle plumes, leaning with the wind.
+func _smoke(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
+	for i in 5:
+		var a := rng.randf() * TAU
+		var p := center + Vector3(cos(a), 0, sin(a)) * (radius + rng.randf_range(20.0, 120.0))
+		var pt := CPUParticles3D.new()
+		pt.amount = 40
+		pt.lifetime = 14.0
+		pt.preprocess = 14.0
+		pt.position = p
+		pt.direction = Vector3(0.25, 1, 0)
+		pt.spread = 8.0
+		pt.gravity = Vector3(0.6, 0, 0.2)
+		pt.initial_velocity_min = 5.0
+		pt.initial_velocity_max = 7.0
+		pt.scale_amount_min = 0.8 # particle scale multiplies the 10 m quad below
+		pt.scale_amount_max = 1.4
+		var curve := Curve.new()
+		curve.add_point(Vector2(0, 0.4))
+		curve.add_point(Vector2(1, 2.6))
+		pt.scale_amount_curve = curve
+		var q := QuadMesh.new()
+		q.size = Vector2.ONE * 10.0
+		var m := StandardMaterial3D.new()
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.vertex_color_use_as_albedo = true
+		m.albedo_texture = _puff()
+		q.material = m
+		pt.mesh = q
+		var g := Gradient.new()
+		g.set_color(0, Color(0.05, 0.045, 0.04, 0.0))
+		g.add_point(0.1, Color(0.08, 0.07, 0.06, 0.85))
+		g.set_color(g.get_point_count() - 1, Color(0.25, 0.23, 0.22, 0.0))
+		pt.color_ramp = g
+		add_child(pt)
+		var glow := Fx.fire(self, p, 3.0)
+		glow.scale = Vector3.ONE * 4.0
+
+
+func _puff() -> Texture2D:
+	var img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+	for y in 32:
+		for x in 32:
+			var d := Vector2(x - 15.5, y - 15.5).length() / 15.5
+			img.set_pixel(x, y, Color(1, 1, 1, clampf(1.0 - d, 0.0, 1.0) ** 1.5))
+	return ImageTexture.create_from_image(img)
+
+
+## The desert around Glass Flats: long sand dunes (flattened spheres in the
+## sand texture) and sandstone mesas with flat tops, from near to far.
+func _dunes(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
+	var sand := Mat.surface("sand_01", 30.0, Color(1.0, 0.9, 0.75))
+	var stone := Mat.surface("sandstone_brick_wall_01", 20.0, Color(0.85, 0.62, 0.45))
+	var dunes: Array = []
+	for i in 40:
+		var a := TAU * i / 40.0 + rng.randf_range(-0.05, 0.05)
+		var d := radius + rng.randf_range(15.0, 90.0)
+		var p := center + Vector3(cos(a), -rng.randf_range(2.0, 6.0), sin(a)) * Vector3(d, 1.0, d)
+		var w := rng.randf_range(40.0, 90.0)
+		dunes.append(Transform3D(Basis(Vector3.UP, -a + rng.randf_range(-0.4, 0.4)).scaled(Vector3(w, rng.randf_range(8.0, 22.0), w * 0.45)), p))
+	var sph := SphereMesh.new()
+	sph.radial_segments = 24
+	sph.rings = 10
+	_mm(dunes, sph, sand)
+	var mesas: Array = []
+	for i in 9:
+		var a := rng.randf() * TAU
+		var d := radius + rng.randf_range(160.0, 300.0)
+		var w := rng.randf_range(40.0, 110.0)
+		var h := rng.randf_range(30.0, 70.0)
+		mesas.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(w, h, w * rng.randf_range(0.5, 0.9))), center + Vector3(cos(a) * d, h * 0.5 - 1.0, sin(a) * d)))
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.42
+	cyl.bottom_radius = 0.5
+	cyl.height = 1.0
+	cyl.radial_segments = 9
+	_mm(mesas, cyl, stone)

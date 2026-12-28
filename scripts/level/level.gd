@@ -104,8 +104,23 @@ var _holdout_wave_t := 0.0
 var _lightning_t := 12.0
 var _flash := 0.0
 var _moon_energy := 0.3
-var stair_door_open := false # Kestrel Tower: the door between the roof and the stairwell
-var _lurkers: Array = [] # Kestrel Tower: infected loitering behind that door
+var daylight := false # a daytime chapter (beach, desert): sun instead of moon
+var _ambient := AMBIENT
+var _exposure := EXPOSURE
+var _fog_base := 0.012
+var _vfog_base := 0.02
+var _smog: FogVolume
+var _ink: MeshInstance3D
+var thermal_on := false # local: the infrared sight (Y)
+var thermal_battery := 1.0
+var _thermal_k := 0.0
+var _thermal_mat: ShaderMaterial
+var _creep_t := 25.0
+var _static_player: AudioStreamPlayer
+var _static_t := 0.0
+var _static_k := 0.0
+var stair_door_open := false # Mercy General: the door between the roof and the stairwell
+var _lurkers: Array = [] # Mercy General: infected loitering behind that door
 var _lurk_t := 0.0
 
 
@@ -138,6 +153,7 @@ func _ready() -> void:
 		heli = HeliScript.new()
 		heli.setup(self, info["heli_pad"], info["heli_yaw"], info["pad_b"])
 		add_child(heli)
+		_build_rescue_survivors()
 		if Game.cmd.has("autoheli") and multiplayer.is_server(): # dev flag: the host takes the stick and an autopilot flies
 			get_tree().create_timer(4.0).timeout.connect(func():
 				heli.autopilot = true
@@ -223,6 +239,18 @@ func _warmup() -> void:
 
 
 func _dev_screenshot() -> void:
+	# --shot_at=D: first move the local player D metres along the route
+	# (facing along it; --shot_turn=R adds R radians of yaw), wait a moment
+	# for the view to settle, then take the shot.
+	if Game.cmd.has("shot_at") and not has_meta("shot_moved") and local_player:
+		set_meta("shot_moved", true)
+		var d := float(Game.cmd["shot_at"])
+		var p := Builder.point_at(path, d)
+		var ahead := Builder.point_at(path, d + 3.0)
+		local_player.global_position = p + Vector3.UP * 0.2
+		local_player.rotation.y = atan2(p.x - ahead.x, p.z - ahead.z) + float(Game.cmd.get("shot_turn", 0.0))
+		get_tree().create_timer(1.5).timeout.connect(_dev_screenshot)
+		return
 	var img := get_viewport().get_texture().get_image()
 	img.save_png(String(Game.cmd["shot"]))
 	print("[Level] screenshot saved")
@@ -240,10 +268,11 @@ func _container(n: String) -> Node3D:
 # ---------------------------------------------------------------- environment
 
 func _build_environment() -> void:
+	daylight = chapter.get("daylight", false)
 	env = Environment.new()
 	var sky_mat := PanoramaSkyMaterial.new()
-	sky_mat.panorama = load("res://assets/textures/night_sky.hdr")
-	sky_mat.energy_multiplier = float(chapter.get("sky_energy", 0.45)) * 1.6
+	sky_mat.panorama = load("res://assets/textures/%s" % chapter.get("sky", "night_sky.hdr"))
+	sky_mat.energy_multiplier = float(chapter.get("sky_energy", 0.45)) * (1.0 if daylight else 1.6)
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	env.sky = sky
@@ -252,50 +281,56 @@ func _build_environment() -> void:
 	# Ambient = the soft fill light that reaches everything, even in shadow.
 	# A night sky is nearly black, so most of the fill comes from a cool
 	# blue-grey colour instead: dark and moody, but you can see shapes.
-	env.ambient_light_energy = AMBIENT
-	env.ambient_light_sky_contribution = 0.25
+	# By day the bright sky itself lights the scene.
+	_ambient = AMBIENT if not daylight else 0.9
+	env.ambient_light_energy = _ambient
+	env.ambient_light_sky_contribution = 0.25 if not daylight else 0.85
 	env.ambient_light_color = (chapter.get("ambient_color", Color(0.27, 0.3, 0.38)) as Color).lightened(0.3)
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = EXPOSURE
+	_exposure = EXPOSURE if not daylight else 0.95
+	env.tonemap_exposure = _exposure
 	env.ssao_enabled = true
 	env.ssao_radius = 1.2
 	env.ssao_intensity = 2.0
 	env.ssr_enabled = true # wet street reflections
 	env.ssr_max_steps = 48
 	env.glow_enabled = true
-	env.glow_intensity = 0.7
+	env.glow_intensity = 0.7 if not daylight else 0.45
 	env.glow_bloom = 0.05
 	var fog_color: Color = chapter["fog_color"]
 	env.fog_enabled = true
-	env.fog_light_color = fog_color.lightened(0.12)
-	env.fog_density = 0.012
-	env.fog_sky_affect = 0.85
+	env.fog_light_color = fog_color.lightened(0.12) if not daylight else fog_color
+	_fog_base = 0.012 if not daylight else 0.0035
+	env.fog_density = _fog_base
+	env.fog_sky_affect = 0.85 if not daylight else 0.25
 	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = float(chapter["fog_density"]) * 0.55
+	_vfog_base = float(chapter["fog_density"]) * 0.55
+	env.volumetric_fog_density = _vfog_base
 	# By default volumetric fog ignores ambient light, which makes it a black,
 	# light-swallowing haze: let the ambient light brighten it instead.
-	env.volumetric_fog_ambient_inject = 0.8
-	env.volumetric_fog_albedo = Color(0.7, 0.72, 0.78)
+	env.volumetric_fog_ambient_inject = 0.8 if not daylight else 0.4
+	env.volumetric_fog_albedo = Color(0.7, 0.72, 0.78) if not daylight else fog_color
 	# A faint glow in the fog, so buildings show up as dark shapes against it.
-	env.volumetric_fog_emission = fog_color * 0.6 + Color(0.018, 0.022, 0.032)
+	env.volumetric_fog_emission = fog_color * 0.6 + Color(0.018, 0.022, 0.032) if not daylight else Color.BLACK
 	env.volumetric_fog_anisotropy = 0.6
-	env.volumetric_fog_length = 70.0
+	env.volumetric_fog_length = 70.0 if not daylight else 120.0
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.1
-	env.adjustment_saturation = 0.78
+	env.adjustment_contrast = 1.1 if not daylight else 1.06
+	env.adjustment_saturation = 0.78 if not daylight else 0.95
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 
+	# The moon (or by day the sun): the one shadow-casting light over the map.
 	moon = DirectionalLight3D.new()
 	moon.light_color = chapter.get("moon_color", Color(0.55, 0.62, 0.85))
-	_moon_energy = float(chapter.get("moon_energy", 0.3)) * 1.8
+	_moon_energy = float(chapter.get("moon_energy", 0.3)) * (1.8 if not daylight else 1.0)
 	moon.light_energy = _moon_energy
 	moon.shadow_enabled = true
-	moon.directional_shadow_max_distance = 60.0
+	moon.directional_shadow_max_distance = 60.0 if not daylight else 110.0
 	moon.light_volumetric_fog_energy = 0.4
-	moon.rotation_degrees = Vector3(-38, 35, 0)
+	moon.rotation_degrees = Vector3(-38, 35, 0) if not daylight else Vector3(-52, -28, 0)
 	add_child(moon)
 
 
@@ -306,15 +341,21 @@ func _apply_graphics() -> void:
 	env.ssao_enabled = s["ssao"]
 	env.ssr_enabled = s["reflections"]
 	env.volumetric_fog_enabled = s["volumetric_fog"]
-	env.tonemap_exposure = EXPOSURE * float(s.get("brightness", 1.0))
+	env.tonemap_exposure = _exposure * float(s.get("brightness", 1.0))
 	env.ssil_enabled = s.get("ssil", true)
-	env.fog_density = 0.012 if s["volumetric_fog"] else 0.022 # plain fog keeps the mood when volumetrics are off
+	_fog_base = (0.012 if s["volumetric_fog"] else 0.022) if not daylight else 0.0035 # plain fog keeps the mood when volumetrics are off
+	env.fog_density = _fog_base
+	if _smog:
+		_smog.visible = s["volumetric_fog"] and s.get("smog", true)
+	if _ink:
+		_ink.visible = s.get("ink", true)
 	moon.shadow_enabled = s["shadows"]
 	_set_shadows(nav_region, s["shadows"])
 	if post_material:
 		post_material.set_shader_parameter("grain", 0.055 if s["film_fx"] else 0.0)
 		post_material.set_shader_parameter("vignette", 0.55 if s["film_fx"] else 0.25)
 		post_material.set_shader_parameter("aberration", 0.0012 if s["film_fx"] else 0.0)
+		post_material.set_shader_parameter("lofi", (0.22 if daylight else 0.38) if s.get("lofi", true) else 0.0)
 
 
 func _set_shadows(node: Node, on: bool) -> void:
@@ -337,11 +378,315 @@ func _add_post_fx() -> void:
 	post_material.shader = load("res://shaders/post_process.gdshader")
 	rect.material = post_material
 	layer.add_child(rect)
+	post_material.set_shader_parameter("daylight", 1.0 if daylight else 0.0)
+	post_material.set_shader_parameter("heat", float(chapter.get("heat_haze", 0.0)))
+	post_material.set_shader_parameter("paint", 0.6 if not daylight else 0.45)
+	if chapter.has("shadow_tint"):
+		post_material.set_shader_parameter("shadow_tint", chapter["shadow_tint"])
+	if chapter.has("highlight_tint"):
+		post_material.set_shader_parameter("highlight_tint", chapter["highlight_tint"])
+	elif daylight:
+		post_material.set_shader_parameter("shadow_tint", Vector3(0.88, 0.95, 1.08))
+		post_material.set_shader_parameter("highlight_tint", Vector3(1.06, 1.0, 0.9))
+	_add_ink()
+	_add_smog()
+
+
+## Ink outlines (shaders/ink_outline.gdshader) on a screen-covering quad. Its
+## vertex shader places it on the screen itself, so it doesn't matter where
+## the node is - it just must never be culled (huge custom AABB).
+func _add_ink() -> void:
+	_ink = MeshInstance3D.new()
+	_ink.name = "InkOutlines"
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2, 2)
+	_ink.mesh = quad
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/ink_outline.gdshader")
+	m.render_priority = -100 # before every other transparent thing
+	if daylight:
+		m.set_shader_parameter("ink_color", Color(0.09, 0.07, 0.06))
+		m.set_shader_parameter("strength", 0.7)
+		m.set_shader_parameter("fade_end", 80.0)
+	_ink.material_override = m
+	_ink.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ink.custom_aabb = AABB(Vector3(-1e5, -1e5, -1e5), Vector3(2e5, 2e5, 2e5))
+	_ink.extra_cull_margin = 16384.0
+	add_child(_ink)
+
+
+## Smog: one big FogVolume over the map running shaders/smog.gdshader.
+## Chapter keys: "smog" (density, 0 = none), "smog_height", "smog_color".
+func _add_smog() -> void:
+	var amount := float(chapter.get("smog", 0.0))
+	if amount <= 0.0:
+		return
+	var b: AABB = info["bounds"]
+	var h := float(chapter.get("smog_height", 4.0))
+	_smog = FogVolume.new()
+	_smog.name = "Smog"
+	_smog.shape = RenderingServer.FOG_VOLUME_SHAPE_BOX
+	_smog.size = Vector3(b.size.x, h + 4.0, b.size.z)
+	_smog.position = Vector3(b.get_center().x, (h + 4.0) * 0.5 - 1.5, b.get_center().z)
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/smog.gdshader")
+	var tex := NoiseTexture3D.new()
+	tex.width = 64
+	tex.height = 64
+	tex.depth = 64
+	tex.seamless = true
+	var noise := FastNoiseLite.new()
+	noise.frequency = 0.06
+	noise.fractal_octaves = 3
+	tex.noise = noise
+	m.set_shader_parameter("noise_tex", tex)
+	m.set_shader_parameter("density", amount)
+	m.set_shader_parameter("height", h)
+	m.set_shader_parameter("albedo", chapter.get("smog_color", Color(0.6, 0.55, 0.46)))
+	if not daylight:
+		m.set_shader_parameter("emission", (chapter["fog_color"] as Color) * 0.25)
+	_smog.material = m
+	add_child(_smog)
+
+
+# ---------------------------------------------------------------- infrared sight
+
+## Local: Y toggles the thermal sight. It runs on a battery (about 16 s of
+## use, recharging in 10 s when off). While it's on, the post-process maps the
+## picture to a heat palette, fog and smog thin out (thermal sees through
+## haze), and every enemy and teammate wears the glowing overlay.
+func toggle_thermal() -> void:
+	if not thermal_on and thermal_battery < 0.15:
+		hud.show_center("IR BATTERY LOW", 1.0)
+		return
+	thermal_on = not thermal_on
+	Sfx.play_ui("ads", 2.0)
+	Sfx.play_ui("blink", -14.0)
+	_apply_thermal_all()
+
+
+func _tick_thermal(delta: float) -> void:
+	if thermal_on:
+		thermal_battery -= delta / 16.0
+		if thermal_battery <= 0.0:
+			thermal_battery = 0.0
+			thermal_on = false
+			hud.show_center("IR BATTERY DEPLETED", 1.2)
+			_apply_thermal_all()
+	else:
+		thermal_battery = minf(1.0, thermal_battery + delta / 10.0)
+	var want := 1.0 if thermal_on else 0.0
+	if absf(_thermal_k - want) < 0.001:
+		return
+	_thermal_k = move_toward(_thermal_k, want, delta * 5.0)
+	post_material.set_shader_parameter("thermal", _thermal_k)
+	env.volumetric_fog_density = _vfog_base * (1.0 - 0.8 * _thermal_k)
+	env.fog_density = _fog_base * (1.0 - 0.7 * _thermal_k)
+	if _smog:
+		(_smog.material as ShaderMaterial).set_shader_parameter("density", float(chapter.get("smog", 0.0)) * (1.0 - 0.85 * _thermal_k))
+
+
+func _apply_thermal_all() -> void:
+	for z in get_tree().get_nodes_in_group("zombies"):
+		apply_thermal(z)
+	for p in get_players():
+		if p != local_player:
+			apply_thermal(p)
+	for n in get_tree().get_nodes_in_group("thermal"):
+		apply_thermal(n)
+	var crowd := get_node_or_null("CrowdLOD") as GeometryInstance3D
+	if crowd:
+		crowd.material_overlay = _thermal_overlay() if thermal_on else null
+
+
+## Give (or remove) the heat overlay on everything drawn under `node`.
+func apply_thermal(node: Node) -> void:
+	_set_overlay(node, _thermal_overlay() if thermal_on else null)
+
+
+func _set_overlay(node: Node, mat: Material) -> void:
+	if node is GeometryInstance3D and not node is GPUParticles3D and not node is CPUParticles3D:
+		(node as GeometryInstance3D).material_overlay = mat
+	for c in node.get_children():
+		_set_overlay(c, mat)
+
+
+func _thermal_overlay() -> ShaderMaterial:
+	if _thermal_mat == null:
+		_thermal_mat = ShaderMaterial.new()
+		_thermal_mat.shader = load("res://shaders/thermal.gdshader")
+	return _thermal_mat
+
+
+# ---------------------------------------------------------------- creeping dread
+
+## Local, cosmetic: the horror soundscape.
+##  - Pocket radio: static that crackles louder (and tears the picture a
+##    little) the closer the nearest enemy is - you hear them before you see
+##    them in the smog.
+##  - Every 18-40 s something happens somewhere out of sight: a knock behind
+##    a wall, a groan of metal, a music box, a scream far down the street.
+func _tick_creep(delta: float) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	if _static_player == null:
+		_static_player = Sfx.make_loop_player("static_loop", -60.0)
+		add_child(_static_player)
+	_static_t -= delta
+	if _static_t <= 0.0:
+		_static_t = 0.25
+		var nearest := INF
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if not z.is_dead():
+				nearest = minf(nearest, z.global_position.distance_to(cam.global_position))
+		var want := 1.0 - smoothstep(5.0, 26.0, nearest)
+		if cinematic or (local_player != null and is_instance_valid(local_player) and local_player.piloting):
+			want = 0.0
+		_static_k = want
+	var k := _static_player.get_meta("k", 0.0) as float
+	k = move_toward(k, _static_k, delta * 1.5)
+	_static_player.set_meta("k", k)
+	_static_player.volume_db = lerpf(-60.0, -15.0, k) if k > 0.01 else -80.0
+	if post_material:
+		post_material.set_shader_parameter("interference", k * (0.55 if Game.settings["film_fx"] else 0.0))
+	if _motes:
+		_motes.global_position = cam.global_position
+	_tick_glimpse(delta, cam)
+	_creep_t -= delta
+	if _creep_t <= 0.0 and not cinematic:
+		_creep_t = randf_range(18.0, 40.0) if not daylight else randf_range(30.0, 60.0)
+		var pool := ["knock", "creak", "music_box", "distant_scream", "whisper", "creak", "distant_scream"]
+		if daylight:
+			pool = ["distant_scream", "swarm_roar", "distant_scream"]
+		var dir := Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized()
+		var pos := cam.global_position + dir * randf_range(14.0, 30.0) + Vector3.UP * 2.0
+		Sfx.play_3d(pool.pick_random(), pos, -2.0, 0.1, 70.0)
+
+
+## Drifting motes that hang around the camera: grey ash by night, warm dust
+## by day, with a few glowing teal Bloom spores mixed in. One particle system
+## re-centred on the camera every frame; the particles live in world space,
+## so they drift past as you move instead of travelling with you.
+var _motes: CPUParticles3D
+var _glimpse: Node3D
+var _glimpse_t := 25.0
+var _glimpse_life := 0.0
+
+
+func _add_motes() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	_motes = CPUParticles3D.new()
+	_motes.amount = 220
+	_motes.lifetime = 9.0
+	_motes.preprocess = 9.0
+	_motes.local_coords = false
+	_motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_motes.emission_box_extents = Vector3(16, 6, 16)
+	_motes.direction = Vector3(0.4, -0.2, 0.1)
+	_motes.spread = 60.0
+	_motes.gravity = Vector3(0.15, -0.05, 0.05)
+	_motes.initial_velocity_min = 0.1
+	_motes.initial_velocity_max = 0.5
+	_motes.scale_amount_min = 0.5
+	_motes.scale_amount_max = 1.4
+	var q := QuadMesh.new()
+	q.size = Vector2.ONE * 0.03 # the dot size (particle scale varies it 0.5-1.4x)
+	var m := StandardMaterial3D.new()
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.vertex_color_use_as_albedo = true
+	# A soft round dot, faded out within 2.5 m of the camera so nothing
+	# drifts right across the lens as a big blob.
+	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	for y in 16:
+		for x in 16:
+			var r := Vector2(x - 7.5, y - 7.5).length() / 7.5
+			img.set_pixel(x, y, Color(1, 1, 1, clampf(1.0 - r, 0.0, 1.0)))
+	m.albedo_texture = ImageTexture.create_from_image(img)
+	m.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
+	m.distance_fade_min_distance = 1.0
+	m.distance_fade_max_distance = 2.5
+	q.material = m
+	_motes.mesh = q
+	var base := Color(0.62, 0.6, 0.58, 0.55) if not daylight else Color(0.95, 0.85, 0.65, 0.45)
+	var g := Gradient.new()
+	g.set_color(0, Color(base, 0.0))
+	g.add_point(0.15, base)
+	g.add_point(0.8, base)
+	g.set_color(g.get_point_count() - 1, Color(base, 0.0))
+	_motes.color_ramp = g
+	# Per-particle hue: most are ash/dust, ~1 in 8 a glowing spore.
+	var hue := Gradient.new()
+	hue.set_color(0, Color(1, 1, 1))
+	hue.add_point(0.86, Color(1, 1, 1))
+	hue.add_point(0.87, Color(0.5, 2.2, 1.8))
+	hue.set_color(hue.get_point_count() - 1, Color(0.5, 2.2, 1.8))
+	_motes.color_initial_ramp = hue
+	add_child(_motes)
+
+
+## Night only, now and then: a still, dark figure standing at the edge of
+## the street 20-35 m ahead, off to one side of your view. It vanishes the
+## moment you look straight at it, or after a couple of seconds. It is not
+## an enemy and nobody else sees it.
+func _tick_glimpse(delta: float, cam: Camera3D) -> void:
+	if _glimpse and is_instance_valid(_glimpse):
+		_glimpse_life -= delta
+		var to := (_glimpse.global_position + Vector3.UP * 1.5 - cam.global_position).normalized()
+		if _glimpse_life <= 0.0 or (-cam.global_basis.z).dot(to) > 0.985:
+			_glimpse.queue_free()
+			_glimpse = null
+		return
+	if daylight or cinematic or local_player == null or not is_instance_valid(local_player):
+		return
+	_glimpse_t -= delta
+	if _glimpse_t > 0.0:
+		return
+	_glimpse_t = randf_range(45.0, 90.0)
+	var front := Builder.progress_of(path, local_player.global_position)
+	var d := front + randf_range(20.0, 35.0)
+	var p := Builder.point_at(path, d)
+	var dir := Builder.dir_at(path, d)
+	var side := Vector3(-dir.z, 0, dir.x) * (1.0 if randf() < 0.5 else -1.0)
+	p += side * randf_range(6.5, 8.0)
+	var to := (p + Vector3.UP * 1.5 - cam.global_position).normalized()
+	var dot := (-cam.global_basis.z).dot(to)
+	if dot < 0.55 or dot > 0.95: # somewhere in view, but not dead centre
+		return
+	if not has_line_of_sight(cam.global_position, p + Vector3.UP * 1.5):
+		return
+	_glimpse = Node3D.new()
+	var black := StandardMaterial3D.new()
+	black.albedo_color = Color(0, 0, 0)
+	black.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for part in [[Vector3(0, 1.05, 0), Vector3(0.42, 1.35, 0.22)], [Vector3(0, 1.95, 0), Vector3(0.24, 0.3, 0.24)],
+			[Vector3(-0.27, 1.0, 0), Vector3(0.09, 1.1, 0.09)], [Vector3(0.27, 1.0, 0), Vector3(0.09, 1.1, 0.09)]]:
+		var mi := MeshInstance3D.new()
+		var b := BoxMesh.new()
+		b.size = part[1]
+		mi.mesh = b
+		mi.position = part[0]
+		mi.material_override = black
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_glimpse.add_child(mi)
+	_glimpse.scale = Vector3(1.0, 1.15, 1.0) # a little too tall
+	add_child(_glimpse)
+	_glimpse.global_position = p
+	_glimpse.look_at(Vector3(cam.global_position.x, p.y, cam.global_position.z), Vector3.UP, true)
+	_glimpse_life = randf_range(1.5, 3.0)
 
 
 func _add_ambience() -> void:
-	add_child(Sfx.make_loop_player("wind", -16.0))
-	add_child(Sfx.make_loop_player("drone", -20.0))
+	_add_motes()
+	add_child(Sfx.make_loop_player("wind", -16.0 if chapter.get("style") != "desert" else -9.0))
+	if not daylight:
+		add_child(Sfx.make_loop_player("drone", -20.0))
+		add_child(Sfx.make_loop_player("dread_loop", -21.0))
+	if chapter.get("surf", false):
+		add_child(Sfx.make_loop_player("surf_loop", -10.0))
 	if chapter["rain"]:
 		add_child(Sfx.make_loop_player("rain", -11.0))
 
@@ -392,7 +737,7 @@ func _bake_navigation() -> void:
 	# roof, it otherwise turns into part of the "level" and can cut the
 	# stairwell under it out of the mesh.) The geometry is gathered during
 	# this call, so its layer can be restored right after.
-	# The Kestrel stairwell door is left out too: the navmesh always has the
+	# Mercy General's stairwell door is left out too: the navmesh always has the
 	# doorway, and the closed door just blocks bodies physically. Opening it
 	# then needs no rebake.
 	var movers: Array = []
@@ -419,7 +764,7 @@ func _debug_nav_check() -> void:
 		checks.append(["hospital roof -> route start", info["heli_pad"], path[0]])
 	if info.has("pad_b"):
 		var ez: AABB = info["end_zone"]
-		checks.append(["Kestrel roof -> shelter", info["pad_b"], ez.get_center()])
+		checks.append(["Mercy roof -> shelter", info["pad_b"], ez.get_center()])
 	for c in checks:
 		var pts := NavigationServer3D.map_get_path(map, c[1], c[2], true)
 		var end_gap := INF if pts.is_empty() else (pts[pts.size() - 1] as Vector3).distance_to(NavigationServer3D.map_get_closest_point(map, c[2]))
@@ -480,7 +825,10 @@ func _boss_intro(event_index: int, pos: Vector3) -> void:
 			"look": pos + Vector3.UP * h * 1.1, "time": 2.4},
 	]
 	Sfx.play_3d("boss_roar", pos + Vector3.UP * 2.0, 12.0, 0.0, 200.0)
-	cutscene.play(shots, [[String(stats["name"]).to_upper(), stats.get("desc", "")]], "", String(stats["name"]).to_upper())
+	# The title card holds the frame first, so the reveal shots run a little longer.
+	shots[0]["time"] = float(shots[0]["time"]) + 1.8
+	cutscene.play(shots, [[String(stats["name"]).to_upper(), stats.get("desc", "")]], "", "")
+	cutscene.warning_card(String(stats["name"]), Game.chapter_index + 1)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -504,7 +852,7 @@ func _play_ending() -> void:
 	# Hide the players: they're "on the boat" now.
 	for p in get_players():
 		p.visible = false
-	cutscene.play(shots, Campaign.ENDING_CUTSCENE, "", "", func():
+	cutscene.play(shots, chapter.get("boat_cutscene", Campaign.ENDING_CUTSCENE), "", "", func():
 		if multiplayer.is_server():
 			_complete())
 
@@ -699,7 +1047,7 @@ func nearest_player(pos: Vector3):
 ## Safe zones (helipad roofs): enemies never pick a target standing in one,
 ## the director doesn't spawn while every survivor is in one, and wandering
 ## infected turn back at their edge. So the launch pad is a calm place to
-## board, and you arrive on Kestrel Tower without a welcoming party.
+## board, and you arrive on Mercy General without a welcoming party.
 func is_safe(pos: Vector3) -> bool:
 	for z in info.get("safe_zones", []):
 		if (z as AABB).has_point(pos):
@@ -818,10 +1166,10 @@ func _tick_lightning(delta: float) -> void:
 		_flash = maxf(0.0, _flash - delta * 4.0)
 		var strike := 1.0 if (_flash > 0.75 or (_flash > 0.35 and _flash < 0.5)) else 0.0
 		moon.light_energy = _moon_energy + strike * 4.0
-		env.ambient_light_energy = AMBIENT + strike * 1.5
+		env.ambient_light_energy = _ambient + strike * 1.5
 	elif moon.light_energy != _moon_energy:
 		moon.light_energy = _moon_energy
-		env.ambient_light_energy = AMBIENT
+		env.ambient_light_energy = _ambient
 
 
 func _physics_process(delta: float) -> void:
@@ -836,6 +1184,8 @@ func _physics_process(delta: float) -> void:
 	_tick_molotovs(delta)
 	_tick_holdout(delta)
 	_tick_lurkers(delta)
+	_tick_rescue(delta)
+	_tick_swarm(delta)
 	_truck_nag_t -= delta
 	if not cinematic:
 		_tick_events(delta)
@@ -860,6 +1210,8 @@ func _tick_events(delta: float) -> void:
 					_start_boss(i)
 				"holdout":
 					_start_holdout(i)
+				"swarm":
+					_start_swarm(e, front)
 	if finale_state == 2:
 		finale_left -= delta
 		if finale_left <= 0.0:
@@ -1141,10 +1493,202 @@ func all_alive_aboard_heli() -> bool:
 	return true
 
 
+# ---------------------------------------------------------------- rescue run (Mercy General)
+#
+# After take-off the gunship visits each rescue roof in order (level_builder
+# RESCUE_ROOFS). Host state per roof: the infected spawn idle when the gunship
+# comes within 90 m; the roof is "clear" when they're all dead; landing within
+# 8 m of the flares on a clear roof starts boarding (_rescue_board on every
+# machine: the survivors run to the nearer cabin door and take a seat); after
+# BOARD_TIME the next roof is up. Clients learn the progress from
+# _rescue_state, which the HUD reads through rescue_status().
+
+const BOARD_TIME := 6.0
+var rescue_index := 0 # roof being worked on; == roof count when all are done
+var rescue_left := -1 # infected still alive on that roof (-1: not spawned yet)
+var rescue_boarding := false
+var _rescue_spawned := {} # roof index -> [zombie node names]
+var _rescue_t := 0.0
+var _rescue_warn := 0.0
+var _rescue_npcs: Array = [] # per roof: the survivor bodies waiting there
+var _boarders: Array = [] # [body, seat position, seat yaw] running to the gunship
+
+
+## Every machine: build the stranded survivors on each rescue roof.
+func _build_rescue_survivors() -> void:
+	var looks := [Color(0.55, 0.3, 0.15), Color(0.2, 0.3, 0.45), Color(0.4, 0.42, 0.25), Color(0.5, 0.15, 0.15), Color(0.3, 0.3, 0.32)]
+	var n := 0
+	for r in info.get("rescue_roofs", []):
+		var group: Array = []
+		for p in r["survivors"]:
+			var h := Humanoid.new()
+			h.build({"zombie": false,
+				"skin": Mat.organic(Color(0.62, 0.47, 0.36).darkened(0.25 * (n % 3)), 0.15, 0.0, 0.6, 0.0, 50 + n),
+				"shirt": Mat.organic(looks[n % looks.size()], 0.4, 0.15, 0.9, 0.0, 60 + n),
+				"pants": Mat.organic(Color(0.14, 0.14, 0.16), 0.35, 0.0, 0.95, 0.0, 70 + n),
+				"shoes": Mat.flat(Color(0.06, 0.05, 0.05), 0.7),
+				"hair": Mat.organic(Color(0.1, 0.07, 0.05), 0.3, 0.0, 0.8, 0.0, 80 + n),
+				"eyes": Mat.flat(Color(0.05, 0.05, 0.05), 0.2)})
+			h.is_zombie = false
+			h.name = "Stranded%d" % n
+			add_child(h)
+			h.global_position = p
+			h.look_at(Vector3(r["pad"].x, p.y, r["pad"].z), Vector3.UP)
+			group.append(h)
+			n += 1
+		_rescue_npcs.append(group)
+
+
+func rescues_done() -> bool:
+	return rescue_index >= info.get("rescue_roofs", []).size()
+
+
+## For the helmet display: {} once the rescues are done, else the roof's
+## state (index, count, pad, infected left, boarding).
+func rescue_status() -> Dictionary:
+	var roofs: Array = info.get("rescue_roofs", [])
+	if heli == null or rescue_index >= roofs.size():
+		return {}
+	return {"index": rescue_index, "count": roofs.size(), "pad": roofs[rescue_index]["pad"], "left": rescue_left, "boarding": rescue_boarding}
+
+
+## For the --autoheli test robot: where to go and what to shoot.
+func heli_goal() -> Dictionary:
+	var roofs: Array = info.get("rescue_roofs", [])
+	if rescue_index >= roofs.size():
+		return {"pos": heli.pad_b, "land": true}
+	var r: Dictionary = roofs[rescue_index]
+	var pad: Vector3 = r["pad"]
+	if rescue_boarding or rescue_left == 0:
+		return {"pos": pad, "land": true}
+	for n in _rescue_spawned.get(rescue_index, []):
+		var z = zombies_root.get_node_or_null(n)
+		if z and not z.is_dead():
+			return {"pos": pad, "land": false, "shoot": z.global_position}
+	return {"pos": pad + Vector3.UP * 14.0, "land": false} # not spawned yet: come in high
+
+
+## Host, every physics frame while the gunship flies the rescue run.
+func _tick_rescue(delta: float) -> void:
+	var roofs: Array = info.get("rescue_roofs", [])
+	if heli == null or heli.state != HeliScript.State.FLYING or rescue_index >= roofs.size():
+		return
+	var r: Dictionary = roofs[rescue_index]
+	var pad: Vector3 = r["pad"]
+	var hp: Vector3 = heli.global_position
+	var flat := Vector2(hp.x - pad.x, hp.z - pad.z).length()
+	_rescue_warn -= delta
+	if not _rescue_spawned.has(rescue_index):
+		if flat < 90.0:
+			var ids: Array = []
+			var pts: Array = r["zombies"]
+			for i in mini(pts.size(), 5 + alive_player_count()):
+				ids.append("Z%d" % (_zombie_id + 1))
+				spawn_zombie("stalker" if i == 0 and rescue_index > 0 else "husk", pts[i], false)
+			_rescue_spawned[rescue_index] = ids
+			rescue_left = ids.size()
+			_send_rescue_state()
+			_radio.rpc("VESPER", ["Flares at your twelve - that's the first roof. Infected all over it. Light them up before you set down.",
+				"Second roof. One survivor, waving like mad. Strafe that roof clean - rockets on right mouse if you need them.",
+				"Last pickup. Same drill: clear it, land on the orange flares, and don't clip the water tank."][mini(rescue_index, 2)])
+		return
+	if rescue_boarding:
+		_rescue_t -= delta
+		if _rescue_t <= 0.0:
+			rescue_boarding = false
+			rescue_index += 1
+			rescue_left = -1
+			_send_rescue_state()
+			if rescue_index >= roofs.size():
+				_radio.rpc("VESPER", "That's everyone. Mercy General - follow the beam to the red cross on the roof. The shelter's in the basement.")
+				_set_objective_all("Fly to Mercy General and land on the red cross")
+			else:
+				_radio.rpc("VESPER", "They're strapped in. Next roof - follow the marker.")
+				_set_objective_all("Rescue the survivors on the next rooftop (%d of %d)" % [rescue_index + 1, roofs.size()])
+		return
+	var left := 0
+	for n in _rescue_spawned[rescue_index]:
+		var z = zombies_root.get_node_or_null(n)
+		if z and not z.is_dead():
+			left += 1
+	if left != rescue_left:
+		var was := rescue_left
+		rescue_left = left
+		_send_rescue_state()
+		if left == 0 and was > 0:
+			_radio.rpc("VESPER", "Roof's clear! Set her down on the flares - gently - and they'll run to you.")
+			_set_objective_all("Land on the rooftop's orange flares to pick up the survivors")
+	if heli.grounded and flat < 8.0 and absf(hp.y - pad.y) < 2.0:
+		if left == 0:
+			rescue_boarding = true
+			_rescue_t = BOARD_TIME
+			_send_rescue_state()
+			_rescue_board.rpc(rescue_index)
+		elif _rescue_warn <= 0.0:
+			_rescue_warn = 3.0
+			tell_player(heli.pilot_id, "Clear the roof first - %d infected still up here." % left)
+
+
+func _send_rescue_state() -> void:
+	_rescue_state.rpc(rescue_index, rescue_left, rescue_boarding)
+
+
+@rpc("authority", "call_local", "reliable")
+func _rescue_state(index: int, left: int, boarding: bool) -> void:
+	rescue_index = index
+	rescue_left = left
+	rescue_boarding = boarding
+
+
+## Every machine: the survivors on roof i run to the gunship and sit down.
+@rpc("authority", "call_local", "reliable")
+func _rescue_board(i: int) -> void:
+	if i >= _rescue_npcs.size() or heli == null:
+		return
+	for h in _rescue_npcs[i]:
+		var seat: Array = heli.take_npc_seat()
+		_boarders.append([h, seat[0], seat[1]])
+	_rescue_npcs[i] = []
+	hud.show_line("SURVIVOR", ["Oh thank God - go, go, go!", "I thought nobody was coming...", "Get us off this roof!"][i % 3])
+
+
+## Every machine, every frame: waving survivors, and the ones running aboard.
+func _tick_survivors(delta: float) -> void:
+	var t := Time.get_ticks_msec() * 0.001
+	for group in _rescue_npcs:
+		for h in group:
+			h.animate(delta, 0.0)
+			# Wave one arm over the head (shoulder pitched up past vertical, swinging sideways).
+			h.r_shoulder.rotation = Vector3(2.9, 0.0, -0.3 + sin(t * 7.0 + h.position.x) * 0.45)
+			h.r_elbow.rotation.x = 0.3
+			h.l_shoulder.rotation = Vector3(0.2, 0.0, 0.15)
+	for b in _boarders.duplicate():
+		var h: Node3D = b[0]
+		if not is_instance_valid(h) or heli == null:
+			_boarders.erase(b)
+			continue
+		var door: Vector3 = heli.door_point(h.global_position)
+		var to := Vector3(door.x - h.global_position.x, 0.0, door.z - h.global_position.z)
+		if to.length() < 0.5:
+			# Aboard: become part of the gunship and sit on the bench.
+			h.get_parent().remove_child(h)
+			heli.add_child(h)
+			h.position = b[1]
+			h.rotation = Vector3(0, b[2], 0)
+			h.pose = Humanoid.Pose.CROUCH
+			h.animate(0.0, 0.0)
+			_boarders.erase(b)
+			continue
+		var step := minf(3.8 * delta, to.length())
+		h.global_position += to.normalized() * step
+		h.look_at(h.global_position + to, Vector3.UP)
+		h.animate(delta, 3.8)
+
+
 ## Where the on-screen waymarker points for the local player right now:
 ## {"pos": Vector3, "label": String, "color": Color}, or {} for none.
-## Helicopter chapter: stairwell -> helicopter -> Kestrel pad -> stairwell door
-## -> shelter. Every chapter: the shelter beacon once you're close to it.
+## Gunship chapter: stairwell -> gunship -> each rescue roof -> Mercy General's
+## pad -> stairwell door -> shelter. Every chapter: the shelter beacon once you're close to it.
 func waypoint() -> Dictionary:
 	var me = local_player
 	if me == null or not is_instance_valid(me) or me.dead:
@@ -1155,7 +1699,7 @@ func waypoint() -> Dictionary:
 		match heli.state:
 			HeliScript.State.PARKED:
 				if me.piloting or heli.is_aboard(me):
-					return {"pos": heli.pad_b + Vector3.UP * 2.0, "label": "KESTREL TOWER", "color": green}
+					return _flight_waypoint()
 				var pad: Vector3 = info["heli_pad"]
 				var roof: AABB = info["safe_zones"][0] # the hospital tower's footprint
 				var mp: Vector3 = me.global_position
@@ -1166,7 +1710,7 @@ func waypoint() -> Dictionary:
 					return {"pos": info["tower_door"], "label": "STAIRWELL TO THE ROOF", "color": amber}
 				return {}
 			HeliScript.State.FLYING:
-				return {"pos": heli.pad_b + Vector3.UP * 1.0, "label": "LAND HERE", "color": green}
+				return _flight_waypoint()
 			HeliScript.State.ARRIVED:
 				if not stair_door_open:
 					return {"pos": info["stair_door_pos"], "label": "STAIRWELL DOOR", "color": amber}
@@ -1176,6 +1720,19 @@ func waypoint() -> Dictionary:
 		if heli or me.global_position.distance_to(bp) < 45.0:
 			return {"pos": bp, "label": "SHELTER", "color": Color(1.0, 0.35, 0.25)}
 	return {}
+
+
+## In the air: the rescue roof being worked on, or Mercy General's pad.
+func _flight_waypoint() -> Dictionary:
+	var r := rescue_status()
+	if r.is_empty():
+		return {"pos": heli.pad_b + Vector3.UP * 1.0, "label": "MERCY GENERAL - LAND ON THE CROSS", "color": Color(1.0, 0.3, 0.25)}
+	var label := "ROOF %d: CLEAR THE INFECTED" % (r["index"] + 1) if r["left"] > 0 else "ROOF %d: LAND HERE" % (r["index"] + 1)
+	if r["left"] < 0:
+		label = "ROOF %d: SURVIVORS SIGNALLING" % (r["index"] + 1)
+	if r["boarding"]:
+		label = "SURVIVORS BOARDING"
+	return {"pos": (r["pad"] as Vector3) + Vector3.UP * 1.0, "label": label, "color": Color(1.0, 0.6, 0.2)}
 
 
 ## Host: show a message to one player.
@@ -1196,16 +1753,16 @@ func on_heli_takeoff() -> void:
 func _heli_flying() -> void:
 	heli_active = true
 	Sfx.play_ui("radio", -4.0)
-	hud.show_line("VESPER", "Easy on the stick... that's it, you're flying! Follow the green marker to Kestrel Tower and take it slow. Gunners, keep them off the skids!")
-	set_objective_text("Fly to the green flares on Kestrel Tower and land on its helipad")
+	hud.show_line("VESPER", "Easy on the stick... that's it, you're flying! There are people signalling from the rooftops - follow the orange marker. Gunners, keep them off the skids!")
+	set_objective_text("Rescue the survivors on the rooftops (1 of %d)" % info.get("rescue_roofs", []).size())
 
 
-## Host: closing in on Kestrel Tower. The roof is clear (it's a safe zone),
+## Host: closing in on Mercy General. The roof is clear (it's a safe zone),
 ## but the stairwell and the street below are full of infected wandering
 ## about, not yet aware of you. They're spawned now, idle, behind the
 ## stairwell door.
 func on_heli_near_pad_b() -> void:
-	_radio.rpc("VESPER", "Roof looks clear - set her down gently on the green flares. Something's moving in the stairwell, though...")
+	_radio.rpc("VESPER", "Mercy's roof looks clear - set her down on the red cross. Something's moving in the stairwell, though... this was the first quarantine ward.")
 	var spots: Array = info.get("lurk_points", [])
 	var count := mini(spots.size(), 10 + 2 * alive_player_count())
 	for i in count:
@@ -1215,7 +1772,7 @@ func on_heli_near_pad_b() -> void:
 		_lurkers.append("Z%d" % id)
 
 
-## Host: landed on Kestrel Tower. No horde: the director stays quiet while
+## Host: landed on Mercy General. No horde: the director stays quiet while
 ## everyone is on the (safe) roof; below the door the loiterers wait.
 func on_heli_arrived() -> void:
 	heli_active = false
@@ -1230,7 +1787,7 @@ func on_heli_arrived() -> void:
 				# Test: the pilot climbs out onto the roof, and the nav check re-runs.
 				get_tree().create_timer(2.0).timeout.connect(func():
 					heli.pilot_id = 0
-					var kt := find_child("KestrelTower", true, false) as Node3D
+					var kt := find_child("MercyTower", true, false) as Node3D
 					get_tree().create_timer(0.5).timeout.connect(func():
 						if local_player and kt:
 							local_player.global_position = kt.global_transform * Vector3(-5.0, 12.3, -13.0)))
@@ -1241,7 +1798,7 @@ func on_heli_arrived() -> void:
 @rpc("authority", "call_local", "reliable")
 func _open_stair_door() -> void:
 	stair_door_open = true
-	# The Kestrel roof stops being a safe zone: the loiterers can now come up
+	# Mercy General's roof stops being a safe zone: the loiterers can now come up
 	# after you (one at a time, see _tick_lurkers). Zone 0 is the hospital roof.
 	var zones: Array = info.get("safe_zones", [])
 	if zones.size() > 1:
@@ -1259,7 +1816,7 @@ func _open_stair_door() -> void:
 		tween.tween_property(d, "position:x", d.position.x + 2.9, 1.4).set_trans(Tween.TRANS_SINE)
 		Sfx.play_3d("door", d.global_position, 4.0)
 	hud.show_line("VESPER", "Quietly now. They don't know you're there yet - the longer you keep it that way, the better.")
-	set_objective_text("Get down Kestrel Tower's stairwell to the shelter")
+	set_objective_text("Get down Mercy General's stairwell to the basement shelter")
 
 
 ## Host: after the stairwell door opens, the loiterers notice one by one and
@@ -1294,8 +1851,8 @@ func _tick_lurkers(delta: float) -> void:
 func _heli_landed() -> void:
 	heli_active = false
 	Sfx.play_ui("radio", -4.0)
-	hud.show_line("VESPER", "Touchdown. Nice flying. Shelter's at the bottom of the tower - stairwell door is by the roof hatch. Catch your breath first; nothing up here but us.")
-	set_objective_text("Open the stairwell door on Kestrel Tower's roof")
+	hud.show_line("VESPER", "Touchdown. Nice flying. I'll stay with the survivors and the bird. Shelter's in the basement - stairwell door is by the roof hatch.")
+	set_objective_text("Open the stairwell door on Mercy General's roof")
 
 
 # ---------------------------------------------------------------- holdout waves (Depot 9)
@@ -1757,6 +2314,65 @@ func set_objective_text(text: String) -> void:
 	hud.set_objective(text)
 
 
+
+
+# ---------------------------------------------------------------- swarms (host)
+#
+# A "swarm" event: {"type": "swarm", "at": metres, "count": runners,
+# "drops": roof droppers, "speaker"/"text": optional line}. A roar rolls in
+# from ahead, then `count` fast runners (40% quicker than a husk) pour out of
+# spawn points 20-70 m ahead, and `drops` more fall off the roof edges just
+# ahead of the squad (info["roof_points"], at the roofline in front of the
+# facade, so they visibly drop into the street). Spawns are spread out over a
+# few seconds (one every 0.12 s) to keep frame times smooth.
+
+var _swarm_runners := 0
+var _swarm_drops: Array = []
+var _swarm_t := 0.0
+
+
+func _start_swarm(e: Dictionary, front: float) -> void:
+	_swarm_runners += int(e.get("count", 20)) + 4 * (alive_player_count() - 1)
+	var ahead: Array = []
+	for p in info.get("roof_points", []):
+		var prog := Builder.progress_of(path, p)
+		if prog > front + 8.0 and prog < front + 50.0:
+			ahead.append(p)
+	ahead.shuffle()
+	for i in mini(int(e.get("drops", 0)), ahead.size() * 2):
+		_swarm_drops.append(ahead[i % ahead.size()] + Vector3(randf_range(-2.0, 2.0), 0, randf_range(-2.0, 2.0)))
+	var roar_at := Builder.point_at(path, front + 70.0)
+	play_sound_at.rpc("swarm_roar", roar_at + Vector3.UP * 6.0, 14.0)
+	_swarm_alarm.rpc(String(e.get("speaker", "")), String(e.get("text", "")))
+	horde_alert()
+
+
+@rpc("authority", "call_local", "reliable")
+func _swarm_alarm(speaker: String, text: String) -> void:
+	if local_player and is_instance_valid(local_player):
+		local_player.shake = maxf(local_player.shake, 2.5)
+	if text != "":
+		hud.show_line(speaker, text)
+
+
+func _tick_swarm(delta: float) -> void:
+	if _swarm_runners <= 0 and _swarm_drops.is_empty():
+		return
+	_swarm_t -= delta
+	if _swarm_t > 0.0 or zombies_root.get_child_count() >= 70:
+		return
+	_swarm_t = 0.12
+	if not _swarm_drops.is_empty():
+		spawn_zombie("husk", _swarm_drops.pop_back(), true, {"fast": true})
+		return
+	var p = spawn_point_for_director(20.0, 70.0, true)
+	if p == null:
+		p = spawn_point_for_director(15.0, 90.0)
+	if p != null:
+		spawn_zombie("husk", p, true, {"fast": true})
+	_swarm_runners -= 1
+
+
 @rpc("authority", "call_local", "reliable")
 func horde_alert() -> void:
 	Sfx.play_ui("scream", -3.0)
@@ -1822,12 +2438,15 @@ func _spawn_throwable(kind: String, id: int, origin: Vector3, vel: Vector3) -> v
 ## Host: a throwable went off.
 func server_detonate(kind: String, id: int, pos: Vector3) -> void:
 	_detonated.rpc(kind, id, pos)
-	if kind in ["grenade", "shell", "rocket"]:
+	if kind in ["grenade", "shell", "rocket", "missile"]:
 		var radius := 7.5 if kind == "grenade" else 5.5
 		var top: float = 500.0 if kind == "grenade" else float(Catalog.weapon("ripsaw")["damage"])
 		if kind == "rocket":
 			radius = float(Catalog.weapon("rocket")["radius"])
 			top = float(Catalog.weapon("rocket")["damage"])
+		elif kind == "missile": # gunship missile: clears a rooftop
+			radius = 10.0
+			top = 1200.0
 		for z in get_tree().get_nodes_in_group("zombies"):
 			if z.is_dead():
 				continue
@@ -1843,14 +2462,21 @@ func server_detonate(kind: String, id: int, pos: Vector3) -> void:
 func _detonated(kind: String, id: int, pos: Vector3) -> void:
 	var t := throw_root.get_node_or_null("T%d" % id)
 	if t:
+		t.detach_trail(fx_root)
 		t.queue_free()
-	if kind in ["grenade", "shell", "rocket"]:
-		Fx.explosion(fx_root, pos)
+	if kind in ["grenade", "shell", "rocket", "missile"]:
+		if kind == "missile":
+			Fx.big_blast(fx_root, pos)
+			Sfx.play_3d("explosion", pos, 14.0, 0.05, 260.0)
+		else:
+			Fx.explosion(fx_root, pos)
 		if kind == "rocket":
 			Fx.explosion(fx_root, pos + Vector3.UP * 0.8)
-		Sfx.play_3d("explosion", pos, 8.0, 0.1, 150.0)
-		if local_player and is_instance_valid(local_player) and local_player.global_position.distance_to(pos) < 20.0:
-			local_player.shake = maxf(local_player.shake, 6.0 if kind == "grenade" else 3.0)
+		if kind != "missile":
+			Sfx.play_3d("explosion", pos, 8.0, 0.1, 150.0)
+		var shake_r := 45.0 if kind == "missile" else 20.0
+		if local_player and is_instance_valid(local_player) and local_player.global_position.distance_to(pos) < shake_r:
+			local_player.shake = maxf(local_player.shake, 6.0 if kind in ["grenade", "missile"] else 3.0)
 	else:
 		Sfx.play_3d("glass", pos, 4.0)
 		var fire := Fx.fire(fx_root, pos, 2.8)
@@ -1987,6 +2613,9 @@ func _shockwave_fx(pos: Vector3, radius: float) -> void:
 
 func _process(delta: float) -> void:
 	_tick_lightning(delta)
+	_tick_thermal(delta)
+	_tick_creep(delta)
+	_tick_survivors(delta)
 	if Game.cmd.has("debug"):
 		_debug_t -= delta
 		if _debug_t <= 0.0:

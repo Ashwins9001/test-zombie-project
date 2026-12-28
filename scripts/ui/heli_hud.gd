@@ -12,7 +12,9 @@ extends Control
 ##   * Speed (left) and altitude above the ground + climb rate (right).
 ##   * Flight path marker: the small winged circle shows where the helicopter
 ##     is actually travelling (its velocity projected ahead).
-##   * A status line: who's still not aboard, distance to the pad, landing cues.
+##   * Weapons readout under the reticle: chaingun and missiles left (RMB).
+##   * A status line: who's still not aboard, the rescue roof's infected
+##     count, distance to the next landing, landing cues.
 
 var level = null
 
@@ -68,6 +70,17 @@ func _draw() -> void:
 	draw_circle(c, 2.0, COL)
 	for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
 		_line(c + d * 26.0, c + d * 36.0)
+	# --- weapons: chaingun and missile count, one pip per missile
+	var wy := c.y + 70.0
+	_text(Vector2(c.x - 120, wy), "GUN  LMB", 15, DIM, HORIZONTAL_ALIGNMENT_CENTER, 120.0)
+	var msl_col := COL if h.missiles > 0 else Color(1.0, 0.4, 0.3)
+	_text(Vector2(c.x + 120, wy), "MSL %02d  RMB" % h.missiles, 15, msl_col, HORIZONTAL_ALIGNMENT_CENTER, 140.0)
+	for i in h.MISSILES:
+		var pip := Vector2(c.x + 62 + i * 10.0, wy + 10)
+		if i < h.missiles:
+			draw_rect(Rect2(pip, Vector2(6, 12)), COL, true)
+		else:
+			draw_rect(Rect2(pip, Vector2(6, 12)), DIM, false, 1.0)
 
 	# --- pitch ladder and horizon
 	var limit := size.y * 0.32
@@ -164,11 +177,25 @@ func _draw() -> void:
 			else:
 				status = "ALL ABOARD  -  SPACE TO LIFT OFF"
 		h.State.FLYING:
-			var to_pad: Vector3 = h.pad_b - h.global_position
-			var flat_d := Vector2(to_pad.x, to_pad.z).length()
-			status = "KESTREL PAD  %d M" % int(flat_d)
-			if flat_d < 30.0:
-				status = "OVER THE PAD - C TO DESCEND" if flat_d < 7.0 else "SLOW DOWN AND LINE UP ON THE GREEN FLARES  %d M" % int(flat_d)
+			var r: Dictionary = level.rescue_status()
+			if not r.is_empty(): # on the rescue run
+				var to_r: Vector3 = r["pad"] - h.global_position
+				var fd := Vector2(to_r.x, to_r.z).length()
+				if r["boarding"]:
+					status = "SURVIVORS BOARDING - HOLD STEADY"
+				elif r["left"] < 0:
+					status = "ROOF %d/%d  -  SURVIVORS SIGNALLING  %d M" % [r["index"] + 1, r["count"], int(fd)]
+				elif r["left"] > 0:
+					status = "ROOF %d/%d  -  %d INFECTED ON THE ROOF  -  STRAFE IT  %d M" % [r["index"] + 1, r["count"], r["left"], int(fd)]
+					warn = true
+				else:
+					status = "ROOF %d/%d CLEAR  -  LAND ON THE ORANGE FLARES  %d M" % [r["index"] + 1, r["count"], int(fd)]
+			else:
+				var to_pad: Vector3 = h.pad_b - h.global_position
+				var flat_d := Vector2(to_pad.x, to_pad.z).length()
+				status = "MERCY GENERAL PAD  %d M" % int(flat_d)
+				if flat_d < 30.0:
+					status = "OVER THE PAD - C TO DESCEND" if flat_d < 7.0 else "SLOW DOWN AND LINE UP ON THE RED CROSS  %d M" % int(flat_d)
 		h.State.ARRIVED:
 			status = "LANDED  -  E TO LEAVE THE SEAT"
 	if status != "":

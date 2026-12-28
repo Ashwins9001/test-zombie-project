@@ -1,22 +1,29 @@
 extends AnimatableBody3D
-## The evac helicopter in Mercy General (chapter 6). One survivor flies it,
-## everyone else rides in the open cabin as a door gunner.
+## The "Corvid", Vesper's attack gunship in Mercy General (chapter 6). One
+## survivor flies it, everyone else rides in the open cabin as a door gunner.
 ##
 ## Flow:
-##   1. It sits on the hospital roof (pad A). "Fly the helicopter" (E at the
-##      cockpit door) makes you the pilot; "Climb aboard" (E at the cabin)
-##      puts you in the back. It can only lift off once every living survivor
-##      is aboard.
-##   2. The pilot flies to pad B, on the roof of Kestrel Tower (green flares,
-##      plus an on-screen waymarker), and lands. The streets fill with the
-##      horde on the way. Both roofs are safe zones (no enemy targets you there).
-##   3. Landing on pad B: everyone gets out, opens the stairwell door and works
-##      down past the infected loitering in the stairwell to the shelter.
+##   1. It sits on the Calder Street Clinic roof (pad A). "Fly the gunship"
+##      (E at the cockpit door) makes you the pilot; "Climb aboard" (E at the
+##      cabin) puts you in the back. It can only lift off once every living
+##      survivor is aboard.
+##   2. Rescue run (level.gd _tick_rescue): strafe each marked rooftop until
+##      the infected on it are dead, land, and the survivors there run aboard
+##      and sit in the cabin. The cabin's door walls stay shut while you're
+##      down on a rescue roof, so nobody tumbles out.
+##   3. Then fly to pad B, the red cross on Mercy General's roof, and land.
+##      Everyone gets out, opens the stairwell door and works down past the
+##      infected loitering in the stairwell to the shelter.
+##
+## The hull is assets/models/gunship.glb (built by tools/blender/gunship.py)
+## when it exists, with a box-model fallback. Collision is always the same
+## invisible boxes, so the model never changes how it flies or lands.
 ##
 ## Controls (pilot), arcade-style like Halo vehicles:
 ##   mouse = where you look; the helicopter turns to follow your view
 ##   W/S forward/back, A/D strafe, Space climb, C/Ctrl descend, Shift boost,
-##   left mouse = nose chaingun (fires where your crosshair points),
+##   left mouse = chin chaingun (fires where your crosshair points),
+##   right mouse = missile from the wing rails (MISSILES of them; big blast),
 ##   T = cockpit view <-> chase camera behind the helicopter, E = leave the seat (landed only)
 ##
 ## Networking: the HOST simulates the flight. The pilot's game sends its
@@ -50,12 +57,23 @@ const STRAFE_SPEED := 6.0
 const CLIMB_SPEED := 5.0
 const TURN_RATE := 1.6 # how quickly the nose follows your view (1/s)
 const ACCEL := 1.3 # how quickly velocity follows the stick (1/s)
-const EYE := Vector3(-0.45, FLOOR_Y + 1.32, -3.0) # pilot's eye: forward, right behind the glass
+const EYE := Vector3(0.0, FLOOR_Y + 1.32, -3.0) # pilot's eye (raised rear seat of the tandem cockpit), right behind the glass
 const MAX_ALT := 55.0
 const GUN_RATE := 0.085
 const GUN_DAMAGE := 38.0
 const CABIN := AABB(Vector3(-1.3, FLOOR_Y - 0.3, -1.9), Vector3(2.6, 2.6, 3.8))
-const NOSE := Vector3(0, FLOOR_Y - 0.55, -3.7)
+const NOSE := Vector3(0, 0.38, -5.0) # chin turret muzzle
+const MODEL := "res://assets/models/gunship.glb"
+const MISSILES := 12
+const MISSILE_SPEED := 60.0
+const MISSILE_CD := 0.55
+## Where each wing-rail missile sits (Missile_0..3 in the model); launches
+## alternate left and right.
+const RAILS := [Vector3(-3.38, 2.15, 0.6), Vector3(-3.02, 2.15, 0.6), Vector3(3.02, 2.15, 0.6), Vector3(3.38, 2.15, 0.6)]
+## Cabin seats for rescued survivors: a bench along the rear wall facing
+## forward, two places by the front bulkhead facing back (Vesper sits between).
+const NPC_SEATS := [[Vector3(-0.8, FLOOR_Y, 1.45), 0.0], [Vector3(0.0, FLOOR_Y, 1.45), 0.0], [Vector3(0.8, FLOOR_Y, 1.45), 0.0],
+	[Vector3(-0.85, FLOOR_Y, -1.4), PI], [Vector3(0.85, FLOOR_Y, -1.4), PI]]
 
 # Replicated (host -> everyone)
 var state := State.PARKED
@@ -66,6 +84,8 @@ var net_pos := Vector3.ZERO
 var net_yaw := 0.0
 var net_tilt := Vector2.ZERO # x = pitch, y = roll
 var net_aim := Vector3.FORWARD
+var missiles := MISSILES
+var doors_shut := false # level.gd: down on a rescue roof - keep the door walls up
 
 var level = null
 var pad_b := Vector3.ZERO
@@ -88,6 +108,11 @@ var _board_it: Node3D
 var _prev_pilot := 0
 var _glass: Array = [] # canopy panes: hidden in the pilot's own cockpit view (no haze or glare)
 var _cockpit_view := false
+var _model: Node3D = null
+var _missile_nodes: Array = []
+var _missile_cd := 0.0
+var _rail := 0
+var seated := 0 # rescued survivors sitting in the cabin
 
 
 func setup(lvl, pad_pos: Vector3, yaw: float, pad_b_pos: Vector3) -> void:
@@ -99,7 +124,7 @@ func setup(lvl, pad_pos: Vector3, yaw: float, pad_b_pos: Vector3) -> void:
 	net_pos = pad_pos
 	position = pad_pos
 	rotation.y = yaw
-	NetUtil.add_synchronizer(self, ["state", "pilot_id", "grounded", "firing", "net_pos", "net_yaw", "net_tilt", "net_aim"], 0.03)
+	NetUtil.add_synchronizer(self, ["state", "pilot_id", "grounded", "firing", "net_pos", "net_yaw", "net_tilt", "net_aim", "missiles", "doors_shut"], 0.03)
 
 
 func _ready() -> void:
@@ -112,7 +137,20 @@ func _ready() -> void:
 # ---------------------------------------------------------------- queries
 
 func pilot_seat() -> Vector3:
-	return global_transform * Vector3(-0.45, FLOOR_Y - 0.25, -2.75)
+	return global_transform * Vector3(0.0, FLOOR_Y - 0.25, -2.75)
+
+
+## Next free cabin seat for a rescued survivor: [local position, local yaw].
+func take_npc_seat() -> Array:
+	var s: Array = NPC_SEATS[seated % NPC_SEATS.size()]
+	seated += 1
+	return s
+
+
+## Where survivors run to when boarding (the nearer cabin door, on the roof).
+func door_point(from: Vector3) -> Vector3:
+	var local := global_transform.affine_inverse() * from
+	return global_transform * Vector3(signf(local.x if absf(local.x) > 0.01 else 1.0) * 1.9, 0.0, -0.1)
 
 
 func seat(i: int) -> Vector3:
@@ -173,136 +211,46 @@ func pilot_camera(view_yaw: float, view_pitch: float, chase: bool) -> Transform3
 func _build() -> void:
 	var hull := Mat.surface("rusty_metal_02", 1.5, Color(0.48, 0.54, 0.5), 0.5, 0.6)
 	var dark := Mat.flat(Color(0.06, 0.06, 0.07), 0.6, 0.4)
-	# Collision: landing skids (what it rests on), the cabin floor, invisible
-	# waist-high walls in the door openings (only while airborne), bulkheads, roof.
+	var has_model := ResourceLoader.exists(MODEL)
+	var shell = null if has_model else hull # the model draws the walls and roof itself
+	# Collision: landing gear (what it rests on), the cabin floor, invisible
+	# waist-high walls in the door openings (airborne, or down on a rescue
+	# roof), bulkheads, roof.
 	_solid(Vector3(0, 0.05, -0.3), Vector3(2.4, 0.1, 4.2), null)
-	_solid(Vector3(0, FLOOR_Y - 0.1, 0), Vector3(2.4, 0.2, 3.6), hull)
+	_solid(Vector3(0, FLOOR_Y - 0.1, 0), Vector3(2.4, 0.2, 3.6), Mat.surface("rusty_metal_02", 1.0, Color(0.3, 0.31, 0.3), 0.6, 0.5))
 	_side_walls.append(_solid(Vector3(-1.25, FLOOR_Y + 0.7, 0), Vector3(0.1, 1.4, 3.6), null))
 	_side_walls.append(_solid(Vector3(1.25, FLOOR_Y + 0.7, 0), Vector3(0.1, 1.4, 3.6), null))
-	_solid(Vector3(0, FLOOR_Y + 1.0, -1.85), Vector3(2.4, 2.0, 0.1), null) # bulkhead to the cockpit (drawn below with a window)
-	_solid(Vector3(0, FLOOR_Y + 1.0, 1.85), Vector3(2.4, 2.0, 0.1), hull) # rear wall
-	_solid(Vector3(0, FLOOR_Y + 2.1, 0), Vector3(2.4, 0.12, 3.8), hull) # roof
-	_vis(Vector3(0, FLOOR_Y - 0.4, 0), Vector3(2.2, 0.6, 3.8), hull) # belly
-	_vis(Vector3(0, FLOOR_Y + 0.4, -1.85), Vector3(2.4, 0.8, 0.1), hull) # bulkhead, lower half
-	_vis(Vector3(0, FLOOR_Y + 1.9, -1.85), Vector3(2.4, 0.4, 0.1), hull) # bulkhead, top strip
-	# Cockpit. You look out through a clear canopy framed by light struts; a
-	# low dash with glowing flight screens; a soft interior light so the
-	# cockpit reads clearly at night.
-	var frame := Mat.surface("rusty_metal_02", 1.0, Color(0.62, 0.66, 0.64), 0.6, 0.5)
-	var clear := StandardMaterial3D.new() # the canopy: tinted, see-through glass
-	clear.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	clear.albedo_color = Color(0.55, 0.75, 0.85, 0.08)
-	clear.roughness = 0.05
-	clear.metallic_specular = 0.8
-	clear.cull_mode = BaseMaterial3D.CULL_DISABLED
-	# Built for the view out (like a gunship's bubble canopy): thin frame,
-	# glass down past your knees, a low dash. From the pilot's eye (EYE)
-	# nothing solid sits in the band from ~55 degrees below the horizon to ~55
-	# above, so you can see the ground you're landing on.
-	_vis(Vector3(0, FLOOR_Y - 0.4, -2.8), Vector3(2.0, 0.6, 1.9), hull) # cockpit floor
-	for x in [-1.0, 1.0]:
-		_vis(Vector3(x, FLOOR_Y - 0.02, -2.8), Vector3(0.06, 0.16, 1.9), hull) # low sills
-		_glass.append(_vis(Vector3(x * 0.98, FLOOR_Y + 0.95, -2.85), Vector3(0.03, 1.8, 1.7), clear)) # side windows
-		var pillar := _vis(Vector3(x * 0.92, FLOOR_Y + 1.0, -3.6), Vector3(0.045, 1.7, 0.045), frame) # A-pillars
-		pillar.rotation.x = 0.35 # raked back like the windscreen
-		_vis(Vector3(x * 0.98, FLOOR_Y + 1.92, -2.85), Vector3(0.04, 0.04, 1.7), frame) # roof rails
-	_vis(Vector3(0, FLOOR_Y + 2.0, -2.45), Vector3(2.0, 0.08, 1.2), hull) # cockpit roof (behind your head)
-	var canopy := _vis(Vector3(0, FLOOR_Y + 1.0, -3.66), Vector3(1.9, 1.75, 0.03), clear)
-	canopy.rotation.x = 0.35 # top leans back towards you, bottom runs out over the nose
-	_glass.append(canopy)
-	var chin_glass := _vis(Vector3(0, FLOOR_Y - 0.12, -3.98), Vector3(1.7, 0.45, 0.03), clear) # chin bubble
-	chin_glass.rotation.x = 0.9
-	_glass.append(chin_glass)
-	for g in _glass:
-		g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_vis(Vector3(0, FLOOR_Y + 1.88, -3.3), Vector3(1.9, 0.05, 0.05), frame) # top of the windscreen
-	_vis(Vector3(0, FLOOR_Y - 0.4, -3.85), Vector3(1.6, 0.25, 0.35), hull) # nose under the chin glass
-	# Dash: a thin, low shelf with the instruments; nothing above knee height.
-	var panel := _vis(Vector3(0, FLOOR_Y + 0.18, -3.42), Vector3(1.75, 0.16, 0.26), Mat.flat(Color(0.16, 0.17, 0.18), 0.6, 0.3))
-	panel.rotation.x = 0.55
-	var screen := Mat.emissive(Color(0.35, 0.85, 1.0), 0.8)
-	var amber := Mat.emissive(Color(1.0, 0.65, 0.25), 0.8)
-	for x in [-0.45, 0.45]: # two flight screens, one per seat
-		var mfd := _vis(Vector3(x, FLOOR_Y + 0.25, -3.36), Vector3(0.3, 0.17, 0.02), screen)
-		mfd.rotation.x = 0.55
-	for i in 4: # small warning lamps
-		var lamp := _vis(Vector3(-0.15 + i * 0.1, FLOOR_Y + 0.24, -3.38), Vector3(0.05, 0.035, 0.02), amber)
-		lamp.rotation.x = 0.55
-	var cockpit_light := OmniLight3D.new() # soft fill from behind the seats: lights the frame, not the glass
-	cockpit_light.light_color = Color(0.75, 0.9, 1.0)
-	cockpit_light.light_energy = 0.35
-	cockpit_light.omni_range = 2.2
-	cockpit_light.position = Vector3(0, FLOOR_Y + 1.6, -2.1)
-	add_child(cockpit_light)
-	_vis(Vector3(-0.45, FLOOR_Y + 0.1, -2.95), Vector3(0.05, 0.6, 0.05), dark) # control stick
-	for x in [-0.45, 0.45]: # seats
-		_vis(Vector3(x, FLOOR_Y - 0.05, -2.45), Vector3(0.6, 0.15, 0.6), dark)
-		_vis(Vector3(x, FLOOR_Y + 0.35, -2.15), Vector3(0.6, 0.8, 0.1), dark)
-	# Nose chaingun.
-	_vis(NOSE + Vector3(0, 0.1, 0.3), Vector3(0.25, 0.25, 0.5), dark)
-	for k in 3:
-		var barrel := MeshInstance3D.new()
-		var c := CylinderMesh.new()
-		c.top_radius = 0.03
-		c.bottom_radius = 0.03
-		c.height = 0.9
-		barrel.mesh = c
-		barrel.material_override = dark
-		barrel.rotation.x = PI / 2.0
-		barrel.position = NOSE + Vector3(cos(k * TAU / 3.0) * 0.06, 0.1 + sin(k * TAU / 3.0) * 0.06, -0.2)
-		add_child(barrel)
-	# Tail boom, fin, tail rotor.
-	_vis(Vector3(0, FLOOR_Y + 1.2, 5.0), Vector3(0.5, 0.5, 6.5), hull)
-	_vis(Vector3(0, FLOOR_Y + 2.0, 8.0), Vector3(0.12, 1.6, 1.0), hull)
-	_tail_rotor = Node3D.new()
-	_tail_rotor.position = Vector3(0.25, FLOOR_Y + 2.0, 8.0)
-	add_child(_tail_rotor)
-	var tb := MeshInstance3D.new()
-	var tbm := BoxMesh.new()
-	tbm.size = Vector3(0.04, 1.6, 0.15)
-	tb.mesh = tbm
-	tb.material_override = dark
-	_tail_rotor.add_child(tb)
-	# Skids.
-	for x in [-1.1, 1.1]:
-		_vis(Vector3(x, 0.05, -0.3), Vector3(0.1, 0.1, 4.2), dark)
-		for z in [-1.2, 0.8]:
-			_vis(Vector3(x * 0.9, 0.45, z), Vector3(0.08, 0.8, 0.08), dark)
-	# Main rotor: a mast and four long blades.
-	_vis(Vector3(0, FLOOR_Y + 2.5, 0), Vector3(0.2, 0.6, 0.2), dark)
-	_rotor = Node3D.new()
-	_rotor.position = Vector3(0, FLOOR_Y + 2.85, 0)
-	add_child(_rotor)
-	for k in 4:
-		var blade := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.3, 0.04, 6.0)
-		blade.mesh = bm
-		blade.material_override = dark
-		blade.position = Vector3(sin(k * PI / 2.0), 0, cos(k * PI / 2.0)) * 3.0
-		blade.rotation.y = k * PI / 2.0
-		blade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_rotor.add_child(blade)
+	_solid(Vector3(0, FLOOR_Y + 1.0, -1.85), Vector3(2.4, 2.0, 0.1), null) # bulkhead to the cockpit
+	_solid(Vector3(0, FLOOR_Y + 1.0, 1.85), Vector3(2.4, 2.0, 0.1), shell) # rear wall
+	_solid(Vector3(0, FLOOR_Y + 2.1, 0), Vector3(2.4, 0.12, 3.8), shell) # roof
+	if has_model:
+		_load_model()
+	else:
+		_build_box_exterior(hull, dark)
+	_build_cockpit(hull, dark)
+	# Rear bench for rescued survivors.
+	_vis(Vector3(0, FLOOR_Y + 0.22, 1.55), Vector3(2.2, 0.08, 0.45), dark)
+	_vis(Vector3(0, FLOOR_Y + 0.65, 1.76), Vector3(2.2, 0.7, 0.06), Mat.organic(Color(0.25, 0.22, 0.18), 0.3, 0.0, 0.9, 0.0, 77))
 	# Lights: nav lights, a searchlight under the nose, red cabin light.
 	for side in [[-1.2, Color(1.0, 0.1, 0.1)], [1.2, Color(0.1, 1.0, 0.2)]]:
 		var nav := OmniLight3D.new()
 		nav.light_color = side[1]
 		nav.light_energy = 1.5
 		nav.omni_range = 5.0
-		nav.position = Vector3(side[0], FLOOR_Y + 0.5, -3.2)
+		nav.position = Vector3(side[0] * 2.8, FLOOR_Y + 1.6, 1.8)
 		add_child(nav)
 	var search := SpotLight3D.new()
 	search.light_energy = 14.0
 	search.spot_range = 80.0
 	search.spot_angle = 26.0
-	search.position = Vector3(0, FLOOR_Y - 0.7, -3.4)
+	search.position = Vector3(0, 0.3, -4.2)
 	search.rotation = Vector3(-0.9, 0, 0)
 	add_child(search)
 	var body_light := OmniLight3D.new() # lights the hull so you can see the helicopter in the chase camera
 	body_light.light_color = Color(0.85, 0.9, 1.0)
 	body_light.light_energy = 1.4
 	body_light.omni_range = 10.0
-	body_light.position = Vector3(0, FLOOR_Y + 4.0, 3.0)
+	body_light.position = Vector3(0, FLOOR_Y + 4.5, 3.0)
 	add_child(body_light)
 	var cabin := OmniLight3D.new()
 	cabin.light_color = Color(1.0, 0.4, 0.3)
@@ -310,7 +258,7 @@ func _build() -> void:
 	cabin.omni_range = 4.0
 	cabin.position = Vector3(0, FLOOR_Y + 1.8, 0)
 	add_child(cabin)
-	# Vesper, the wounded pilot, in the right-hand seat.
+	# Vesper, the wounded pilot, slumped against the front bulkhead of the cabin.
 	var vesper := Humanoid.new()
 	vesper.build({"zombie": false,
 		"skin": Mat.organic(Color(0.6, 0.45, 0.35), 0.15, 0.0, 0.6, 0.0, 12),
@@ -322,13 +270,14 @@ func _build() -> void:
 		"visor": Mat.emissive(Color(1.0, 0.3, 0.3), 3.0)})
 	vesper.is_zombie = false
 	vesper.pose = Humanoid.Pose.CROUCH
-	vesper.position = Vector3(0.45, FLOOR_Y - 0.25, -2.6)
+	vesper.position = Vector3(0.0, FLOOR_Y, -1.5)
+	vesper.rotation.y = PI
 	add_child(vesper)
 	vesper.animate(0.0, 0.0)
 	# Interactions.
 	_pilot_it = Interactable.new()
 	_pilot_it.name = "HeliPilot"
-	_pilot_it.configure("heli_pilot", "Fly the helicopter", 0.0, false)
+	_pilot_it.configure("heli_pilot", "Fly the gunship", 0.0, false)
 	_pilot_it.radius = 2.6
 	_pilot_it.position = Vector3(-1.4, FLOOR_Y + 0.8, -2.6)
 	add_child(_pilot_it)
@@ -347,6 +296,152 @@ func _build() -> void:
 	_sound.volume_db = -6.0
 	_sound.autoplay = true
 	add_child(_sound)
+
+
+## The Blender hull (gunship.glb). Its "Hull" material is swapped for the
+## game's rusty metal, mapped in the model's own space so it doesn't swim as
+## the gunship moves; glass gets the clear canopy material; the rotors and
+## rail missiles are picked out by name.
+func _load_model() -> void:
+	var scene: PackedScene = load(MODEL)
+	_model = scene.instantiate()
+	_model.name = "Model"
+	add_child(_model)
+	var metal := StandardMaterial3D.new()
+	metal.albedo_texture = load("res://assets/textures/rusty_metal_02_diff.jpg")
+	metal.normal_enabled = true
+	metal.normal_texture = load("res://assets/textures/rusty_metal_02_nor.jpg")
+	metal.roughness_texture = load("res://assets/textures/rusty_metal_02_rough.jpg")
+	metal.albedo_color = Color(0.42, 0.46, 0.4)
+	metal.metallic = 0.55
+	metal.uv1_triplanar = true
+	metal.uv1_scale = Vector3.ONE * 0.6
+	metal.uv1_triplanar_sharpness = 4.0
+	metal.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	var clear := _glass_mat()
+	for mi in _model.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		var nm := String(m.name)
+		if nm.begins_with("FrameGunner"):
+			_glass.append(m) # hidden in the cockpit view with the glass
+		if nm.begins_with("Glass"):
+			m.material_override = clear
+			m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_glass.append(m)
+			continue
+		for i in m.mesh.get_surface_count():
+			var sm := m.mesh.surface_get_material(i)
+			if sm and sm.resource_name == "Hull":
+				m.set_surface_override_material(i, metal)
+		if nm.begins_with("Missile_"):
+			_missile_nodes.append(m)
+	_missile_nodes.sort_custom(func(a, b): return String(a.name) < String(b.name))
+	_rotor = _model.find_child("Rotor", true, false)
+	_tail_rotor = _model.find_child("TailRotor", true, false)
+	for r in [_rotor, _tail_rotor]:
+		for mi in r.find_children("*", "MeshInstance3D", true, false) + ([r] if r is MeshInstance3D else []):
+			(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+func _glass_mat() -> StandardMaterial3D:
+	var clear := StandardMaterial3D.new() # the canopy: tinted, see-through glass
+	clear.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	clear.albedo_color = Color(0.55, 0.75, 0.85, 0.1)
+	clear.roughness = 0.05
+	clear.metallic_specular = 0.8
+	clear.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return clear
+
+
+## The inside of the tandem cockpit (always built; the model is only the
+## outer shell): floor, the pilot's raised seat with a low dash and glowing
+## flight screens, and the gunner's seat down in the nose. Built for the view
+## out: from EYE nothing solid sits between ~55 degrees below the horizon and
+## ~55 above except thin canopy frames.
+func _build_cockpit(hull: Material, dark: Material) -> void:
+	_vis(Vector3(0, FLOOR_Y - 0.4, -2.8), Vector3(1.9, 0.6, 1.8), hull) # pilot floor
+	_vis(Vector3(0, 0.55, -4.15), Vector3(1.1, 0.12, 1.0), hull) # gunner floor
+	var panel := _vis(Vector3(0, FLOOR_Y + 0.18, -3.42), Vector3(1.3, 0.16, 0.26), Mat.flat(Color(0.16, 0.17, 0.18), 0.6, 0.3))
+	panel.rotation.x = 0.55
+	var screen := Mat.emissive(Color(0.35, 0.85, 1.0), 0.8)
+	var amber := Mat.emissive(Color(1.0, 0.65, 0.25), 0.8)
+	for x in [-0.36, 0.36]: # two flight screens
+		var mfd := _vis(Vector3(x, FLOOR_Y + 0.25, -3.36), Vector3(0.28, 0.17, 0.02), screen)
+		mfd.rotation.x = 0.55
+	for i in 4: # small warning lamps
+		var lamp := _vis(Vector3(-0.15 + i * 0.1, FLOOR_Y + 0.24, -3.38), Vector3(0.05, 0.035, 0.02), amber)
+		lamp.rotation.x = 0.55
+	var cockpit_light := OmniLight3D.new() # soft fill from behind the seat: lights the frame, not the glass
+	cockpit_light.light_color = Color(0.75, 0.9, 1.0)
+	cockpit_light.light_energy = 0.35
+	cockpit_light.omni_range = 2.2
+	cockpit_light.position = Vector3(0, FLOOR_Y + 1.6, -2.1)
+	add_child(cockpit_light)
+	_vis(Vector3(0, FLOOR_Y + 0.1, -2.95), Vector3(0.05, 0.6, 0.05), dark) # control stick
+	_vis(Vector3(0, FLOOR_Y - 0.05, -2.45), Vector3(0.6, 0.15, 0.6), dark) # pilot seat
+	_vis(Vector3(0, FLOOR_Y + 0.35, -2.15), Vector3(0.6, 0.8, 0.1), dark)
+	_vis(Vector3(0, 0.75, -3.95), Vector3(0.5, 0.12, 0.5), dark) # gunner seat (empty: the pilot works the turret)
+	var gsight := _vis(Vector3(0, 1.05, -4.45), Vector3(0.3, 0.2, 0.15), Mat.flat(Color(0.12, 0.12, 0.13), 0.5, 0.5))
+	gsight.rotation.x = 0.3
+
+
+## The old box-model exterior, used when gunship.glb is missing.
+func _build_box_exterior(hull: Material, dark: Material) -> void:
+	_vis(Vector3(0, FLOOR_Y - 0.4, 0), Vector3(2.2, 0.6, 3.8), hull) # belly
+	_vis(Vector3(0, FLOOR_Y + 0.4, -1.85), Vector3(2.4, 0.8, 0.1), hull) # bulkhead, lower half
+	_vis(Vector3(0, FLOOR_Y + 1.9, -1.85), Vector3(2.4, 0.4, 0.1), hull) # bulkhead, top strip
+	var frame := Mat.surface("rusty_metal_02", 1.0, Color(0.62, 0.66, 0.64), 0.6, 0.5)
+	var clear := _glass_mat()
+	for x in [-1.0, 1.0]:
+		_vis(Vector3(x, FLOOR_Y - 0.02, -2.8), Vector3(0.06, 0.16, 1.9), hull) # low sills
+		_glass.append(_vis(Vector3(x * 0.98, FLOOR_Y + 0.95, -2.85), Vector3(0.03, 1.8, 1.7), clear)) # side windows
+		var pillar := _vis(Vector3(x * 0.92, FLOOR_Y + 1.0, -3.6), Vector3(0.045, 1.7, 0.045), frame) # A-pillars
+		pillar.rotation.x = 0.35
+		_vis(Vector3(x * 0.98, FLOOR_Y + 1.92, -2.85), Vector3(0.04, 0.04, 1.7), frame) # roof rails
+	_vis(Vector3(0, FLOOR_Y + 2.0, -2.45), Vector3(2.0, 0.08, 1.2), hull) # cockpit roof
+	var canopy := _vis(Vector3(0, FLOOR_Y + 1.0, -3.66), Vector3(1.9, 1.75, 0.03), clear)
+	canopy.rotation.x = 0.35
+	_glass.append(canopy)
+	var chin_glass := _vis(Vector3(0, FLOOR_Y - 0.12, -3.98), Vector3(1.7, 0.45, 0.03), clear)
+	chin_glass.rotation.x = 0.9
+	_glass.append(chin_glass)
+	for g in _glass:
+		g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_vis(Vector3(0, FLOOR_Y + 1.88, -3.3), Vector3(1.9, 0.05, 0.05), frame)
+	_vis(Vector3(0, FLOOR_Y - 0.4, -3.85), Vector3(1.6, 0.25, 0.35), hull) # nose
+	_vis(NOSE + Vector3(0, 0.1, 0.3), Vector3(0.25, 0.25, 0.5), dark) # chin gun
+	for side in [-1.0, 1.0]: # stub wings with a missile pod each
+		_vis(Vector3(side * 2.4, FLOOR_Y + 1.8, 1.6), Vector3(2.4, 0.12, 1.2), hull)
+		_vis(Vector3(side * 3.2, FLOOR_Y + 1.5, 1.3), Vector3(0.4, 0.4, 1.8), dark)
+	_vis(Vector3(0, FLOOR_Y + 1.2, 5.0), Vector3(0.5, 0.5, 6.5), hull) # tail boom, fin, tail rotor
+	_vis(Vector3(0, FLOOR_Y + 2.0, 8.0), Vector3(0.12, 1.6, 1.0), hull)
+	_tail_rotor = Node3D.new()
+	_tail_rotor.position = Vector3(0.25, FLOOR_Y + 2.0, 8.0)
+	add_child(_tail_rotor)
+	var tb := MeshInstance3D.new()
+	var tbm := BoxMesh.new()
+	tbm.size = Vector3(0.04, 1.6, 0.15)
+	tb.mesh = tbm
+	tb.material_override = dark
+	_tail_rotor.add_child(tb)
+	for x in [-1.1, 1.1]: # skids
+		_vis(Vector3(x, 0.05, -0.3), Vector3(0.1, 0.1, 4.2), dark)
+		for z in [-1.2, 0.8]:
+			_vis(Vector3(x * 0.9, 0.45, z), Vector3(0.08, 0.8, 0.08), dark)
+	_vis(Vector3(0, FLOOR_Y + 2.5, 0), Vector3(0.2, 0.6, 0.2), dark) # rotor mast and blades
+	_rotor = Node3D.new()
+	_rotor.position = Vector3(0, FLOOR_Y + 2.85, 0)
+	add_child(_rotor)
+	for k in 4:
+		var blade := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.3, 0.04, 6.0)
+		blade.mesh = bm
+		blade.material_override = dark
+		blade.position = Vector3(sin(k * PI / 2.0), 0, cos(k * PI / 2.0)) * 3.0
+		blade.rotation.y = k * PI / 2.0
+		blade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_rotor.add_child(blade)
 
 
 func _solid(pos: Vector3, size: Vector3, mat) -> CollisionShape3D:
@@ -388,9 +483,14 @@ func _physics_process(delta: float) -> void:
 		_yaw = lerp_angle(_yaw, net_yaw, k)
 		_tilt = _tilt.lerp(net_tilt, k)
 		global_transform = _make_transform(global_position.lerp(net_pos, k))
-	for w in _side_walls: # walls in the door openings only while airborne, so you can step out after landing
-		if w.disabled != grounded:
-			w.set_deferred("disabled", grounded)
+	# Walls in the door openings: up while airborne and while down on a rescue
+	# roof; down once parked or landed at the destination so you can step out.
+	var walls_off := grounded and not doors_shut
+	for w in _side_walls:
+		if w.disabled != walls_off:
+			w.set_deferred("disabled", walls_off)
+	for i in _missile_nodes.size(): # rail missiles disappear as they're fired
+		_missile_nodes[i].visible = missiles > i * MISSILES / _missile_nodes.size()
 	_pilot_it.enabled = pilot_id == 0
 	if pilot_id != _prev_pilot:
 		var old := _prev_pilot
@@ -422,6 +522,11 @@ func _simulate(delta: float) -> void:
 		var r := _autopilot()
 		move = r[0]
 		view_yaw = r[1]
+		fire = r[2]
+		if fire:
+			aim = r[3]
+			if r[4] and missiles > MISSILES - 2: # test: fire a couple of missiles too
+				_launch_missile(aim)
 	elif pilot_id != 0 and float(_input["age"]) < 0.5:
 		move = _input["move"]
 		view_yaw = _input["yaw"]
@@ -437,6 +542,7 @@ func _simulate(delta: float) -> void:
 			level.tell_player(pilot_id, "Wait - everyone still alive has to be aboard before you lift off.")
 	if state == State.PARKED:
 		move = Vector3.ZERO
+	doors_shut = state == State.FLYING # down on a rescue roof the door walls stay up
 	_yaw = lerp_angle(_yaw, view_yaw, 1.0 - exp(-TURN_RATE * delta))
 	var yaw_basis := Basis(Vector3.UP, _yaw)
 	var speed := BOOST_SPEED if boost else SPEED
@@ -480,9 +586,10 @@ func _simulate(delta: float) -> void:
 		if _gun_cd <= 0.0:
 			_gun_cd = GUN_RATE
 			_gun_shot(aim)
-	# Getting close to pad B / landing on it.
+	_missile_cd -= delta
+	# Getting close to pad B / landing on it (only once the rescues are done).
 	var flat := Vector2(pos.x - pad_b.x, pos.z - pad_b.z).length()
-	if state == State.FLYING:
+	if state == State.FLYING and level.rescues_done():
 		if not _near_b and flat < 80.0:
 			_near_b = true
 			level.on_heli_near_pad_b()
@@ -524,25 +631,47 @@ func _gun_fx(delta: float) -> void:
 	Sfx.play_3d("smg", from, 0.0, 0.08, 160.0)
 
 
-## Host: the simple autopilot used by the --autoheli test: climb, fly to pad
-## B, then descend onto it. Returns [move, view_yaw].
+## Host: the autopilot used by the --autoheli test. level.heli_goal() says
+## what to do: fly to a point and land on it, or hover off a rescue roof and
+## shoot the infected on it. Returns [move, view_yaw, fire, aim, missile].
 func _autopilot() -> Array:
+	var goal: Dictionary = level.heli_goal()
 	var pos := global_position
-	var to := pad_b - pos
+	var target: Vector3 = goal.get("pos", pad_b)
+	var land: bool = goal.get("land", true)
+	var shoot = goal.get("shoot", null)
+	if shoot != null: # strafing: hold position 22 m off the roof, 12 m above it, nose on the target
+		var away := Vector3(pos.x - target.x, 0, pos.z - target.z)
+		if away.length() < 1.0:
+			away = Vector3.BACK
+		target = target + away.normalized() * 22.0 + Vector3.UP * 12.0
+	var to := target - pos
 	var flat := Vector2(to.x, to.z).length()
 	var view_yaw := _yaw
-	if flat > 3.0:
+	if shoot != null:
+		var ts: Vector3 = shoot - pos
+		view_yaw = atan2(-ts.x, -ts.z)
+	elif flat > 3.0:
 		view_yaw = atan2(-to.x, -to.z)
-	var alt := 32.0 if flat > 4.0 else pad_b.y
+	var alt := target.y
+	if land:
+		alt = maxf(32.0, target.y + 8.0) if flat > 4.0 else target.y
 	var move := Vector3(0, clampf((alt - pos.y) / 4.0, -1.0, 1.0), 0)
 	var inv := Basis(Vector3.UP, _yaw).inverse()
 	var local_to := inv * Vector3(to.x, 0, to.z)
 	var lv := inv * _vel
-	if pos.y > 20.0 or flat < 12.0:
-		# PD controller in the helicopter's frame: steer towards the pad, damped by velocity.
+	if pos.y > alt - 12.0 or flat < 12.0:
+		# PD controller in the helicopter's frame: steer towards the goal, damped by velocity.
 		move.x = clampf(local_to.x * 0.08 - lv.x * 0.25, -1.0, 1.0)
 		move.z = clampf(-local_to.z * 0.06 + lv.z * 0.12, -1.0, 1.0)
-	return [move, view_yaw]
+	var fire := false
+	var aim := Vector3.FORWARD
+	var missile := false
+	if shoot != null and flat < 8.0:
+		aim = ((shoot as Vector3) + Vector3.UP * 0.9 - nose_point()).normalized()
+		fire = true
+		missile = true
+	return [move, view_yaw, fire, aim, missile]
 
 
 # ---------------------------------------------------------------- RPCs and pilot changes
@@ -562,11 +691,32 @@ func request_pilot(id: int) -> void:
 		_input["age"] = 99.0
 
 
-## The pilot asks to leave the seat (only allowed on the ground).
+## The pilot asks to leave the seat (only on the ground, and not on a rescue roof).
 @rpc("any_peer", "call_local", "reliable")
 func request_leave() -> void:
-	if multiplayer.is_server() and Net.sender_id() == pilot_id and grounded:
+	if multiplayer.is_server() and Net.sender_id() == pilot_id and grounded and not doors_shut:
 		pilot_id = 0
+
+
+## The pilot pressed right mouse: fire a missile along the aim direction.
+@rpc("any_peer", "call_local", "reliable")
+func request_missile(aim: Vector3) -> void:
+	if multiplayer.is_server() and Net.sender_id() == pilot_id:
+		_launch_missile(aim.normalized())
+
+
+## Host: launch one rail missile (alternating wings). It is a throwable of
+## kind "missile" (throwable.gd), which ignores the gunship's own collision.
+func _launch_missile(aim: Vector3) -> void:
+	if missiles <= 0 or _missile_cd > 0.0 or state == State.PARKED:
+		return
+	_missile_cd = MISSILE_CD
+	missiles -= 1
+	var rail: Vector3 = RAILS[_rail % RAILS.size()]
+	_rail += 1
+	var origin := global_transform * (rail + Vector3(0, 0, -1.6))
+	level.request_throw("missile", origin, aim * MISSILE_SPEED + _vel)
+	level.play_sound_at.rpc("missile", origin, 6.0)
 
 
 ## Everyone: the pilot changed (pilot_id replicated). The local player starts

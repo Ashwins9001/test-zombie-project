@@ -57,7 +57,6 @@ const REGEN_RATE := 3.0 # health per second
 const REGEN_CAP := 60.0 # regeneration stops here; medkits heal the rest
 const MELEE_DAMAGE := 80.0
 const MELEE_RANGE := 2.7
-const TAP_TIME := 0.22 # R released faster than this = melee, held longer = reload
 const RELOADABLE := ["gun", "flame", "charge", "rocket"]
 const TP_OFFSET := Vector3(0.55, 0.3, 2.7) # third-person camera, over the right shoulder
 const TP_AIM_OFFSET := Vector3(0.5, 0.18, 1.3)
@@ -156,7 +155,6 @@ var _build_cooldown := 0.0
 var third_person := false
 var _tp_amount := 0.0 # 0 = first person, 1 = fully third person
 var _tp_shown := false
-var _r_held := -1.0
 var _slide_buffer := 0.0
 var _air_t := 0.0
 var _beam_hold := 0.0
@@ -183,6 +181,8 @@ func _enter_tree() -> void:
 
 func _ready() -> void:
 	add_to_group("players")
+	if level and level.daylight:
+		flashlight_on = false # broad daylight
 	collision_layer = LAYER_PLAYERS
 	collision_mask = LAYER_WORLD | LAYER_ZOMBIES
 	floor_max_angle = deg_to_rad(50)
@@ -322,6 +322,12 @@ func _unhandled_input(event: InputEvent) -> void:
 ## Field of view from the settings menu (default 95).
 func _base_fov() -> float:
 	return float(Game.settings.get("fov", 95.0))
+
+
+## Y: the infrared sight (handled by the level: it's a local, screen-wide effect).
+func toggle_infrared() -> void:
+	if level:
+		level.toggle_thermal()
 
 
 func _can_act() -> bool:
@@ -544,19 +550,11 @@ func _local_physics(delta: float) -> void:
 		if Input.is_action_just_pressed("weapon_special") and not downed:
 			switch_slot(2)
 		if Input.is_action_just_pressed("reload"):
-			_r_held = 0.0
-		if _r_held >= 0.0:
-			if Input.is_action_pressed("reload"):
-				_r_held += delta
-				if _r_held >= TAP_TIME: # held: reload
-					_r_held = -1.0
-					start_reload()
-			else: # tapped: melee
-				_r_held = -1.0
-				if downed:
-					start_reload()
-				else:
-					_melee()
+			start_reload()
+		if Input.is_action_just_pressed("melee") and not downed:
+			_melee()
+		if Input.is_action_just_pressed("infrared"):
+			toggle_infrared()
 		if Input.is_action_just_pressed("flashlight"):
 			flashlight_on = not flashlight_on
 			Sfx.play_ui("ui_click", -4.0)
@@ -1403,7 +1401,7 @@ func is_alive() -> bool:
 
 # ---------------------------------------------------------------- melee, heavy weapons
 
-## Tap R: a quick strike with whatever you're holding. One-shots a husk.
+## G: a quick strike with whatever you're holding. One-shots a husk.
 func _melee() -> void:
 	if melee_cooldown > 0.0 or heal_progress > 0.0:
 		return
@@ -1609,6 +1607,9 @@ func _pilot_physics(delta: float) -> void:
 	# Keep the view within ~70 degrees of the nose; the helicopter turns to follow it.
 	var hy: float = _heli.current_yaw()
 	pilot_yaw = hy + clampf(wrapf(pilot_yaw - hy, -PI, PI), -1.2, 1.2)
+	if _heli.autopilot: # test robot flying: look where the nose points
+		pilot_yaw = hy
+		pilot_pitch = -0.25
 	var can := _can_act() and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	var move := Vector3.ZERO
 	if can:
@@ -1634,6 +1635,9 @@ func _pilot_physics(delta: float) -> void:
 	var aim: Vector3 = (to - _heli.nose_point()).normalized()
 	pilot_aim_point = to
 	_heli.pilot_input.rpc_id(1, move, pilot_yaw, aim, can and Input.is_action_pressed("sprint"), can and Input.is_action_pressed("shoot"))
+	if can and Input.is_action_just_pressed("aim"): # right mouse: wing missile at the crosshair
+		var maim: Vector3 = (to - _heli.global_transform * Vector3(0, 2.15, -1.0)).normalized()
+		_heli.request_missile.rpc_id(1, maim)
 	# Height above whatever is below us (for the helmet display).
 	var ground_q := PhysicsRayQueryParameters3D.create(_heli.global_position + Vector3.UP * 0.5, _heli.global_position + Vector3.DOWN * 200.0, LAYER_WORLD, [_heli.get_rid()])
 	var g := get_world_3d().direct_space_state.intersect_ray(ground_q)

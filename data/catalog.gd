@@ -121,7 +121,7 @@ const SHOP_ITEMS := [
 	{"id": "revolver", "kind": "weapon", "price": 500, "desc": "Replaces your pistol. Slow, brutal, unlimited ammo."},
 	{"id": "medkit", "kind": "item", "name": "Trauma Kit", "price": 250, "max": 1, "desc": "Hold H for 3 seconds to heal most of your missing health. Can also get you back up."},
 	{"id": "pills", "kind": "item", "name": "Combat Stim", "price": 150, "max": 1, "desc": "Press Q: +40 health and 6 seconds of unlimited stamina. Can also get you back up."},
-	{"id": "grenade", "kind": "item", "name": "Frag Grenade", "price": 200, "max": 2, "desc": "Press G to throw. Explodes after 2 seconds."},
+	{"id": "grenade", "kind": "item", "name": "Frag Grenade", "price": 200, "max": 2, "desc": "Press X to throw. Explodes after 2 seconds."},
 	{"id": "molotov", "kind": "item", "name": "Firebomb", "price": 250, "max": 1, "desc": "Press F to throw. Sets an area on fire for 8 seconds."},
 	{"id": "armor", "kind": "upgrade", "name": "Ballistic Plating", "price": 450, "max": 1, "desc": "Take 25% less damage. Lost if you go down."},
 ]
@@ -137,6 +137,10 @@ const ENEMIES := {
 	"stalker": {"name": "Stalker", "hp": 160.0, "walk": 2.0, "run": 6.6, "damage": 12.0, "attack_rate": 0.8, "scale": 0.95, "reward": 60},
 	"wisp": {"name": "Wisp", "hp": 60.0, "walk": 2.0, "run": 5.5, "damage": 0.0, "attack_rate": 1.0, "scale": 1.0, "reward": 40,
 		"proj": "orb", "proj_rate": 2.0, "keep_away": 10.0},
+	# Phaser: blinks out in a burst of violet static and reappears right behind you.
+	"phaser": {"name": "Phaser", "hp": 85.0, "walk": 1.4, "run": 3.4, "damage": 8.0, "attack_rate": 0.9, "scale": 1.06, "reward": 60},
+	# Berserker: an armoured husk in what's left of a trooper's plate; attacks in frenzied 4-hit flurries.
+	"berserker": {"name": "Berserker", "hp": 220.0, "walk": 1.5, "run": 5.2, "damage": 5.0, "attack_rate": 0.28, "scale": 1.12, "reward": 70},
 	"screamer": {"name": "Screamer", "hp": 70.0, "walk": 1.0, "run": 7.0, "damage": 6.0, "attack_rate": 0.7, "scale": 0.95, "reward": 40},
 	# Bosses
 	"shrieker": {"name": "The Shrieker", "hp": 2400.0, "walk": 2.0, "run": 6.2, "damage": 14.0, "attack_rate": 1.2, "scale": 1.5, "reward": 300,

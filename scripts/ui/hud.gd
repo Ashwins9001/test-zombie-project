@@ -268,7 +268,9 @@ func show_center(text: String, duration: float = 2.5) -> void:
 func show_line(speaker: String, text: String) -> void:
 	line_label.text = "[%s]  %s" % [speaker, text]
 	line_panel.visible = true
-	_line_t = 7.0
+	# Spoken too, if there's a recording (assets/voice, see tools/gen_voices.py).
+	var spoken := Sfx.play_voice(speaker, text) if not (level and level.cinematic) else 0.0
+	_line_t = maxf(7.0, spoken + 1.5)
 
 
 func show_hit(headshot: bool) -> void:
@@ -404,11 +406,15 @@ func _update_local(p, delta: float) -> void:
 	if int(lo["pills"]) > 0:
 		parts.append("[Q] COMBAT STIM")
 	if int(lo["grenade"]) > 0:
-		parts.append("[G] FRAG x%d" % int(lo["grenade"]))
+		parts.append("[X] FRAG x%d" % int(lo["grenade"]))
 	if int(lo["molotov"]) > 0:
 		parts.append("[F] FIREBOMB")
 	if p.armor:
 		parts.append("PLATING")
+	# Infrared battery: [Y] IR followed by a 10-segment gauge.
+	var bat: float = level.thermal_battery
+	var segs := int(round(bat * 10.0))
+	parts.append("[Y] IR %s%s%s" % ["|".repeat(segs), ".".repeat(10 - segs), " ON" if level.thermal_on else ""])
 	items_label.text = "   ".join(parts)
 
 	var ads: float = p.view_model.ads_amount() if p.view_model else 0.0

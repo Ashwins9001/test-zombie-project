@@ -114,6 +114,39 @@ static func glass() -> StandardMaterial3D:
 	return m
 
 
+## A glass curtain wall for downtown towers: a generated texture of tinted
+## panes (each slightly different, like real reflective glass) framed by dark
+## steel mullions, one pane per 3.2 m x 3.6 m, mapped in world space like
+## surface(). Shiny and partly metallic, so it picks up the sky by day.
+static func curtain_wall(tint: Color) -> StandardMaterial3D:
+	var key := "curtain%s" % tint
+	if _cache.has(key):
+		return _cache[key]
+	var img := Image.create(64, 64, true, Image.FORMAT_RGB8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	for py in 2:
+		for px in 2:
+			var shade := rng.randf_range(0.75, 1.1)
+			for y in 32:
+				for x in 32:
+					var edge := x < 2 or y < 3 or x > 29 # mullions and the floor band
+					var v := 0.12 if edge else shade * (0.55 + 0.45 * float(y) / 32.0) # panes brighten towards the top (sky)
+					img.set_pixel(px * 32 + x, py * 32 + y, Color(v, v, v))
+	img.generate_mipmaps()
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = ImageTexture.create_from_image(img)
+	m.albedo_color = tint
+	m.metallic = 0.65
+	m.roughness = 0.12
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = true
+	m.uv1_scale = Vector3(1.0 / 6.4, 1.0 / 7.2, 1.0 / 6.4)
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	_cache[key] = m
+	return m
+
+
 ## Fabric / skin with procedural noise for texture variation and optional blood
 ## stains, used for characters. `blood` 0..1 controls how bloody it is.
 static func organic(base: Color, variation: float, blood: float, roughness: float, rim: float = 0.0, seed_value: int = 0) -> StandardMaterial3D:

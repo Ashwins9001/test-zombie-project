@@ -43,8 +43,12 @@ var _win_lit: Array = []
 var _win_board: Array = []
 var _dashes: Array = []
 var _puddles: Array = []
-var helicopter := false # hospital chapter: fly from the hospital roof to Kestrel Tower (see _landing_district)
-var _district_xf := Transform3D.IDENTITY # where the Kestrel Tower district sits
+var helicopter := false # chapter 6: fly from the clinic roof over the rescue roofs to Mercy General (see _landing_district)
+var _district_xf := Transform3D.IDENTITY # where the Mercy General district sits
+## Rescue rooftops on the gunship run, in the last segment's frame:
+## [centre x, roof height, centre z offset from the segment end, survivors].
+const RESCUE_ROOFS := [[-24.0, 10.0, -38.0, 2], [28.0, 15.0, -52.0, 1], [-12.0, 7.0, -74.0, 2]]
+const RESCUE_SIZE := 15.0
 var _pickup_count := 0
 
 
@@ -62,8 +66,13 @@ func build(parent: Node3D, ch: Dictionary) -> Dictionary:
 	info = {"spawn_points": [], "player_spawns": [], "end_zone": AABB(), "start_zone": AABB(),
 		"path": [], "length": 0.0, "interactables": {}, "start_door": null, "scare_points": [],
 		"blockades": [], "finale": {}, "bounds": AABB(), "beacon": {}, "wrecks": [],
-		"safe_zones": [], "lurk_points": []}
+		"safe_zones": [], "lurk_points": [], "rescue_roofs": [], "roof_points": []}
 	_layout()
+	if chapter.get("coast", false):
+		# The sea starts where the last street ends (it runs west, -x, onto
+		# the pier): everything west of coast_x is water.
+		var path: Array = info["path"]
+		info["coast_x"] = (path[path.size() - 1] as Vector3).x
 	_ground()
 	_place_blockades()
 	_place_wrecks()
@@ -83,6 +92,8 @@ func build(parent: Node3D, ch: Dictionary) -> Dictionary:
 		_landing_district()
 	else:
 		_end_room()
+	if info.has("coast_x"):
+		_ocean()
 	_flush_multimeshes()
 	return info
 
@@ -103,7 +114,9 @@ func _layout() -> void:
 		node.transform = Transform3D(Basis(Vector3.UP, yaw), pos)
 		base.add_child(node)
 		segs.append({"node": node, "len": length, "start": dist, "blocked": [], "occupied": [],
-			"first": i == 0, "last": i == route.size() - 1})
+			"first": i == 0, "last": i == route.size() - 1,
+			"style": String(r.get("style", chapter["style"])), # per-segment street style
+			"sea": float(r.get("sea", 0.0))}) # which side the beach and ocean are on (-1 left, 1 right, 0 none)
 		var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
 		if i < route.size() - 1:
 			var center := pos + fwd * (length + width * 0.5)
@@ -123,7 +136,7 @@ func _layout() -> void:
 	for p in path:
 		bounds = bounds.expand(p)
 	if helicopter:
-		# Kestrel Tower's district: past the hospital, beyond a block of
+		# Mercy General's district: past the clinic, beyond a block of
 		# rooftops, offset to one side so the flight isn't a straight line.
 		var last: Node3D = segs[segs.size() - 1]["node"]
 		var F := -float(segs[segs.size() - 1]["len"]) - 0.5
@@ -147,6 +160,7 @@ func _seg_at(d: float) -> Array:
 func _begin(s: Dictionary) -> void:
 	_seg = s
 	root = s["node"]
+	style = String(s.get("style", chapter["style"]))
 
 
 func _g(local: Vector3) -> Vector3:
@@ -218,6 +232,9 @@ func _ground() -> void:
 			b = AABB(Vector3(e.x, b.position.y, b.position.z), Vector3(b.end.x - e.x, b.size.y, b.size.z))
 		else:
 			b.size.x = e.x - b.position.x
+	if info.has("coast_x"): # nothing solid west of the shoreline
+		var cx: float = info["coast_x"]
+		b = AABB(Vector3(cx, b.position.y, b.position.z), Vector3(b.end.x - cx, b.size.y, b.size.z))
 	var c := b.get_center()
 	var wet: bool = chapter["rain"]
 	Props.blocker(base, Vector3(c.x, -0.5, c.z), Vector3(b.size.x, 1.0, b.size.z))
@@ -227,7 +244,7 @@ func _ground() -> void:
 
 
 func _sidewalks(length: float, z0: float) -> void:
-	if style == "highway":
+	if style in ["highway", "desert"]: # open roads and sand streets have no kerbs
 		return
 	var wet: bool = chapter["rain"]
 	var pave := Mat.surface("concrete_pavement", 2.5, Color(0.75, 0.75, 0.75), 0.6 if wet else 1.0)
@@ -251,11 +268,15 @@ func _street(s: Dictionary) -> void:
 	if s["last"]:
 		z_end = -length if finale else -length - 16.0
 	_sidewalks(length + (17.0 if s["first"] else 0.0), 17.0 if s["first"] else 0.0)
+	var sea := float(s.get("sea", 0.0))
 	if style == "highway":
 		_highway(length, s["first"], s["last"])
 	else:
-		_buildings(-1.0, z_start, z_end)
-		_buildings(1.0, z_start, z_end)
+		for side in [-1.0, 1.0]:
+			if side == sea:
+				_beach(side, length, z_start)
+			else:
+				_buildings(side, z_start, z_end)
 	_street_props(length)
 	_lamps(length)
 	_pickups(length)
@@ -298,6 +319,17 @@ func _facade_mat() -> Material:
 		"hospital":
 			var tints := [Color(0.82, 0.84, 0.85), Color(0.7, 0.76, 0.8), Color(0.78, 0.8, 0.74)]
 			return Mat.surface("plastered_wall_04", 4.0, tints[rng.randi() % tints.size()])
+		"beach": # sun-bleached pastel stucco
+			var tints := [Color(0.95, 0.66, 0.55), Color(0.65, 0.88, 0.78), Color(0.98, 0.9, 0.72), Color(0.62, 0.8, 0.92), Color(0.85, 0.72, 0.88), Color(0.98, 0.96, 0.9)]
+			return Mat.surface("plastered_wall_04", 4.0, tints[rng.randi() % tints.size()])
+		"glass": # downtown curtain-wall towers
+			var tints := [Color(0.45, 0.6, 0.72), Color(0.55, 0.5, 0.42), Color(0.4, 0.62, 0.6), Color(0.6, 0.64, 0.68)]
+			return Mat.curtain_wall(tints[rng.randi() % tints.size()])
+		"desert": # sandstone blocks, some lime-washed in ochre
+			if rng.randf() < 0.7:
+				return Mat.surface("sandstone_brick_wall_01", 3.0, Color(1.0, 0.92, 0.82).darkened(rng.randf() * 0.2))
+			var tints := [Color(0.85, 0.65, 0.42), Color(0.92, 0.82, 0.66), Color(0.78, 0.55, 0.4)]
+			return Mat.surface("plastered_wall_04", 4.0, tints[rng.randi() % tints.size()])
 	if rng.randf() < 0.6:
 		return Mat.surface("red_brick_03", 3.0, Color(0.75, 0.68, 0.62).darkened(rng.randf() * 0.3))
 	var plaster_tints := [Color(0.75, 0.7, 0.6), Color(0.6, 0.62, 0.6), Color(0.7, 0.6, 0.55)]
@@ -316,6 +348,12 @@ func _building_height() -> float:
 			return rng.randf_range(6.0, 11.0)
 		"hospital":
 			return rng.randf_range(10.0, 18.0)
+		"beach":
+			return rng.randf_range(6.0, 13.0)
+		"glass":
+			return rng.randf_range(26.0, 62.0)
+		"desert":
+			return rng.randf_range(4.0, 9.0)
 	return rng.randf_range(7.0, 14.0)
 
 
@@ -330,10 +368,32 @@ func _building(side: float, z_start: float, w: float) -> void:
 	if h > 8.0:
 		Props.box(root, Vector3(side * (KERB - 0.06), 3.6, cz), Vector3(0.15, 0.25, w), trim, false)
 
+	if h < 16.0 and w > 6.0: # a roof edge the infected can drop off (swarms)
+		info["roof_points"].append(_g(Vector3(side * (KERB - 0.4), h + 0.2, cz)))
 	var face := side * (KERB - 0.04)
 	var cols := maxi(1, int((w - 2.0) / 2.8))
 	var spacing := (w - 2.0) / cols
 	var y := 4.6
+	if style == "glass":
+		# The whole facade is window: a darker lobby band, a steel canopy
+		# over the entrance and a lit sign.
+		Props.box(root, Vector3(side * (KERB - 0.05), 2.0, cz), Vector3(0.1, 4.0, w - 0.6), Mat.glass(), false)
+		Props.box(root, Vector3(side * (KERB - 1.0), 4.1, cz), Vector3(2.0, 0.15, minf(6.0, w * 0.5)), Mat.surface("rusty_metal_02", 1.0, Color(0.6, 0.62, 0.64), 0.4, 0.8), false)
+		Props.box(root, Vector3(side * (KERB - 0.06), h - 1.5, cz), Vector3(0.12, 1.2, w * 0.5), Mat.flat(Color(0.12, 0.13, 0.15), 0.4, 0.6), false)
+		return
+	if style == "desert":
+		# Small deep-set windows, a wooden door, a cloth awning, roof parapet and water jar.
+		for c in cols:
+			var wz := z_start - 1.0 - spacing * (c + 0.5)
+			if rng.randf() < 0.6:
+				_window(_win_dark, Vector3(face, 2.4 if h < 6.0 else 4.6, wz))
+		Props.box(root, Vector3(side * (KERB + depth * 0.5), h + 0.35, cz), Vector3(depth + 0.3, 0.7, w + 0.3), mat, false)
+		Props.box(root, Vector3(side * (KERB - 0.05), 1.2, cz), Vector3(0.12, 2.4, 1.3), Mat.surface("weathered_planks", 1.0, Color(0.5, 0.36, 0.24)), false)
+		if rng.randf() < 0.55:
+			var cloth := [Color(0.7, 0.2, 0.12), Color(0.85, 0.65, 0.25), Color(0.2, 0.35, 0.55), Color(0.85, 0.82, 0.72)][rng.randi() % 4] as Color
+			var aw := Props.box(root, Vector3(side * (KERB - 1.1), 2.8, cz + rng.randf_range(-w * 0.2, w * 0.2)), Vector3(2.2, 0.1, minf(4.0, w * 0.6)), Mat.organic(cloth, 0.3, 0.0, 0.95, 0.0, 63), false)
+			aw.rotation.z = side * 0.25
+		return
 	if style not in ["harbor", "industrial"]:
 		while y < h - 1.5:
 			for c in cols:
@@ -413,6 +473,131 @@ func _alley(side: float, z_start: float, gap: float) -> void:
 		info["scare_points"].append(_g(Vector3(side * (KERB + 1.8), 0.0, cz)))
 
 
+## The sea side of a beach street: a plank boardwalk with palms, then the
+## sand down to the shoreline (info["coast_x"]), with lifeguard towers,
+## abandoned umbrellas and towels, a crashed car or two, and Bloom growths
+## washed up along the tide line. The infected come up off the sand, so some
+## spawn points go down there too.
+func _beach(side: float, length: float, z_start: float) -> void:
+	var z0 := z_start
+	var z1 := -length - (16.0 if _seg["last"] else 1.0)
+	var seg_len := z0 - z1
+	var cz := (z0 + z1) * 0.5
+	# How far it is from the kerb to the water, measured along this side.
+	var kerb_w := _g(Vector3(side * KERB, 0, cz))
+	var dir := (_g(Vector3(side * (KERB + 1.0), 0, cz)) - kerb_w).normalized()
+	var to_sea: float = 60.0
+	if info.has("coast_x") and absf(dir.x) > 0.5:
+		to_sea = maxf(12.0, (kerb_w.x - float(info["coast_x"])) * signf(-dir.x))
+	var planks := Mat.surface("weathered_planks", 2.0, Color(0.72, 0.64, 0.52), 0.9)
+	var sand := Mat.surface("sand_01", 5.0, Color(1.0, 0.95, 0.85), 1.0)
+	# Boardwalk: 5 m of planks, posts and a rail on the sand side.
+	Props.box(root, Vector3(side * (KERB + 2.5), 0.08, cz), Vector3(5.0, 0.12, seg_len), planks, false)
+	var post := Mat.surface("weathered_planks", 1.0, Color(0.55, 0.48, 0.4))
+	Props.box(root, Vector3(side * (KERB + 5.0), 0.95, cz), Vector3(0.08, 0.08, seg_len), post, false)
+	var pz := z0 - 1.0
+	while pz > z1:
+		Props.box(root, Vector3(side * (KERB + 5.0), 0.5, pz), Vector3(0.12, 1.0, 0.12), post, false)
+		pz -= 3.0
+	# Sand all the way to the water.
+	Props.box(root, Vector3(side * (KERB + 5.0 + to_sea * 0.5), 0.03, cz), Vector3(to_sea + 0.2, 0.06, seg_len), sand, false)
+	# Palms along the boardwalk.
+	var z := z0 - rng.randf_range(2.0, 8.0)
+	while z > z1 + 3.0:
+		Props.palm(root, Vector3(side * (KERB + 4.3), 0.1, z), rng.randi(), rng.randf() * TAU)
+		_seg["occupied"].append([side * (KERB + 4.3), z, 0.6])
+		z -= rng.randf_range(9.0, 15.0)
+	# Out on the sand: lifeguard towers, umbrellas and towels, wrecks, Bloom.
+	var umbrella := [Color(0.9, 0.25, 0.2), Color(0.2, 0.55, 0.85), Color(0.95, 0.8, 0.25), Color(0.25, 0.7, 0.45)]
+	z = z0 - rng.randf_range(10.0, 25.0)
+	while z > z1 + 5.0:
+		var x := side * (KERB + 5.0 + to_sea * rng.randf_range(0.35, 0.6))
+		Props.lifeguard(root, Vector3(x, 0.05, z), PI if side < 0.0 else 0.0)
+		z -= rng.randf_range(45.0, 70.0)
+	for i in int(seg_len / 9.0):
+		var x := side * (KERB + 6.0 + rng.randf_range(0.0, to_sea - 6.0))
+		var zz := rng.randf_range(z1 + 2.0, z0 - 2.0)
+		var col: Color = umbrella[rng.randi() % umbrella.size()]
+		if rng.randf() < 0.5:
+			Props.cylinder(root, Vector3(x, 1.1, zz), 0.03, 2.2, post, Vector3(rng.randf_range(-0.3, 0.3), 0, rng.randf_range(-0.3, 0.3)))
+			var top := MeshInstance3D.new()
+			var cone := CylinderMesh.new()
+			cone.top_radius = 0.05
+			cone.bottom_radius = 1.3
+			cone.height = 0.5
+			cone.radial_segments = 8
+			top.mesh = cone
+			top.material_override = Mat.organic(col, 0.25, 0.0, 0.9, 0.0, 64)
+			top.position = Vector3(x, 2.25, zz)
+			root.add_child(top)
+		else: # a towel, dropped where someone ran
+			Props.box(root, Vector3(x, 0.07, zz), Vector3(0.9, 0.01, 1.8), Mat.organic(col, 0.35, 0.05, 0.95, 0.0, 65), false, rng.randf() * TAU)
+	for i in int(seg_len / 60.0) + 1:
+		var x := side * (KERB + 8.0 + rng.randf_range(0.0, to_sea * 0.5))
+		var zz := rng.randf_range(z1 + 6.0, z0 - 6.0)
+		Props.wreck(root, Vector3(x, 0.0, zz), rng.randf() * TAU, rng.randi_range(1, 2), false)
+	for i in int(seg_len / 14.0):
+		var x := side * (KERB + 5.0 + to_sea - rng.randf_range(1.0, 6.0))
+		var zz := rng.randf_range(z1 + 2.0, z0 - 2.0)
+		Props.bloom(root, Vector3(x, 0.0, zz), rng.randi(), rng.randf() * TAU, rng.randf_range(0.6, 1.4))
+	# The infected come up off the beach.
+	z = z0 - 8.0
+	while z > z1 + 4.0:
+		info["spawn_points"].append(_g(Vector3(side * (KERB + 5.0 + to_sea * rng.randf_range(0.4, 0.9)), 0.0, z)))
+		z -= 18.0
+
+
+## A low concrete sea wall closing a junction's side that faces the sand.
+func _sea_wall(d: Vector3) -> void:
+	var hw := width * 0.5
+	var along := Vector3(absf(d.z), 0, absf(d.x))
+	var c := d * (hw + 0.3) + Vector3.UP * 0.6
+	Props.box(root, c, along * (width + 0.6) + Vector3(absf(d.x), 0, absf(d.z)) * 0.6 + Vector3.UP * 1.2, Mat.surface("concrete_wall_008", 2.0, Color(0.8, 0.78, 0.72)), true)
+	Props.blocker(root, c + Vector3.UP * 1.4, along * (width + 0.6) + Vector3(absf(d.x), 0, absf(d.z)) * 0.6 + Vector3.UP * 1.6)
+
+
+## The ocean west of the shoreline: a big animated water plane (shaders/
+## ocean.gdshader: rolling waves, fresnel, foam where it meets the sand), the
+## wet sand line, and an invisible wall so nobody wades out.
+func _ocean() -> void:
+	var cx: float = info["coast_x"]
+	var b: AABB = info["bounds"]
+	var water := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(900.0, b.size.z + 900.0)
+	plane.subdivide_width = 120
+	plane.subdivide_depth = 120
+	water.mesh = plane
+	var wm := ShaderMaterial.new()
+	wm.shader = load("res://shaders/ocean.gdshader")
+	wm.set_shader_parameter("shore_x", cx)
+	var chop := NoiseTexture2D.new()
+	chop.seamless = true
+	chop.as_normal_map = true
+	chop.bump_strength = 4.0
+	chop.width = 256
+	chop.height = 256
+	var cn := FastNoiseLite.new()
+	cn.frequency = 0.03
+	chop.noise = cn
+	wm.set_shader_parameter("chop", chop)
+	water.material_override = wm
+	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	water.position = Vector3(cx - 445.0, -0.35, b.get_center().z)
+	base.add_child(water)
+	# Wet, darker sand sloping into the surf, and the wall.
+	Props.box(base, Vector3(cx + 3.0, 0.02, b.get_center().z), Vector3(6.0, 0.05, b.size.z), Mat.surface("sand_01", 4.0, Color(0.62, 0.55, 0.45), 0.35), false)
+	# The wall runs the whole shore except a gap for the pier (finale chapters).
+	var gap_z: float = (info["path"][info["path"].size() - 1] as Vector3).z
+	var gap := 16.0 if finale else 0.0
+	var z_lo := b.position.z
+	var z_hi := b.end.z
+	for span in [[z_lo, gap_z - gap], [gap_z + gap, z_hi]]:
+		var l: float = span[1] - span[0]
+		if l > 0.5:
+			Props.blocker(base, Vector3(cx - 0.5, 2.0, (span[0] + span[1]) * 0.5), Vector3(1.0, 6.0, l))
+
+
 func _highway(length: float, first: bool, last: bool) -> void:
 	var concrete := Mat.surface("concrete_wall_008", 3.0, Color(0.6, 0.6, 0.58))
 	var z0 := 16.0 if first else -0.5
@@ -449,6 +634,9 @@ func _intersection(x: Dictionary) -> void:
 	base.add_child(node)
 	root = node
 	_seg = {"blocked": [], "occupied": [], "len": width}
+	var idx := int(x["index"])
+	style = String(segs[mini(idx + 1, segs.size() - 1)]["style"]) # the street you turn into
+	var sea := float(segs[idx].get("sea", 0.0)) # coming off the beach: no buildings on the sand side
 	var hw := width * 0.5
 	var turn: String = x["turn"]
 	var exit_dir := Vector3.LEFT if turn == "left" else Vector3.RIGHT
@@ -457,6 +645,8 @@ func _intersection(x: Dictionary) -> void:
 	# Corner blocks fill the four corners (set a little behind the street facades).
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
+			if sea != 0.0 and sx == sea:
+				continue
 			var h := _building_height()
 			var c := Vector3(sx * (hw + 0.3 + CORNER * 0.5), h * 0.5, sz * (hw + 0.3 + CORNER * 0.5))
 			Props.box(root, c, Vector3(CORNER, h, CORNER), _facade_mat(), true)
@@ -465,7 +655,9 @@ func _intersection(x: Dictionary) -> void:
 	var side_kind: String = x["side"]
 	for i in closed.size():
 		var d: Vector3 = closed[i]
-		if i == 0 and side_kind != "":
+		if sea != 0.0 and d.x == sea:
+			_sea_wall(d) # a low wall onto the sand instead of a building
+		elif i == 0 and side_kind != "":
 			_stub(node, d, side_kind, String(x["special"]))
 		else:
 			_closed_side(d)
@@ -722,7 +914,10 @@ func _pier() -> void:
 	wmat.uv1_scale = Vector3(60, 60, 60)
 	water.material_override = wmat
 	water.position = Vector3(0, -1.6, pz - 150.0)
-	root.add_child(water)
+	if not info.has("coast_x"): # coast chapters have the animated ocean instead (_ocean)
+		root.add_child(water)
+	else:
+		water.free()
 	# Railings: invisible walls keep everyone on the pier.
 	Props.blocker(root, Vector3(-15.5, 2.0, pz - 16.0), Vector3(1.0, 4.0, 32.0))
 	Props.blocker(root, Vector3(15.5, 2.0, pz - 16.0), Vector3(1.0, 4.0, 32.0))
@@ -851,6 +1046,7 @@ func _ambulance(pos: Vector3, yaw: float) -> void:
 func _hospital_tower() -> void:
 	var F: float = -float(_seg["len"]) - 0.5
 	var pad := _stair_tower(F, Color(0.8, 0.82, 0.84))
+	_sign("CALDER ST. CLINIC", Vector3(0, 8.5, F + 0.2), 0.0, Color(0.4, 0.9, 1.0))
 	info["heli_pad"] = pad
 	info["tower_door"] = root.transform * Vector3(0, 1.4, F) # where the waymarker points before the climb
 	info["heli_yaw"] = root.rotation.y + PI / 2.0 # parked sideways so the tail clears the parapet
@@ -858,7 +1054,7 @@ func _hospital_tower() -> void:
 
 ## A stairwell tower with a helipad on the roof; returns the pad's world position.
 ## The roof is added to info["safe_zones"]: enemies never target anyone up
-## there (see level.is_safe). door = true (Kestrel Tower) closes the bottom of
+## there (see level.is_safe). door = true (Mercy General) closes the bottom of
 ## the last flight with a door, so the infected wandering the stairwell below
 ## can't reach the roof until the survivors open it.
 func _stair_tower(F: float, tint: Color, door: bool = false) -> Vector3:
@@ -935,10 +1131,16 @@ func _stair_tower(F: float, tint: Color, door: bool = false) -> Vector3:
 	Props.box(root, Vector3(0, H + 0.5, F - 0.15), Vector3(hw * 2.0, 1.0, 0.3), shell, true)
 	var pad := Props.cylinder(root, Vector3(0, H + 0.02, F - 10.5), 4.5, 0.04, Mat.flat(Color(0.18, 0.2, 0.22), 0.7))
 	pad.rotation = Vector3.ZERO
-	var paint := Mat.emissive(Color(0.95, 0.9, 0.6), 0.8)
-	Props.box(root, Vector3(-1.0, H + 0.05, F - 10.5), Vector3(0.4, 0.02, 3.0), paint, false) # "H"
-	Props.box(root, Vector3(1.0, H + 0.05, F - 10.5), Vector3(0.4, 0.02, 3.0), paint, false)
-	Props.box(root, Vector3(0, H + 0.05, F - 10.5), Vector3(2.0, 0.02, 0.4), paint, false)
+	if door: # Mercy General: a big red cross on a white square
+		Props.box(root, Vector3(0, H + 0.045, F - 10.5), Vector3(5.2, 0.02, 5.2), Mat.emissive(Color(0.9, 0.9, 0.88), 0.5), false)
+		var red := Mat.emissive(Color(1.0, 0.08, 0.05), 2.2)
+		Props.box(root, Vector3(0, H + 0.06, F - 10.5), Vector3(1.3, 0.02, 4.2), red, false)
+		Props.box(root, Vector3(0, H + 0.06, F - 10.5), Vector3(4.2, 0.02, 1.3), red, false)
+	else:
+		var paint := Mat.emissive(Color(0.95, 0.9, 0.6), 0.8)
+		Props.box(root, Vector3(-1.0, H + 0.05, F - 10.5), Vector3(0.4, 0.02, 3.0), paint, false) # "H"
+		Props.box(root, Vector3(1.0, H + 0.05, F - 10.5), Vector3(0.4, 0.02, 3.0), paint, false)
+		Props.box(root, Vector3(0, H + 0.05, F - 10.5), Vector3(2.0, 0.02, 0.4), paint, false)
 	for corner in [Vector3(-hw + 1, H + 1.2, F - 1.5), Vector3(hw - 1, H + 1.2, F - 1.5), Vector3(-hw + 1, H + 1.2, F - 15), Vector3(hw - 1, H + 1.2, F - 15)]:
 		var flood := OmniLight3D.new()
 		flood.light_color = Color(1.0, 0.95, 0.85)
@@ -972,11 +1174,13 @@ func _stair_tower(F: float, tint: Color, door: bool = false) -> Vector3:
 	return root.transform * Vector3(0, H, F - 10.5)
 
 
-## A block of rooftops between the hospital and Kestrel Tower: you fly over
+## A block of rooftops between the clinic and Mercy General: you fly over
 ## it. Heights vary (6-24 m) so the pilot has to climb over the tall ones.
 func _rooftops() -> void:
 	var F: float = -float(_seg["len"]) - 0.5
 	var flick := preload("res://scripts/fx/flicker.gd")
+	for r in RESCUE_ROOFS:
+		_rescue_roof(Vector3(r[0], r[1], F + float(r[2])), int(r[3]))
 	var x := -40.0
 	while x < 70.0:
 		var z := F - 20.0
@@ -985,7 +1189,7 @@ func _rooftops() -> void:
 			var d := rng.randf_range(10.0, 15.0)
 			var h := rng.randf_range(6.0, 24.0)
 			var c := Vector3(x + w * 0.5, h * 0.5, z - d * 0.5)
-			if rng.randf() < 0.82 and not _hits_district(c, Vector3(w - 1.5, h, d - 1.5)):
+			if rng.randf() < 0.82 and not _hits_district(c, Vector3(w - 1.5, h, d - 1.5)) and not _hits_rescue(c, Vector3(w - 1.5, h, d - 1.5), F):
 				Props.box(root, c, Vector3(w - 1.5, h, d - 1.5), _facade_mat(), true)
 				for k in rng.randi_range(0, 3): # rooftop clutter: vents, AC units, water tanks
 					Props.box(root, Vector3(c.x + rng.randf_range(-w * 0.3, w * 0.3), h + 0.6, c.z + rng.randf_range(-d * 0.3, d * 0.3)), Vector3(1.4, 1.2, 1.4), Mat.surface("rusty_metal_02", 1.0, Color(0.4, 0.4, 0.4), 0.8, 0.6), false)
@@ -1004,8 +1208,76 @@ func _rooftops() -> void:
 		x += rng.randf_range(10.0, 15.0)
 
 
+## Would a filler block overlap one of the rescue buildings (plus a 5 m gap,
+## so the rotor clears its neighbours)?
+func _hits_rescue(c: Vector3, sz: Vector3, F: float) -> bool:
+	for r in RESCUE_ROOFS:
+		var m := RESCUE_SIZE * 0.5 + 5.0
+		if absf(c.x - float(r[0])) < m + sz.x * 0.5 and absf(c.z - (F + float(r[2]))) < m + sz.z * 0.5:
+			return true
+	return false
+
+
+## One rescue rooftop: a flat-roofed block with a low parapet, a stair hut and
+## water tank in one corner, a ring of orange flares around a clear landing
+## spot, and the survivors huddled by the hut. Where the infected prowl and
+## where the survivors stand go into info["rescue_roofs"] for level.gd.
+func _rescue_roof(c: Vector3, survivors: int) -> void:
+	var S := RESCUE_SIZE
+	var h := c.y
+	var mat := _facade_mat()
+	Props.box(root, Vector3(c.x, h * 0.5, c.z), Vector3(S, h, S), mat, true)
+	for side in [-1.0, 1.0]: # parapet, knee high
+		Props.box(root, Vector3(c.x + side * (S * 0.5 - 0.15), h + 0.25, c.z), Vector3(0.3, 0.5, S), mat, true)
+		Props.box(root, Vector3(c.x, h + 0.25, c.z + side * (S * 0.5 - 0.15)), Vector3(S, 0.5, 0.3), mat, true)
+	var hut := Vector3(c.x - S * 0.5 + 2.2, h, c.z - S * 0.5 + 2.2)
+	Props.box(root, hut + Vector3(0, 1.4, 0), Vector3(3.2, 2.8, 3.2), mat, true)
+	Props.box(root, hut + Vector3(1.61, 1.0, 0.6), Vector3(0.05, 2.0, 1.0), Mat.surface("rusty_metal_02", 1.0, Color(0.5, 0.3, 0.25), 0.7, 0.6), false)
+	Props.cylinder(root, hut + Vector3(0.2, 3.6, 0.0), 1.1, 1.6, Mat.surface("rusty_metal_02", 1.0, Color(0.45, 0.42, 0.38), 0.8, 0.5))
+	var pad := Vector3(c.x + 1.8, h, c.z + 1.8)
+	var orange := Mat.emissive(Color(1.0, 0.45, 0.1), 5.0)
+	for k in 6:
+		var a := TAU * k / 6.0
+		Props.cylinder(root, pad + Vector3(cos(a) * 4.8, 0.15, sin(a) * 4.8), 0.1, 0.3, orange)
+	var flick := preload("res://scripts/fx/flicker.gd")
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.5, 0.2)
+	light.light_energy = 3.0
+	light.omni_range = 14.0
+	light.position = pad + Vector3.UP * 1.5
+	light.set_script(flick)
+	light.set("mode", "fire")
+	root.add_child(light)
+	var zombies: Array = []
+	for k in 10: # where the infected prowl: around the landing spot and the edges
+		var a := TAU * k / 10.0 + rng.randf_range(-0.2, 0.2)
+		var rr := rng.randf_range(2.5, 5.5)
+		zombies.append(root.transform * (pad + Vector3(cos(a) * rr, 0.1, sin(a) * rr)))
+	var people: Array = []
+	for k in survivors: # huddled beside the hut, on top of a crate stack out of reach
+		people.append(root.transform * (hut + Vector3(2.4 + k * 0.9, 0.0, 0.3 + k * 0.4)))
+	info["rescue_roofs"].append({"pad": root.transform * pad, "zombies": zombies, "survivors": people,
+		"center": root.transform * Vector3(c.x, h, c.z)})
+
+
+## A glowing building sign (Label3D) on a wall, facing local +z rotated by yaw.
+func _sign(text: String, pos: Vector3, yaw: float, color: Color) -> void:
+	var l := Label3D.new()
+	l.text = text
+	l.font = preload("res://assets/fonts/Oswald.ttf")
+	l.font_size = 160
+	l.pixel_size = 0.008
+	l.modulate = color
+	l.outline_size = 0
+	l.shaded = false
+	l.double_sided = false
+	l.position = pos
+	l.rotation.y = yaw
+	root.add_child(l)
+
+
 ## Would a rooftop block (centre c, size sz, in the current frame) overlap
-## Kestrel Tower or its street? Checked in the district's own frame, where
+## Mercy General or its street? Checked in the district's own frame, where
 ## the tower covers z 0..+17 and the street z 0..-42 (plus a margin).
 func _hits_district(c: Vector3, sz: Vector3) -> bool:
 	var inv := _district_xf.affine_inverse()
@@ -1020,13 +1292,13 @@ func _hits_district(c: Vector3, sz: Vector3) -> bool:
 	return hi.x > -m and lo.x < m and hi.y > -46.0 and lo.y < 22.0
 
 
-## Kestrel Tower's district, reachable only by helicopter: the tower (pad B on
+## Mercy General's district, reachable only by air: the hospital tower (pad B on
 ## its roof, stairwell down), a short walled street, and the shelter at the
 ## end of it. Laid out like one more street segment (frame _district_xf).
 func _landing_district() -> void:
 	var L := 42.0
 	var node := Node3D.new()
-	node.name = "Kestrel"
+	node.name = "MercyDistrict"
 	node.transform = _district_xf
 	base.add_child(node)
 	var dseg := {"node": node, "len": L, "start": float(info["length"]), "blocked": [], "occupied": [], "first": false, "last": false}
@@ -1039,12 +1311,14 @@ func _landing_district() -> void:
 	_end_room()
 	# The tower faces down the street: its own frame is turned around.
 	var tnode := Node3D.new()
-	tnode.name = "KestrelTower"
+	tnode.name = "MercyTower"
 	tnode.transform = _district_xf * Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO)
 	base.add_child(tnode)
 	root = tnode
-	var pad := _stair_tower(-0.5, Color(0.55, 0.58, 0.62), true)
+	var pad := _stair_tower(-0.5, Color(0.86, 0.86, 0.84), true)
 	info["pad_b"] = pad
+	_sign("MERCY GENERAL", Vector3(0, 8.5, -0.3), 0.0, Color(1.0, 0.15, 0.1)) # over the street
+	_sign("MERCY GENERAL", Vector3(0, 8.5, -16.7), PI, Color(1.0, 0.15, 0.1)) # facing the incoming gunship
 	# More loiterers in the street between the tower and the shelter.
 	for k in 8:
 		info["lurk_points"].append(_district_xf * Vector3(rng.randf_range(-5.0, 5.0), 0.1, rng.randf_range(-8.0, -34.0)))
@@ -1172,7 +1446,12 @@ func _street_props(length: float) -> void:
 				x = side * (ROAD_HALF - 1.3) + rng.randf_range(-0.2, 0.2)
 				yaw = (0.0 if side > 0.0 else PI) + rng.randf_range(-0.12, 0.12)
 			if _is_free(x, z, 2.4):
-				Props.car(root, Vector3(x, 0, z), yaw, car_colors[rng.randi() % car_colors.size()], i < burning)
+				if i < burning: # burnt-out wrecks are the Blender model
+					Props.wreck(root, Vector3(x, 0, z), yaw, 0, true)
+				elif style in ["desert", "beach"] and rng.randf() < 0.6: # sun-faded, rusted, stripped
+					Props.wreck(root, Vector3(x, 0, z), yaw, rng.randi_range(1, 2), false)
+				else:
+					Props.car(root, Vector3(x, 0, z), yaw, car_colors[rng.randi() % car_colors.size()], false)
 				occ.append([x, z, 2.4])
 				break
 	var bz := -rng.randf_range(25.0, 40.0)
@@ -1205,7 +1484,37 @@ func _street_props(length: float) -> void:
 			var z := rng.randf_range(-length + 2.0, -2.0)
 			var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(rng.randf_range(0.8, 2.4), 1.0, rng.randf_range(0.6, 1.6)))
 			_puddles.append(root.transform * Transform3D(basis, Vector3(x, 0.015, z)))
-	if style != "highway":
+	if style == "desert": # rocks against the walls, the odd palm, no bins
+		for i in int(length / 9.0):
+			var side := -1.0 if rng.randf() < 0.5 else 1.0
+			var x := side * rng.randf_range(KERB - 2.5, KERB - 0.8)
+			var z := rng.randf_range(-length + 4.0, -4.0)
+			if _is_free(x, z, 1.5):
+				Props.rock(root, Vector3(x, 0, z), rng.randi(), rng.randf() * TAU, rng.randf_range(0.5, 1.0))
+				occ.append([x, z, 1.5])
+		for i in int(length / 40.0) + 1:
+			var side := -1.0 if rng.randf() < 0.5 else 1.0
+			var z := rng.randf_range(-length + 6.0, -6.0)
+			if _is_free(side * (KERB - 1.5), z, 1.0):
+				Props.palm(root, Vector3(side * (KERB - 1.5), 0, z), rng.randi(), rng.randf() * TAU)
+				occ.append([side * (KERB - 1.5), z, 1.0])
+	if style == "beach": # palms along the shop side of the promenade
+		var z := -rng.randf_range(4.0, 10.0)
+		var sea := float(_seg.get("sea", 0.0))
+		while z > -length + 4.0:
+			for side in [-1.0, 1.0]:
+				if side != sea and _is_free(side * (ROAD_HALF + 1.2), z, 0.8):
+					Props.palm(root, Vector3(side * (ROAD_HALF + 1.2), 0, z), rng.randi(), rng.randf() * TAU)
+					occ.append([side * (ROAD_HALF + 1.2), z, 0.8])
+			z -= rng.randf_range(12.0, 18.0)
+	# Bloom growths pushing up through the pavement, glowing (every chapter).
+	for i in int(length / 45.0) + 1:
+		var side := -1.0 if rng.randf() < 0.5 else 1.0
+		var x := side * rng.randf_range(ROAD_HALF + 0.5, KERB - 0.6)
+		var z := rng.randf_range(-length + 5.0, -5.0)
+		if _is_free(x, z, 1.0):
+			Props.bloom(root, Vector3(x, 0, z), rng.randi(), rng.randf() * TAU, rng.randf_range(0.5, 1.1))
+	if style not in ["highway", "desert"]:
 		for i in int(length / 35.0) + 1:
 			var side := -1.0 if rng.randf() < 0.5 else 1.0
 			var z := rng.randf_range(-length + 6.0, -6.0)

@@ -34,7 +34,8 @@ var menu_message := "" # shown on the menu after e.g. a disconnect
 var settings := {"mouse_sensitivity": 1.0, "volume": 0.8, "fullscreen": false, "name": "Survivor",
 	"fov": 95.0, "vsync": true, "render_scale": 1.0, "preset": 2,
 	"shadows": true, "volumetric_fog": true, "reflections": true, "ssao": true, "bloom": true,
-	"film_fx": true, "msaa": false, "aniso": true, "brightness": 1.0, "ssil": true}
+	"film_fx": true, "msaa": false, "aniso": true, "brightness": 1.0, "ssil": true,
+	"ink": true, "lofi": true, "smog": true}
 
 ## Graphics presets: [shadows, volumetric_fog, reflections, ssao, bloom, film_fx, msaa, aniso, render_scale]
 const PRESETS := [
@@ -309,7 +310,9 @@ func _setup_input() -> void:
 	_keys("weapon_special", [KEY_3])
 	_keys("use_medkit", [KEY_H])
 	_keys("use_pills", [KEY_Q])
-	_keys("throw_grenade", [KEY_G])
+	_keys("throw_grenade", [KEY_X])
+	_keys("melee", [KEY_G])
+	_keys("infrared", [KEY_Y])
 	_keys("throw_molotov", [KEY_F])
 	_keys("shove", [KEY_V])
 	_keys("flashlight", [KEY_L])

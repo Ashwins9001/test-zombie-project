@@ -14,6 +14,17 @@ extends Node3D
 ##                          glowing visor, chest plate, shoulder guards, pack.
 ##   "visor": Material   -> visor / suit-light colour.
 ##   "veins": Material   -> zombies get glowing Bloom veins and torn flesh.
+##   "kit": false       -> zombies skip the Blender part kit (see below).
+##
+## Blender part kits (tools/blender/characters.py): zombie_kit.glb replaces a
+## zombie's head, jaw, arms and hands with sculpted parts (gaunt skull, long
+## fangs, sinewy limbs, hooked claws) and adds ribs and a spine ridge;
+## armor_kit.glb gives survivors a modelled helmet, cuirass, pauldrons,
+## gauntlets, knee pads and pack. Each part is modelled in its joint's local
+## space and simply parented to that joint, so every procedural animation
+## still drives it. Materials named "Skin" / "Armor" / "Visor" in the kit are
+## swapped for this body's own, so colour variety stays. The meshes are loaded
+## once and shared by every body (one Mesh resource each).
 ##   "model": "res://assets/models/xyz.glb" -> if that file exists, it is shown
 ##       INSTEAD of the procedural body (drop in your Blender models here).
 ##       The invisible joints still animate; if the model has an
@@ -21,6 +32,9 @@ extends Node3D
 ##       animations they are played automatically.
 
 static var _mesh_cache := {}
+static var _kits := {} # kit path -> {part name: Mesh}
+const ZOMBIE_KIT := "res://assets/models/zombie_kit.glb"
+const ARMOR_KIT := "res://assets/models/armor_kit.glb"
 
 var hips: Node3D
 var spine: Node3D
@@ -59,6 +73,7 @@ var pose: Pose = Pose.NORMAL
 var pitch := 0.0 # survivors: aim up/down (radians)
 var flinch := 0.0 # set to ~0.5 when hit; decays
 var attack := 0.0 # set to 1.0 on an attack; decays
+var attack_style := 0 # zombies: 0 claw swipe, 1 overhead slam, 2 lunging bite, 3 backhand, 4 berserk flurry
 var phase := 0.0
 var _t := 0.0
 
@@ -132,6 +147,8 @@ func build(cfg: Dictionary) -> void:
 			r_hip = hp
 			r_knee = kn
 
+	if is_zombie and cfg.get("kit", true):
+		_apply_zombie_kit(int(cfg.get("rng_seed", 0)))
 	if cfg.has("armor"):
 		_build_armor(cfg["armor"], cfg.get("visor", null), pants)
 	if cfg.has("veins"):
@@ -154,6 +171,23 @@ func _build_armor(armor: Material, visor: Material, under: Material) -> void:
 	var dark := Mat_flat(Color(0.08, 0.085, 0.09), 0.5, 0.4)
 	if visor == null:
 		visor = Mat_emissive(Color(0.35, 0.9, 1.0), 3.0)
+	var k := kit(ARMOR_KIT)
+	if not k.is_empty():
+		var map := {"Armor": armor, "Dark": dark, "Visor": visor}
+		_kit_part(head, k, "Helmet_0", map)
+		_kit_part(head, k, "Visor_0", map)
+		_kit_part(spine, k, "Chest_0", map, Vector3(bulk, 1.0, bulk))
+		_kit_part(spine, k, "Pack_0", map, Vector3(1.0, 1.0, bulk))
+		_kit_part(r_shoulder, k, "Pauldron_0", map)
+		_kit_part(l_shoulder, k, "Pauldron_0", map, Vector3(-1, 1, 1)) # mirrored for the left
+		_kit_part(r_elbow, k, "Gauntlet_0", map)
+		_kit_part(l_elbow, k, "Gauntlet_0", map, Vector3(-1, 1, 1))
+		_kit_part(r_knee, k, "KneePad_0", map)
+		_kit_part(l_knee, k, "KneePad_0", map, Vector3(-1, 1, 1))
+		_mesh(hips, _box(Vector3(0.38 * bulk, 0.06, 0.28 * bulk)), Vector3(0, 0.06, 0), Vector3.ONE, dark) # belt
+		for hp in [l_hip, r_hip]:
+			_mesh(hp, _box(Vector3(0.11, 0.2, 0.06)), Vector3(0, -0.2, -0.08), Vector3.ONE, armor) # thigh plate
+		return
 	# Helmet: a shell over the skull, a brow ridge and a visor band across the eyes.
 	_mesh(head, _sphere(0.135), Vector3(0, 0.12, 0.01), Vector3(1.0, 1.0, 1.08), armor)
 	_mesh(head, _box(Vector3(0.22, 0.035, 0.08)), Vector3(0, 0.17, -0.11), Vector3.ONE, armor)
@@ -226,7 +260,7 @@ func _build_scary_face(eye_mat: Material) -> void:
 	var pupil := Mat_emissive(glow.lightened(0.4), 6.0)
 	for x in [-0.04, 0.04]:
 		_mesh(head, _sphere(0.03), Vector3(x, 0.112, -0.088), Vector3(1.25, 0.95, 0.6), socket)
-		_mesh(head, _sphere(0.008), Vector3(x, 0.11, -0.104), Vector3.ONE, pupil)
+		_mesh(head, _sphere(0.008), Vector3(x, 0.11, -0.104), Vector3.ONE, pupil).set_meta("keep", true) # kept with the kit head
 	# Gaping mouth and upper teeth.
 	_mesh(head, _sphere(0.042), Vector3(0, 0.025, -0.088), Vector3(1.2, 1.15, 0.55), mouth)
 	for i in 7:
@@ -248,6 +282,71 @@ func _build_claws(hand: Node3D) -> void:
 	for i in 4:
 		var c := _mesh(hand, _capsule(0.005, 0.15), Vector3(-0.024 + i * 0.016, -0.11, -0.015), Vector3.ONE, claw)
 		c.rotation = Vector3(-0.45, 0, (i - 1.5) * 0.18) # splayed, hooked forward
+
+## The meshes of a Blender part kit, by object name (loaded once, shared).
+static func kit(path: String) -> Dictionary:
+	if _kits.has(path):
+		return _kits[path]
+	var d := {}
+	if ResourceLoader.exists(path):
+		var inst: Node = (load(path) as PackedScene).instantiate()
+		for mi in inst.find_children("*", "MeshInstance3D", true, false):
+			d[String(mi.name)] = (mi as MeshInstance3D).mesh
+		inst.free()
+	_kits[path] = d
+	return d
+
+
+## Parent one kit part to a joint, swapping its named materials (map).
+func _kit_part(parent: Node3D, k: Dictionary, part: String, map: Dictionary, scl: Vector3 = Vector3.ONE) -> MeshInstance3D:
+	if not k.has(part):
+		return null
+	var mesh: Mesh = k[part]
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.scale = scl
+	for i in mesh.get_surface_count():
+		var m := mesh.surface_get_material(i)
+		if m and map.has(m.resource_name):
+			mi.set_surface_override_material(i, map[m.resource_name])
+	parent.add_child(mi)
+	meshes.append(mi)
+	return mi
+
+
+## Remove the procedural meshes directly under a joint (except ones marked
+## "keep", like the glowing pupils), so a kit part can take their place.
+func _strip(joint: Node3D) -> void:
+	for c in joint.get_children():
+		if c is MeshInstance3D and not c.has_meta("keep"):
+			meshes.erase(c)
+			c.free()
+
+
+## Zombies: swap in the sculpted Blender parts (see the header).
+func _apply_zombie_kit(seed_value: int) -> void:
+	var k := kit(ZOMBIE_KIT)
+	if k.is_empty():
+		return
+	var map := {"Skin": _skin_mat}
+	_strip(head)
+	_kit_part(head, k, "Head_%d" % (absi(seed_value) % 3), map)
+	if jaw:
+		_strip(jaw)
+		_kit_part(jaw, k, "Jaw_0", map)
+	var limb := Vector3.ONE * lerpf(1.0, bulk, 0.6)
+	for side in [[l_shoulder, l_elbow, l_hand, -1.0], [r_shoulder, r_elbow, r_hand, 1.0]]:
+		var mirror := Vector3(side[3], 1.0, 1.0) * limb
+		_strip(side[0])
+		_kit_part(side[0], k, "UpperArm_0", map, mirror)
+		_strip(side[1])
+		_kit_part(side[1], k, "Forearm_0", map, mirror)
+		_strip(side[2])
+		_kit_part(side[2], k, "Claw_0", map, mirror * 1.15)
+	_kit_part(spine, k, "SpineRidge_0", map, Vector3(bulk, 1.0, bulk))
+	if absi(seed_value) % 2 == 0:
+		_kit_part(spine, k, "Ribs_0", map, Vector3(bulk, 1.0, bulk))
+
 
 static func Mat_flat(c: Color, rough: float, metal: float) -> StandardMaterial3D:
 	var key := "flat%s%f%f" % [c, rough, metal]
@@ -375,7 +474,9 @@ func animate(delta: float, speed: float) -> void:
 
 	if is_zombie:
 		var swing := sin(attack * PI) # 0 -> 1 -> 0 over the attack
-		if arms_forward or attack > 0.0:
+		if attack > 0.0 and attack_style != 0:
+			_attack_pose(swing)
+		elif arms_forward or attack > 0.0:
 			var reach := 1.3 + sin(phase * 0.5) * 0.12 + swing * 1.1
 			l_shoulder.rotation = Vector3(reach + sin(_t * 1.7) * 0.05, 0.0, 0.2)
 			r_shoulder.rotation = Vector3(reach + cos(_t * 1.9) * 0.05, 0.0, -0.2)
@@ -392,6 +493,43 @@ func animate(delta: float, speed: float) -> void:
 		r_elbow.rotation = Vector3(0.45, 0, 0)
 		l_shoulder.rotation = Vector3(1.3 + pitch, 0.25, 0.6)
 		l_elbow.rotation = Vector3(0.7, 0, 0)
+
+
+## The other zombie strikes. `attack` runs 1 -> 0 over the strike, so
+## (1 - attack) is how far through it we are; swing = sin(attack * PI).
+func _attack_pose(swing: float) -> void:
+	var k := 1.0 - attack
+	match attack_style:
+		1: # overhead slam: both arms raised high, then hammered down
+			var up := 2.9 - smoothstep(0.35, 0.6, k) * 2.0
+			l_shoulder.rotation = Vector3(up, 0.0, 0.25)
+			r_shoulder.rotation = Vector3(up, 0.0, -0.25)
+			l_elbow.rotation.x = 0.5 * (1.0 - k)
+			r_elbow.rotation.x = 0.5 * (1.0 - k)
+			spine.rotation.x += -0.25 + smoothstep(0.35, 0.6, k) * 0.8
+		2: # lunging bite: arms grab wide, torso and head snap forward
+			l_shoulder.rotation = Vector3(1.4, 0.0, 0.9 - swing * 0.6)
+			r_shoulder.rotation = Vector3(1.4, 0.0, -0.9 + swing * 0.6)
+			l_elbow.rotation.x = 0.6
+			r_elbow.rotation.x = 0.6
+			spine.rotation.x += swing * 0.7
+			head.rotation.x += swing * 0.5
+			if jaw:
+				jaw.rotation.x = 0.4 + swing * 0.7
+		3: # backhand: one arm sweeps across the body, the torso twists into it
+			r_shoulder.rotation = Vector3(1.5, 0.0, -1.6 + k * 2.6)
+			r_elbow.rotation.x = 0.2
+			l_shoulder.rotation = Vector3(0.6, 0.0, 0.3)
+			l_elbow.rotation.x = 0.8
+			spine.rotation.y += -0.6 + k * 1.2
+		4: # berserk flurry: alternating wild hacks, shoulders thrashing
+			var flip := 1.0 if int(phase * 3.0) % 2 == 0 else -1.0
+			l_shoulder.rotation = Vector3(1.2 + swing * 1.6 * flip, 0.0, 0.3)
+			r_shoulder.rotation = Vector3(1.2 - swing * 1.6 * flip, 0.0, -0.3)
+			l_elbow.rotation.x = 0.4 + swing * 0.5
+			r_elbow.rotation.x = 0.4 + swing * 0.5
+			spine.rotation.y += swing * 0.5 * flip
+			spine.rotation.x += 0.25
 
 
 func _pose_downed() -> void:

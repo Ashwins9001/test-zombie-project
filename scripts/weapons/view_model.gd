@@ -90,7 +90,7 @@ func on_swing() -> void:
 	_swing = 1.0
 
 
-## Quick melee (tap R): a combat knife slashes across the screen.
+## Quick melee (G): a combat knife slashes across the screen.
 func on_melee() -> void:
 	_melee = 1.0
 	if _knife == null and not display:

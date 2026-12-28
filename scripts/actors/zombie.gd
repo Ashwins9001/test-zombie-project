@@ -95,6 +95,9 @@ var _seen_hit := 0
 var _died := false
 var _fire_fx: Node3D
 var _bob_t := 0.0
+var _combo := 0 # berserker flurry counter
+var _fast := false # spawned by a swarm: runs 40% faster
+var _vis_pos := Vector3.ZERO # last drawn position (spots a phaser's blink)
 var lod_far := false # far from the camera: drawn by the level's CrowdLOD MultiMesh instead
 var _lod_t := 0.0
 
@@ -114,6 +117,7 @@ func setup(data: Dictionary, lvl) -> void:
 	scale_f = stats["scale"]
 	is_boss = stats.get("boss", false)
 	flying = zombie_type == "wisp"
+	_fast = data.get("fast", false)
 	if data.get("dormant", false):
 		state = State.DORMANT
 	elif data.get("aggro", false):
@@ -148,6 +152,8 @@ func _ready() -> void:
 	else:
 		_build_body()
 	growl_t = randf_range(1.0, 8.0)
+	if level and level.thermal_on:
+		level.apply_thermal(self)
 
 	if multiplayer.is_server():
 		var chapter_scale := 1.0 + 0.1 * Game.chapter_index
@@ -156,6 +162,8 @@ func _ready() -> void:
 			hp *= 0.6 + 0.4 * Net.players.size()
 		max_hp = hp
 		speed_mul = randf_range(0.9, 1.12) if not is_boss else 1.0
+		if _fast:
+			speed_mul *= 1.4 # swarm runners
 		proj_cd = randf_range(1.0, float(stats.get("proj_rate", 3.0)))
 		strafe = -1.0 if randf() < 0.5 else 1.0
 		if not flying:
@@ -228,6 +236,21 @@ func _build_body() -> void:
 			cfg["bulk"] = 0.78
 			cfg.erase("hair")
 			growths = 8
+		"phaser":
+			cfg["skin"] = Mat.organic(Color(0.62, 0.58, 0.72), 0.25, 0.2, 0.4, 0.45, 510)
+			cfg["shirt"] = Mat.organic(Color(0.08, 0.07, 0.1), 0.4, 0.5, 0.95, 0.0, 511)
+			cfg["eyes"] = Mat.emissive(Color(0.75, 0.45, 1.0), 4.0)
+			cfg["long_sleeves"] = false
+			cfg["bulk"] = 0.72
+			cfg.erase("hair")
+			growths = 3
+		"berserker":
+			cfg["bulk"] = 1.3
+			cfg["armor"] = Mat.surface("rusty_metal_02", 0.8, Color(0.22, 0.2, 0.2), 0.6, 0.7)
+			cfg["visor"] = Mat.emissive(Color(1.0, 0.12, 0.05), 4.0)
+			cfg["eyes"] = Mat.emissive(Color(1.0, 0.2, 0.1), 3.0)
+			cfg["shirt"] = Mat.organic(Color(0.18, 0.08, 0.07), 0.5, 0.9, 0.95, 0.0, 512)
+			growths = 5
 		"matriarch":
 			cfg["bulk"] = 1.3
 			cfg["belly"] = true
@@ -264,6 +287,13 @@ func _build_body() -> void:
 			spike.position = Vector3(rng.randf_range(-0.18, 0.18), rng.randf_range(0.15, 0.55), 0.12)
 			spike.rotation = Vector3(rng.randf_range(0.6, 1.3), 0, rng.randf_range(-0.6, 0.6))
 			hb.spine.add_child(spike)
+	if zombie_type == "phaser": # a cold violet glow that gives it away in the dark
+		var pl := OmniLight3D.new()
+		pl.light_color = Color(0.65, 0.4, 1.0)
+		pl.light_energy = 1.2
+		pl.omni_range = 4.0
+		pl.position = Vector3(0, 1.5, 0)
+		add_child(pl)
 	if is_boss:
 		var light := OmniLight3D.new()
 		light.light_color = Color(0.3, 1.0, 0.8)
@@ -403,6 +433,13 @@ func _visual_tick(delta: float) -> void:
 		if far != lod_far:
 			lod_far = far
 			body.visible = not far
+	if zombie_type == "phaser":
+		if _vis_pos != Vector3.ZERO and _vis_pos.distance_to(global_position) > 3.0:
+			_blink_fx(_vis_pos)
+			_blink_fx(global_position)
+		_vis_pos = global_position
+		if not lod_far:
+			body.visible = randf() > 0.06 # it never quite holds together: glitchy flicker
 	if lod_far:
 		return # the CrowdLOD MultiMesh draws us; skip the per-bone animation too
 	if flying:
@@ -416,6 +453,9 @@ func _visual_tick(delta: float) -> void:
 		if attack_tick != _seen_attack:
 			_seen_attack = attack_tick
 			body.attack = 1.0
+			# Vary the strike: claw swipe, overhead slam, lunging bite, backhand.
+			# Picked from the replicated attack counter, so every peer agrees.
+			body.attack_style = 4 if zombie_type == "berserker" else (attack_tick + look_seed) % 4
 		if hit_tick != _seen_hit:
 			_seen_hit = hit_tick
 			body.flinch = 0.6
@@ -436,6 +476,14 @@ func _visual_tick(delta: float) -> void:
 		elif flying:
 			snd = "whisper"
 		_local_sound(snd, 0.0 if chasing else -6.0)
+
+
+## A burst of violet static where a phaser leaves or arrives.
+func _blink_fx(at: Vector3) -> void:
+	var fx := Fx.burst(level.fx_root, at + Vector3.UP * 1.0, Color(0.7, 0.4, 1.0), 40)
+	if fx == null:
+		return
+	Sfx.play_3d("blink", at + Vector3.UP, 2.0, 0.1, 40.0)
 
 
 func _local_sound(snd: String, vol: float) -> void:
@@ -595,6 +643,12 @@ func _tick_chase(delta: float) -> float:
 			if dist < 4.5 and attack_cd <= 0.0 and randf() < 0.5:
 				_start_windup("slam", 0.7)
 				return 0.0
+		"phaser":
+			# Blink: vanish, reappear 2 m behind the target, strike a beat later.
+			if special_cd <= 0.0 and dist > 4.0 and dist < 30.0 and not target.downed:
+				special_cd = randf_range(4.5, 7.5)
+				if _blink_behind(target):
+					return 0.0
 		"matriarch":
 			_matriarch_specials()
 		"shrieker":
@@ -706,6 +760,11 @@ func _face(point: Vector3, delta: float, rate: float) -> void:
 
 func _attack() -> void:
 	attack_cd = stats["attack_rate"]
+	if zombie_type == "berserker": # a 4-hit flurry, then it stops to breathe
+		_combo += 1
+		if _combo >= 4:
+			_combo = 0
+			attack_cd = 1.7
 	attack_tick += 1
 	var dmg: float = stats["damage"]
 	if dmg <= 0.0:
@@ -718,6 +777,25 @@ func _attack() -> void:
 
 
 # ---------------------------------------------------------------- special moves
+
+## Phaser: teleport to a walkable spot just behind the target (on the
+## navigation mesh, same floor). Everyone sees the jump in net_position and
+## plays the effect (see _visual_tick), so nothing extra goes over the network.
+func _blink_behind(t) -> bool:
+	var back: Vector3 = t.global_transform.basis.z
+	back.y = 0.0
+	back = back.normalized().rotated(Vector3.UP, randf_range(-0.7, 0.7))
+	var want: Vector3 = t.global_position + back * 2.2
+	var map := get_world_3d().navigation_map
+	var p := NavigationServer3D.map_get_closest_point(map, want)
+	if p.distance_to(want) > 1.2 or absf(p.y - t.global_position.y) > 0.8 or level.is_safe(p):
+		return false
+	global_position = p + Vector3.UP * 0.05
+	velocity = Vector3.ZERO
+	_face(t.global_position, 1.0, 100.0)
+	attack_cd = 0.45 # a beat to react before the strike
+	return true
+
 
 func _start_windup(kind: String, t: float) -> void:
 	state = State.WINDUP

@@ -1,9 +1,12 @@
 extends RigidBody3D
-## A thrown frag grenade or molotov, or a Ripsaw shell (explodes on contact). Every peer simulates its own copy of the
+## A thrown frag grenade or molotov, a Ripsaw shell or rocket (explode on
+## contact), or a gunship missile (fast, straight, smoke trail, huge blast; it
+## ignores the gunship that fired it via a collision exception). Every peer simulates its own copy of the
 ## physics so it looks right everywhere; the HOST's copy decides where it
 ## detonates and tells everyone (see level.gd: request_throw / _detonate).
 
 const Mat = preload("res://scripts/fx/materials.gd")
+const Fx = preload("res://scripts/fx/fx.gd")
 const FUSE := 2.2
 
 var kind := "grenade"
@@ -11,6 +14,8 @@ var throw_id := 0
 var level = null
 var _t := 0.0
 var _done := false
+var _trail: CPUParticles3D = null
+const ROCKETS := ["shell", "rocket", "missile"]
 
 
 func setup(k: String, id: int, origin: Vector3, vel: Vector3, lvl) -> void:
@@ -25,13 +30,15 @@ func setup(k: String, id: int, origin: Vector3, vel: Vector3, lvl) -> void:
 
 func _ready() -> void:
 	collision_layer = 0
-	collision_mask = 1 if kind not in ["shell", "rocket"] else 1 | 4 # shells and rockets also hit enemies
+	collision_mask = 1 if kind not in ROCKETS else 1 | 4 # shells, rockets and missiles also hit enemies
 	mass = 0.5
 	if kind == "shell":
 		gravity_scale = 0.6
-	elif kind == "rocket":
+	elif kind in ["rocket", "missile"]:
 		gravity_scale = 0.0
 		lock_rotation = true
+	if kind == "missile" and level and level.heli:
+		add_collision_exception_with(level.heli)
 	contact_monitor = true
 	max_contacts_reported = 2
 	continuous_cd = true
@@ -41,7 +48,9 @@ func _ready() -> void:
 	cs.shape = shape
 	add_child(cs)
 	var mi := MeshInstance3D.new()
-	if kind == "rocket":
+	if kind == "missile":
+		_build_missile(mi)
+	elif kind == "rocket":
 		var body_mesh := CylinderMesh.new()
 		body_mesh.top_radius = 0.05
 		body_mesh.bottom_radius = 0.05
@@ -107,12 +116,13 @@ func _physics_process(delta: float) -> void:
 		return
 	if kind == "grenade" and _t >= FUSE:
 		_detonate()
-	elif kind in ["shell", "rocket"] and _t > 0.05:
-		if _t > 4.0:
+	elif kind in ROCKETS and _t > 0.05:
+		if _t > (5.0 if kind == "missile" else 4.0):
 			_detonate()
 			return
+		var reach := 2.0 if kind == "missile" else 1.3
 		for z in get_tree().get_nodes_in_group("zombies"):
-			if not z.is_dead() and (z.global_position + Vector3.UP * z.size_scale()).distance_to(global_position) < 1.3 * z.size_scale():
+			if not z.is_dead() and (z.global_position + Vector3.UP * z.size_scale()).distance_to(global_position) < reach * z.size_scale():
 				_detonate()
 				return
 	elif _t > 6.0:
@@ -120,10 +130,63 @@ func _physics_process(delta: float) -> void:
 
 
 func _on_body_entered(_body: Node) -> void:
-	if kind in ["molotov", "shell", "rocket"] and multiplayer.is_server() and not _done and _t > 0.05:
+	if (kind == "molotov" or kind in ROCKETS) and multiplayer.is_server() and not _done and _t > 0.05:
 		_detonate()
 
 
 func _detonate() -> void:
 	_done = true
 	level.server_detonate(kind, throw_id, global_position)
+
+
+## The missile: a bone-white body with a red nose and fins, a hot motor glow
+## and a smoke trail. The trail particles live in world space (local_coords
+## off), so the smoke hangs in the air where the missile has been.
+func _build_missile(mi: MeshInstance3D) -> void:
+	var dir := linear_velocity.normalized()
+	var body_mesh := CylinderMesh.new()
+	body_mesh.top_radius = 0.08
+	body_mesh.bottom_radius = 0.08
+	body_mesh.height = 1.4
+	mi.mesh = body_mesh
+	mi.material_override = Mat.flat(Color(0.78, 0.74, 0.62), 0.6, 0.2)
+	var aim := Basis.looking_at(dir, Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT) if dir.length() > 0.1 else Basis.IDENTITY
+	mi.basis = aim * Basis(Vector3.RIGHT, PI / 2.0)
+	var nose := MeshInstance3D.new()
+	var nm := CylinderMesh.new()
+	nm.top_radius = 0.0
+	nm.bottom_radius = 0.08
+	nm.height = 0.3
+	nose.mesh = nm
+	nose.material_override = Mat.flat(Color(0.45, 0.08, 0.04), 0.6, 0.2)
+	nose.position = Vector3(0, 0.85, 0)
+	mi.add_child(nose)
+	var flame := MeshInstance3D.new()
+	var fs := SphereMesh.new()
+	fs.radius = 0.14
+	fs.height = 0.4
+	flame.mesh = fs
+	flame.material_override = Mat.glow(Color(1.0, 0.7, 0.3, 1.0), 10.0)
+	flame.position = -dir * 0.8
+	add_child(flame)
+	var glow := OmniLight3D.new()
+	glow.light_color = Color(1.0, 0.6, 0.25)
+	glow.light_energy = 5.0
+	glow.omni_range = 10.0
+	glow.position = -dir * 0.9
+	add_child(glow)
+	angular_velocity = Vector3.ZERO
+	_trail = Fx.smoke_trail(self, -dir * 0.9)
+
+
+## Leave the smoke trail behind in the world when the missile is removed:
+## it stops emitting and fades out on its own.
+func detach_trail(new_parent: Node) -> void:
+	if _trail == null or not is_instance_valid(_trail):
+		return
+	var xf := _trail.global_transform
+	remove_child(_trail)
+	new_parent.add_child(_trail)
+	_trail.global_transform = xf
+	_trail.emitting = false
+	get_tree().create_timer(_trail.lifetime + 0.2).timeout.connect(_trail.queue_free)

@@ -1,16 +1,27 @@
 # Harrow Bay
 
-A gritty sci-fi co-op shooter made with [Godot 4.8](https://godotengine.org/) and GDScript. Up to four players fight through a quarantined colony city across seven story chapters. Between chapters you buy weapons and supplies.
+A gritty sci-fi co-op shooter made with [Godot 4.8](https://godotengine.org/) and GDScript. Up to four players fight through a quarantined colony city, its sunlit beach district and the desert beyond across eight story chapters. Between chapters you buy weapons and supplies.
 
-> *Tethys Colony. Nine days ago the research ship Saint Veyra fell out of orbit onto Harrow Bay. Whatever it carried grows in the dark, and it glows. The quarantine fleet fires on the city at dawn. The evac hydrofoil Marigold is waiting at Pier Six.*
+> *Tethys Colony. Nine days ago the research ship Saint Veyra fell out of orbit onto Harrow Bay. Whatever it carried grows in the dark, and it glows. The quarantine fleet fires on the city at dawn. The evac hydrofoil Marigold is waiting at the docks.*
 
-The tone mixes an arcade feel (fast movement, slide-cancelling, score popups, kill combos, big special weapons) with creeping horror: lights that die, things at windows, enemies hiding in the dark. The story, characters, names and art are all original.
+The tone mixes an arcade feel (fast movement, slide-cancelling, score popups, kill combos, big special weapons) with creeping horror: lights that die, things at windows, enemies hiding in the dark. The look is its own: an inked, painterly style with heavy outlines, a rust-and-teal grade and lo-fi dither, drifting ash and smog, radio static when the infected are close and, by day, heat haze over glass and sand. The story, characters, names, art, models, voices and sounds are all original or generated (see [Credits](#credits)).
+
+## Gallery
+
+| | |
+| --- | --- |
+| ![Chapter 1: Lights Out](docs/screenshots/ch1_lights_out.png) **1. Lights Out** | ![Chapter 2: The Nest](docs/screenshots/ch2_the_nest.png) **2. The Nest** |
+| ![Chapter 3: Depot 9](docs/screenshots/ch3_depot9.png) **3. Depot 9** | ![Chapter 4: The Overpass](docs/screenshots/ch4_the_overpass.png) **4. The Overpass** |
+| ![Chapter 5: The Run](docs/screenshots/ch5_the_run.png) **5. The Run** | ![Chapter 6: Mercy General](docs/screenshots/ch6_mercy_general.png) **6. Mercy General** (the gunship's helmet display) |
+| ![Chapter 7: Brightwater](docs/screenshots/ch7_brightwater.png) **7. Brightwater** | ![Chapter 8: Glass Flats](docs/screenshots/ch8_glass_flats.png) **8. Glass Flats** |
+
+Screenshots are taken by the game itself: `--shot=docs/screenshots/x.png --shot_at=40 --shot_tp --shot_quit` (see the dev flags below).
 
 ## Running it
 
 1. Open Godot 4.8. In the Project Manager, click **Import**, pick this folder's `project.godot`, then click **Edit**.
 2. Press **F5** to play from the main menu.
-3. **Playtest: Helicopter** on the main menu drops you straight into the pilot seat on the Mercy General roof.
+3. **Playtest: Gunship** on the main menu drops you straight into the gunship's pilot seat on the Calder Street Clinic roof.
 4. Press **F6** while `scenes/level.tscn` is open to jump straight into chapter 1.
 5. `tools/character_preview.tscn` (F6) shows the character placeholders, or your own models, side by side.
 
@@ -31,17 +42,18 @@ Godot_v4.8-stable_win64.exe --path . -- --join=127.0.0.1 --name=Guest
 
 | Flag | Effect |
 | --- | --- |
-| `--solo`, `--chapter=N` (0-6) | Start the campaign at chapter N |
+| `--solo`, `--chapter=N` (0-7) | Start the campaign at chapter N |
 | `--start_at=M` | Start M metres along the route (on the truck bed in The Run) |
-| `--heliplay` | Start Mercy General in the helicopter pilot seat |
+| `--heliplay` | Start Mercy General in the gunship's pilot seat |
 | `--autodoor`, `--testhorde`, `--skipcutscene` | Open the shelter door / send a horde / skip cutscenes |
 | `--debug` | Print enemies, players, truck, helicopter and holdout state every 5 s; check stairwell navigation |
 | `--god` | You take no damage (for automated tests) |
 | `--weapon=ID` | Start holding a weapon |
-| `--autoheli`, `--autowreck`, `--autoclear`, `--autobarricade` | Test robots: autopilot to Kestrel Tower / plant wreck charges / kill each holdout wave / build a barricade on spawn |
-| `--autostairdoor` | After the autopilot lands: open Kestrel Tower's stairwell door and step out onto the roof |
+| `--autoheli`, `--autowreck`, `--autoclear`, `--autobarricade` | Test robots: autopilot the gunship (clear and land on each rescue roof, then Mercy General's pad) / plant wreck charges / kill each holdout wave / build a barricade on spawn |
+| `--autostairdoor` | After the autopilot lands: open Mercy General's stairwell door and step out onto the roof |
 | `--autoshelter`, `--forcecutscene` | Jump everyone into the shelter and light the beacon / play cutscenes even in a headless test run |
 | `--shot=C:/x.png --shot_delay=S --shot_quit`, `--shot_tp` | Save a screenshot after S seconds (optionally third person) |
+| `--shot_at=M`, `--shot_turn=R` | Before the screenshot, move to M metres along the route, facing along it (plus R radians) |
 
 ## Controls
 
@@ -51,7 +63,9 @@ Godot_v4.8-stable_win64.exe --path . -- --join=127.0.0.1 --name=Guest
 | Crouch, or **slide** while running | C or Ctrl (pressing it just before landing also works) |
 | Slide-cancel (keep your speed) | Jump during a slide (speed boost), or crouch / sprint |
 | Shoot / aim down sights | Left click / Right click |
-| **Melee** (knife slash) / reload | Tap R / hold R (guns also reload themselves when empty) |
+| **Melee** (knife slash) | G |
+| Reload | R (guns also reload themselves when empty) |
+| **Infrared sight** (thermal vision, battery-limited) | Y |
 | **Build a barricade** | B (uses a barricade kit) |
 | First / third person | T |
 | Flashlight on / off | L |
@@ -59,12 +73,12 @@ Godot_v4.8-stable_win64.exe --path . -- --join=127.0.0.1 --name=Guest
 | Use, pick up, revive a teammate (hold) | E |
 | Primary / sidearm / special weapon | 1 / 2 / 3 / mouse wheel |
 | Trauma kit (hold) / combat stim | H / Q |
-| Frag grenade / firebomb | G / F |
+| Frag grenade / firebomb | X / F |
 | Menu (settings, graphics) / fullscreen | Esc / F11 |
 
-**Flying the helicopter** (press E at the cockpit door): the mouse steers (the helicopter turns to follow your view), W/S forward/back, A/D strafe, Space climb, C/Ctrl descend, Shift boost, left click fires the nose chaingun, T switches between the cockpit and a chase camera, E leaves the seat once you've landed. Everyone else presses E at the cabin to ride as a door gunner. It flies at a steady 36 km/h (61 with boost). The pilot gets a green helmet display: gun reticle, horizon and pitch ladder, a heading tape, speed, altitude and climb rate, a flight-path marker, and landing cues. In the cockpit view the canopy glass is hidden from the inside so nothing hazes the view.
+**Flying the gunship** (press E at the cockpit door): the mouse steers (the gunship turns to follow your view), W/S forward/back, A/D strafe, Space climb, C/Ctrl descend, Shift boost, left click fires the chin chaingun, **right click fires a missile** (12 on the wing rails; the pods empty as you fire), T switches between the cockpit and a chase camera, E leaves the seat once you've landed (the doors stay shut in flight). Everyone else presses E at the cabin to ride as a door gunner. It flies at a steady 36 km/h (61 with boost). The pilot gets a green helmet display: gun reticle, horizon and pitch ladder, a heading tape, speed, altitude and climb rate, a flight-path marker, and landing cues. In the cockpit view the canopy glass is hidden from the inside so nothing hazes the view.
 
-**Waymarker:** a pulsing diamond with a label and distance shows where to go (stairwell → helicopter → Kestrel pad → stairwell door → shelter, and in every chapter the shelter once you're close). Off screen, it sticks to the edge with an arrow.
+**Waymarker:** a pulsing diamond with a label and distance shows where to go (stairwell → gunship → each rescue roof → Mercy General's red cross → stairwell door → shelter, and in every chapter the shelter once you're close). Off screen, it sticks to the edge with an arrow.
 
 Health slowly regenerates up to 60 when you avoid damage for a few seconds. Trauma kits heal the rest. Stims give +40 health and 6 seconds of unlimited stamina.
 
@@ -79,14 +93,15 @@ Each map is a route of streets joined by intersections where the road turns. The
 | 3 | Depot 9 | Industrial yards, refinery fires | **Holdout:** survive 4 waves at a steel shutter (the Shrieker joins the last one). Build barricades with **B** between waves. |
 | 4 | The Overpass | A jammed highway in a lightning storm | **The Behemoth** charges in straight lines. Make it hit a wall, then unload. |
 | 5 | The Run | Downtown at night | Ride in the back of Rook's armoured truck and keep it alive. Blow up the wrecks blocking the road. |
-| 6 | Mercy General | Hospital district, storm | Climb the hospital stairwell to the roof. Both rooftop helipads are safe: enemies ignore anyone on them. One player **flies the helicopter** over the city to Kestrel Tower while the others shoot from the doors. Land, open the stairwell door, and work down past the infected loitering in the stairwell (they notice you one at a time) to the shelter. |
-| 7 | Pier Six | The harbour, the quarantine fleet overhead | Restart three pumps while everything in the city comes for you, then board the Marigold. |
+| 6 | Mercy General | Hospital district, storm | Climb the Calder Street Clinic stairwell to Vesper's gunship on the roof. One player **flies** while the others man the doors. Three rooftops of survivors are signalling with flares: strafe each roof clear (chaingun and missiles), land, and wait while the survivors run aboard. Then fly to **Mercy General**, land on the red cross, and work down the stairwell past the loitering infected to the shelter. |
+| 7 | Brightwater | A sunny beach district: boardwalk, ocean, palms, Ferris wheel, glass towers, smoke columns | Daylight. Run the boardwalk with the surf on your left, cut through the glass downtown, and reach the Marigold on the pier. **Swarms**: masses of fast runners pour in and drop off the rooftops. Restart three pumps, hold the pier, and board. |
+| 8 | Glass Flats (finale) | Desert: sandstone mining town, dunes, mesas, the crashed carrier Ardent, heat haze | Cross the town to the survey station past swarms and **the Behemoth**, light the beacon for the last orbital lifter, and hear Dr. Maren's final log. |
 
-Chapters open with a camera fly-through cutscene (Space skips it in solo), and bosses get an intro shot. To finish a chapter, get everyone into the shelter and **light the beacon** (hold E). If the whole team goes down, the chapter restarts with the cash and gear you had at its start.
+Chapters open with a camera fly-through cutscene (Space skips it in solo). Every line of dialogue is voiced. Bosses get a stark warning title card (CONTACT // BLOOM PATTERN CONFIRMED) and an intro shot. To finish a chapter, get everyone into the shelter and **light the beacon** (hold E). If the whole team goes down, the chapter restarts with the cash and gear you had at its start.
 
 **Barricades:** you carry 2 kits (3 in Depot 9; the holdout hands out more between waves). B puts one 2 m in front of you: chest high, so you can shoot over it. Enemies that walk into it stop and smash it (bosses smash much harder); planks fall off as it weakens.
 
-**Enemies (the Bloomed):** Husks (the horde), **Sporers** (lob spore sacs), **Needlers** (bone-needle volleys), **Stalkers** (lunge and retreat), **Wisps** (floating orb-shooters), **Screamers** (hide dormant, then shriek for the horde). Bosses: the Shrieker, the Matriarch and the Behemoth.
+**Enemies (the Bloomed):** Husks (the horde), **Sporers** (lob spore sacs), **Needlers** (bone-needle volleys), **Stalkers** (lunge and retreat), **Wisps** (floating orb-shooters), **Screamers** (hide dormant, then shriek for the horde), **Phasers** (blink short distances), **Berserkers** (tough and relentless, a flurry of fast hits). In daylight chapters, **swarm runners** are husks 40% faster. Bosses: the Shrieker, the Matriarch and the Behemoth.
 
 **Heavy starter weapons:** **Revenant Chainsword** (click to cleave, hold right click to rev; the chain teeth visibly run around the blade), **Hellfire Projector** (flamethrower), **Helion Charge Laser** (hold to charge), **Grimhammer Rocket Launcher**.
 **Weapons:** VK-9 Sidearm, Hammer Magnum, Wasp PDW, Breacher Shotgun, AR-77 Pulse Carbine, Riot Cannon and the Longwatch Rail Rifle (scoped). All guns can aim down sights.
@@ -94,13 +109,34 @@ Chapters open with a camera fly-through cutscene (Space skips it in solo), and b
 
 ## Settings and graphics
 
-**Esc > Settings & Graphics** (also on the main menu) has: field of view (70-120°, default 95), render scale (FSR upscaling, the biggest speed-up), brightness, a quality preset, and toggles for shadows, volumetric fog, reflections, ambient occlusion, bounce lighting (SSIL), bloom, film effects, anti-aliasing and texture filtering. There's no motion blur. The settings screen shows which graphics card is in use.
+**Esc > Settings & Graphics** (also on the main menu) has: field of view (70-120°, default 95), render scale (FSR upscaling, the biggest speed-up), brightness, a quality preset, and toggles for shadows, volumetric fog, reflections, ambient occlusion, bounce lighting (SSIL), bloom, film effects, ink outlines, lo-fi dither, smog, anti-aliasing and texture filtering. There's no motion blur. The settings screen shows which graphics card is in use.
 
 **NVIDIA / AMD vs Intel graphics:** Godot already asks Windows for the high-performance GPU on laptops with two GPUs, and its Vulkan renderer prefers dedicated cards. The console prints the chosen card at startup (`[Game] GPU: ...`). If it ever shows Intel, open Windows **Settings > System > Display > Graphics**, add the game's `.exe` (or the Godot editor `.exe`) and set it to **High performance**.
 
 **Big hordes:** enemy materials, one body of every enemy type and the common effects are built while the level loads (`level.gd: _warmup`), so the first horde doesn't stutter while textures and shaders are created. Enemies further than 32 m are drawn as one `MultiMeshInstance3D` (`crowd_lod.gd`) instead of individually animated bodies, horde members arrive one every 0.18 s instead of all at once, and tiny details (teeth, claws, veins) stop drawing past 24 m.
 
-## Adding your own character models (Blender)
+## Blender assets
+
+Every 3D model in `assets/models/` is generated by a Python script in `tools/blender/`, so it can be rebuilt or tweaked at any time. Run one inside Blender (Scripting tab, or the Blender MCP), or headless:
+
+```
+blender --background --python tools/blender/props.py
+```
+
+Set `HARROW_EXPORT=0` to build without exporting. `common.py` holds the shared helpers. Coordinates are given in Godot's axes (`G(x, y, z)` maps them to Blender's, because glTF turns Blender's +Y into Godot's -Z).
+
+| Script | Exports | What it is |
+| --- | --- | --- |
+| `gunship.py` | `gunship.glb` | Vesper's gunship Corvid: armoured hull (boolean-cut cabin and doors), tandem open cockpit, wire-frame glazing, wing pods, chin turret, 4 rail missiles, 5-blade rotor and tail rotor as separate parts the game spins |
+| `characters.py` | `zombie_kit.glb`, `armor_kit.glb` | Parts that attach to the procedural rig (below): gaunt skulls, a fanged jaw, sinewy arms, hooked claws, ribs and a spine ridge for the infected; helmet, visor, cuirass, pauldrons, gauntlets, knee pads and pack for survivors |
+| `props.py` | `palms.glb`, `rocks.glb`, `wrecks.glb`, `bloom.glb`, `lifeguard.glb` | Palm trees, weathered sandstone rocks, three wrecked cars, glowing Bloom growths (metaballs) and a lifeguard tower |
+| `landmarks.py` | `ferris.glb`, `carrier.glb`, `cathedral.glb` | Skyline landmarks: the Brightwater Ferris wheel (the wheel turns), the crashed carrier broken in two, a gothic cathedral |
+
+The techniques: lofted superellipse sections for hulls and limbs (`|x/a|^p + |y/b|^p = 1`; p = 2 is an ellipse, larger p is boxier), Exact booleans for cut-outs, a wireframe modifier for window frames, metaballs for organic growths, displacement noise for rocks, and smooth-by-angle shading.
+
+**How the kits stay animated:** each kit part is modelled in its joint's local space (a skull around the head joint, a forearm hanging down from the elbow) and is simply parented to that joint in `humanoid.gd`, so all the procedural animation (gait, reach, jaw, ragdoll-ish deaths) moves it with no skeleton or animation files. Materials named `Skin`, `Armor` and `Visor` in the glb are swapped at run time for the body's own colours, so every infected and survivor still looks different. Each mesh is loaded once and shared by every body.
+
+### Replacing whole characters
 
 Export `.glb` files into `assets/models/` with these names: `survivor.glb`, `husk.glb`, `sporer.glb`, `needler.glb`, `stalker.glb`, `screamer.glb`, `behemoth.glb`, `matriarch.glb`. They replace the placeholder bodies automatically. Animations named `idle`, `walk`, `run`, `attack` and `death` play by themselves. See `assets/models/README.md` for the details (scale, facing direction).
 
@@ -117,8 +153,9 @@ scripts/fx/          Materials, particles, light flicker
 scripts/net/         Multiplayer helpers
 scripts/ui/          HUD, menu, shop, settings
 shaders/             Post-processing (film grain, colour grade, damage effects)
-tools/               Dev tools (character preview)
-assets/              PBR textures, night sky, font, models/ (your Blender exports)
+tools/               Dev tools (character preview, voice generator), tools/blender/ (model scripts)
+assets/              PBR textures, skies, font, models/ (Blender exports), voice/ (voiceover WAVs)
+docs/screenshots/    The README gallery
 prototypes/          The earlier 2D top-down and 3D arena versions (not used by the game)
 ```
 
@@ -136,7 +173,7 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 
 **`platform.gd` (Platform)** is the seam for Steam. The rest of the game asks it for the player name and to unlock achievements. Without the GodotSteam plugin it returns your settings name and does nothing, so adding Steam later only touches this file and `net.gd`.
 
-**`sfx.gd` (Sfx)** makes every sound from maths at startup; there are no audio files. A sound is an array of samples at 22,050 per second, turned into an `AudioStreamWAV`. The building blocks:
+**`sfx.gd` (Sfx)** makes every sound effect from maths at startup; the only audio files are the voiceovers. A sound is an array of samples at 22,050 per second, turned into an `AudioStreamWAV`. The building blocks:
 * **Noise** (`randf()*2-1`) for hiss, rain, explosions; **sine** `sin(2π·f·t)` for tones; **envelopes** such as `exp(-k·t)` for a sharp attack and fading tail.
 * **One-pole low-pass filter:** `y += (x - y) * a`, which keeps the low rumble and removes hiss (smaller a = darker).
 * **Gunshots** (`_layered_shot`) stack layers the way real recordings do:
@@ -149,13 +186,15 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 
   Each gun is a different set of numbers (shotgun: long, low and heavy; sniper: loud crack with long echoes).
 * **Loops** (rain, drone, rotor) are made seamless by crossfading the end into the start. The **helicopter rotor** is noise chopped by `pow(0.5+0.5·sin(2π·6t), 6)`, which makes sharp "whup" pulses 6 times a second, over a low drone. **Thunder** is a crack plus heavily low-passed noise fading over 3.5 s.
+* **Creep sounds** (knocks, creaks, a detuned music box, distant screams, a swarm roar, radio static, a dread drone) and the surf loop are built the same way. The static loop fades in as the nearest infected gets within 26 m.
+* **Voices:** `play_voice(speaker, text)` plays `assets/voice/<id>.wav`, where id = the first 12 hex digits of `md5("SPEAKER|text")`, so a line finds its recording from its text alone. Narration, radio and logs go through their own buses (the radio bus is band-passed like a handset).
 * `play_3d` creates a temporary `AudioStreamPlayer3D` (volume falls off with distance, pitch slightly randomised so repeats don't sound robotic); `play_ui` plays flat.
 
 ### data/
 
 **`catalog.gd`** is pure data: every weapon (damage, fire rate, magazine, spread, range, sound, model kind), the shop, enemy types (health, speed, damage, attack range, scale) and money rewards. Rebalancing means editing numbers here.
 
-**`campaign.gd`** is the story: 7 chapters, each a dictionary with its route (`[{len, turn, side}]` segments), seed, street style, sky/ambient/moon colours, skyline landmarks (`backdrop`), fog, rain, lightning, which special enemies appear (`specials` weights), the opening `cutscene`, the closing `outro` (dialogue in the shelter: the radio, plus the recovered logs of Dr. Ilse Maren from the Saint Veyra, which reveal what the Bloom is a piece at a time), radio lines, and timed events by distance along the route: `line`, `scare`, `boss`, `holdout`, `finale`. Flags turn on the special set pieces: `truck` (escort) and `helicopter` (hospital roof + Kestrel Tower).
+**`campaign.gd`** is the story: 8 chapters, each a dictionary with its route (`[{len, turn, side, style, sea}]` segments: a segment can override the street style, and `sea` puts the beach and ocean on its left (-1) or right (1)), seed, street style, sky/ambient/moon colours, skyline landmarks (`backdrop`), fog, rain, lightning, which special enemies appear (`specials` weights), the opening `cutscene`, the closing `outro` (dialogue in the shelter: the radio, plus the recovered logs of Dr. Ilse Maren from the Saint Veyra, which reveal what the Bloom is a piece at a time), radio lines, and timed events by distance along the route: `line`, `scare`, `boss`, `holdout`, `swarm`, `finale`. Look keys: `daylight`, `sky` (HDRI file), `sky_energy`, `heat_haze`, `smog`/`smog_color`/`smog_height`, `surf`, `ground`/`ground_tint`. Flags turn on the special set pieces: `truck` (escort), `helicopter` (the gunship rescue run to Mercy General) and `coast` (the ocean along the shore west of the route's end). A finale chapter can give its own `boat_cutscene`.
 
 ### scripts/level/
 
@@ -167,18 +206,26 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 * **Holdout** (`_start_holdout`/`_tick_holdout`) is a small state machine: breather (countdown, kits handed out) → wave (`director.start_horde(8 + 4·wave + 3·players)` plus specials from wave 2) → the wave ends when the queue is empty and ≤ 2 enemies remain (or after 90 s) → breather... After the last wave the shutter slides up with a `Tween` and the navigation is rebaked.
 * **Barricades:** `request_barricade` (host) raycasts down to find the ground, refuses spots overlapping another barricade or a player, then `_spawn_barricade.rpc` builds it on every machine. Hits and breaks are RPCs too.
 * **Wrecks** (The Run): the fixed crash came from reading a wreck that had already exploded; the code now checks `is_instance_valid` before touching it.
-* **Safe zones** (`is_safe`, `nearest_target`, `all_players_safe`): axis-aligned boxes over the helipad roofs. Enemies pick targets with `nearest_target`, which skips anyone inside a zone; a target that steps into one stops being valid; idle wanderers turn back at a zone's edge; the director spawns nothing while every survivor is inside one. Kestrel's zone is removed when its stairwell door opens.
-* **Kestrel Tower's loiterers:** when the helicopter gets within 80 m, `on_heli_near_pad_b` spawns idle infected on the stairwell landings, the lobby and the street. No horde comes on landing. Once the door is open, `_tick_lurkers` wakes the one nearest the door every 5-8 s, so they come up a trickle at a time.
+* **Safe zones** (`is_safe`, `nearest_target`, `all_players_safe`): axis-aligned boxes over the helipad roofs. Enemies pick targets with `nearest_target`, which skips anyone inside a zone; a target that steps into one stops being valid; idle wanderers turn back at a zone's edge; the director spawns nothing while every survivor is inside one. Mercy General's roof zone is removed when its stairwell door opens.
+* **Mercy General's loiterers:** when the helicopter gets within 80 m, `on_heli_near_pad_b` spawns idle infected on the stairwell landings, the lobby and the street. No horde comes on landing. Once the door is open, `_tick_lurkers` wakes the one nearest the door every 5-8 s, so they come up a trickle at a time.
 * **`waypoint()`** decides what the on-screen marker points at for the local player (see `waymarker.gd`).
 * **Outro** (`_play_outro`): after the beacon is lit, a three-shot camera move through the shelter (beacon → squad → overhead) plays the chapter's `outro` dialogue on every machine; the host ends the chapter when it finishes.
-* **Navigation bake:** the moving helicopter and Kestrel's stairwell door are left out of the bake (their collision layer is cleared for the moment the geometry is gathered). The navmesh always contains the doorway, and the closed door just blocks bodies, so opening it needs no rebake.
+* **Rooftop rescues** (`_tick_rescue`, host): roof n's infected (5 + players, a stalker from roof 2) spawn when the gunship gets within 90 m. Once they're dead and the gunship is grounded within 8 m of the roof's pad, the survivors board (`_rescue_board`): each runs to `heli.door_point()` at 3.8 m/s, then is re-parented to a cabin seat so it flies with the gunship. Mercy General only counts as the destination once every roof is done (`rescues_done`).
+* **Swarms** (`_start_swarm`/`_tick_swarm`): a roar from 70 m ahead, a camera shake, then `count` fast runners (+4 per extra player) from spawn points 20-70 m ahead and `drops` more spawned at the roofline just in front of building facades 8-50 m ahead (`info["roof_points"]`), so they fall into the street. One spawns every 0.12 s, capped at 70 alive.
+* **Atmosphere:** `_add_motes` hangs a world-space particle box (32 × 12 × 32 m, re-centred on the camera each frame, so you move through it) of ash by night or dust by day; a colour ramp makes about 1 in 8 a glowing teal spore, and they fade out within 2.5 m of the lens. `_tick_glimpse` (night only, every 45-90 s): a dark, slightly-too-tall figure appears 20-35 m ahead at the street's edge, only where it's in view but off-centre (`0.55 < forward·to < 0.95`) and in line of sight, and vanishes when you look straight at it (`forward·to > 0.985`, about 10°) or after 1.5-3 s. Nobody else sees it. `_tick_creep` plays a random creep sound 14-30 m away every 18-40 s.
+* **Infrared** (Y, `toggle_thermal`): the post pass maps the picture to a white-hot heat palette, fog and smog thin out, and every enemy and teammate gets the glowing `thermal.gdshader` overlay. It runs on a battery: about 16 s of use, recharging in 10 s while off.
+* **Navigation bake:** the moving helicopter and Mercy General's stairwell door are left out of the bake (their collision layer is cleared for the moment the geometry is gathered). The navmesh always contains the doorway, and the closed door just blocks bodies, so opening it needs no rebake.
 
 **`level_builder.gd`** builds the map from the chapter data, deterministically from the seed.
 * `_layout()` walks the route: each segment gets its own `Node3D` frame where the street runs from z = 0 to z = -len. Between segments the heading turns ±90°: the forward vector is `(-sin(yaw), 0, -cos(yaw))`, an intersection square sits `len + width/2` ahead, and the next segment starts half a width past it.
-* Streets get sidewalks, buildings with windows, alleys, cars, barricades, lamps, pickups, spawn points and puddles. Styles change facades and props: residential, downtown, highway, harbor, **industrial** (corrugated iron, shipping containers) and **hospital** (white plaster, ambulances with flashing light bars).
+* Streets get sidewalks, buildings with windows, alleys, cars, barricades, lamps, pickups, spawn points and puddles. Styles change facades and props: residential, downtown, highway, harbor, **industrial** (corrugated iron, shipping containers), **hospital** (white plaster, ambulances with flashing light bars), **beach** (pastel stucco, palms), **glass** (26-62 m curtain-wall towers with lobbies and canopies) and **desert** (low sandstone blocks with parapets, deep-set windows and cloth awnings, sand streets with no kerbs, rocks and wrecks). Every street also gets glowing Bloom growths pushing up through the pavement. Burnt cars are the Blender wreck model.
+* **Per-segment styles:** each segment carries its own `style`; an intersection takes the style of the street you're turning into.
+* **The beach** (`_beach`): on a segment's `sea` side, instead of buildings: a 5 m plank boardwalk with posts, a rail and palms, then sand all the way to the shoreline with lifeguard towers, umbrellas, dropped towels, a wreck or two and Bloom growths along the tide line (and spawn points, so the infected come up off the sand). The distance to the water is measured from the kerb to `coast_x` along the side's world direction. Junctions get a low sea wall on the sand side (`_sea_wall`).
+* **The ocean** (`_ocean`, `ocean.gdshader`): one 900 m plane west of `coast_x` (the x of the route's end, where the pier starts), with the ground clipped at the shoreline and an invisible wall along it with a gap for the pier.
+* **Rescue roofs** (`_rescue_roof`): three blocks between the clinic and Mercy General, each with a parapet, a stair hut, a water tank, six orange flares with flickering light, and points for the infected and the survivors. Filler blocks that would overlap them are skipped (`_hits_rescue`).
 * Windows, puddles and road dashes are collected as transforms and drawn with one `MultiMeshInstance3D` each: one draw call for thousands of objects.
-* **`_stair_tower()`** builds Mercy General and Kestrel Tower. Inside is a stairwell with four switchback flights, each rising 3 m over a 5 m run (atan(3/5) ≈ 31°, walkable for players and for the navigation mesh), in two side-by-side lanes joined by landings at each end, up to a 12 m roof with a hole above the last flight, a parapet and a helipad. Each flight is one tilted slab for collision plus 15 visual steps. A guard rail on the lane wall beside the opening stops the navmesh from linking the top of the ramp to a ledge enemies can't climb. Kestrel's version adds a steel door at the foot of the last flight and the loiter points behind it. Each roof is recorded as a safe zone.
-* **`_rooftops()`** fills the gap between the two towers with buildings 6-24 m tall, so the pilot has to climb over some. `_hits_district()` converts each block's corners into Kestrel's frame (`_district_xf⁻¹ · p`) and skips any block that would overlap the tower or its street. Before this check, two tall blocks speared straight through Kestrel Tower. **`_landing_district()`** builds Kestrel Tower's walled courtyard street and the shelter. They can only be reached by air. The route polyline is extended through them so progress keeps counting.
+* **`_stair_tower()`** builds the Calder Street Clinic and Mercy General. Inside is a stairwell with four switchback flights, each rising 3 m over a 5 m run (atan(3/5) ≈ 31°, walkable for players and for the navigation mesh), in two side-by-side lanes joined by landings at each end, up to a 12 m roof with a hole above the last flight, a parapet and a helipad. Each flight is one tilted slab for collision plus 15 visual steps. A guard rail on the lane wall beside the opening stops the navmesh from linking the top of the ramp to a ledge enemies can't climb. Mercy General's version adds a steel door at the foot of the last flight and the loiter points behind it. Each roof is recorded as a safe zone.
+* **`_rooftops()`** fills the gap between the two towers with buildings 6-24 m tall, so the pilot has to climb over some. `_hits_district()` converts each block's corners into Mercy General's frame (`_district_xf⁻¹ · p`) and skips any block that would overlap the tower or its street. Before this check, two tall blocks speared straight through the tower. Mercy General is white with a red cross on its pad and lit signs. **`_landing_district()`** builds its walled courtyard street and the shelter. They can only be reached by air. The route polyline is extended through them so progress keeps counting.
 * `_shutter()` is Depot 9's gate; `_place_wrecks()` the truck chapter's car piles.
 
 **`director.gd`** (host) decides when and where enemies appear, the core of the pacing.
@@ -189,25 +236,25 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 
 **`crowd_lod.gd`** is crowd level-of-detail for big hordes. An enemy further than 32 m from the camera hides its real body (`lod_far`), and this one `MultiMeshInstance3D` draws a simple merged silhouette (torso, head, reaching arms, legs combined into one mesh with `SurfaceTool.append_from`) at each far enemy's position. Each frame it writes up to 96 transforms: rotate to the enemy's heading, lean forward, sway `sin(phase·0.5)·0.08`, bob `|sin(phase)|·0.06` with phase advancing with the enemy's speed. Far enemies become one draw call instead of ~40 animated parts each. The enemy switches back to its full body as you approach (checked every ~0.3 s).
 
-**`backdrop.gd`** builds the skyline beyond the map: a ring of 64 dark towers (one MultiMesh) placed at angle `θ = 2π·i/64` and distance `radius + random(10..70)` around the map centre, lit windows facing the city, blinking red beacons, plus the chapter's landmark (crashed ship, Bloom spire, refinery flares, the hospital, the fleet's lights). Glow materials pulse with `0.75 + 0.25·sin(1.3t + phase)`.
+**`backdrop.gd`** builds the skyline beyond the map: a ring of 64 dark towers (one MultiMesh) placed at angle `θ = 2π·i/64` and distance `radius + random(10..70)` around the map centre, lit windows facing the city, blinking red beacons, plus the chapter's landmarks: crashed ship, Bloom spire, refinery flares, the hospital, the fleet's lights, and the Blender models: the **Ferris wheel** (out at sea past the pier; the wheel turns 0.05 rad/s about its axle), the **crashed carrier** (on fire) and the **cathedral**. **Smoke columns** are particle plumes that rise at 5-7 m/s, drift with a sideways "wind" gravity and grow from 0.4× to 2.6× over their 14 s life. **Dunes** are 40 flattened spheres in the sand texture and **mesas** 9 tapered cylinders of sandstone, each drawn as one MultiMesh. By day the tower ring uses glass curtain walls and no lit windows. Glow materials pulse with `0.75 + 0.25·sin(1.3t + phase)`.
 
 **`truck.gd`** is Rook's escort truck in The Run. It's an `AnimatableBody3D`: we move it from code and the physics engine carries everyone standing on the bed. Its state is just `dist`, the distance along the route: position = `point_at(path, dist)`, heading = direction to a point 6 m ahead, smoothed with `lerp_angle`. It drives only when at least half the living players are aboard (bed-box test in the truck's local space), stops at wrecks, loses health while enemies claw it and slowly repairs while driving. The host advances `dist`; other machines get it through a synchronizer and compute the same position.
 
-**`heli.gd`** is the pilotable helicopter. The host simulates the flight from the pilot's controls (sent 60×/s with an unreliable RPC):
+**`heli.gd`** is Vesper's pilotable gunship. It shows `gunship.glb` (its `Hull` material is swapped for a rusty-metal one mapped in object space, so the texture moves with the gunship) and spins the model's rotor nodes; the collision is still simple boxes. The host simulates the flight from the pilot's controls (sent 60×/s with an unreliable RPC):
 * desired velocity `v* = R(yaw)·(strafe·6, climb·5, -forward·10)` m/s (17 with boost): deliberately slow so you can look around and line up landings;
 * actual velocity eases toward it, `v = lerp(v, v*, 1 - e^(-1.3·dt))`, which gives the floaty helicopter feel;
 * the heading eases toward where the pilot looks (`1 - e^(-1.6·dt)` per tick);
 * the nose dips with forward speed and banks with sideways speed and turning.
 
-`test_move()` checks each step against the world. On contact the motion *slides* along the surface (`v - (v·n)·n` removes the part pointing into it), and a short downward test detects landing. Invisible waist-high walls in the doors are only active in the air. Other machines smoothly chase the replicated position, heading and tilt. The nose gun is a host raycast along the pilot's crosshair direction; everyone draws the tracers. The cockpit is built for the view out: a raked windscreen, a chin window, thin pillars, a dash kept below knee height. From the pilot's eye (pushed forward, right behind the glass) nothing solid blocks roughly 55° above to 55° below the horizon. `set_cockpit_view()` hides the glass panes while you look from inside, so there's no haze or glare. `est_vel` estimates velocity from frame-to-frame movement on every machine; the helmet display uses it. The chase camera sits behind and above, and is pulled in by a raycast if a building is in the way. A small autopilot (a proportional-derivative steer toward pad B: aim for the offset, damped by velocity) drives the automated test.
+`test_move()` checks each step against the world. On contact the motion *slides* along the surface (`v - (v·n)·n` removes the part pointing into it), and a short downward test detects landing. Invisible waist-high walls in the doors are only active in the air. Other machines smoothly chase the replicated position, heading and tilt. The nose gun is a host raycast along the pilot's crosshair direction; everyone draws the tracers. The cockpit is built for the view out: a raked windscreen, a chin window, thin pillars, a dash kept below knee height. From the pilot's eye (pushed forward, right behind the glass) nothing solid blocks roughly 55° above to 55° below the horizon. `set_cockpit_view()` hides the glass panes while you look from inside, so there's no haze or glare. `est_vel` estimates velocity from frame-to-frame movement on every machine; the helmet display uses it. The chase camera sits behind and above, and is pulled in by a raycast if a building is in the way. **Missiles** (right click, `request_missile`): a 0.55 s cooldown, launched from alternating rails at `aim·60 + gunship velocity` m/s; one of the four visible rail missiles disappears per quarter of the 12 spent. A small autopilot (a proportional-derivative steer toward `level.heli_goal()`: aim for the offset, damped by velocity) drives the automated test. It hovers 22 m off and 12 m above a rescue roof, strafes until it's clear, lands, waits for the boarders, then moves on.
 
 **`barricade.gd`** is the B barricade: a `StaticBody3D` box on the world layer (3.2 × 1.25 m) with planks, posts and a scrap sheet. The navigation mesh is not rebaked when one goes up, so enemies keep pathing straight into it and attack it instead of calmly walking around. Planks fall away as health drops: plank i disappears below `(i+1)/(n+1)` of max health.
 
-**`cutscene.gd`** plays the opening fly-throughs, boss reveals, each shelter's closing dialogue and the ending. It moves the camera between shots: position lerps `from→to` and the look target lerps `look→look_to`, both eased with smoothstep `3t² - 2t³` (starts and ends gently). It draws letterbox bars, subtitles and title cards. `level.cinematic` freezes players and enemies meanwhile.
+**`cutscene.gd`** plays the opening fly-throughs, boss reveals, each shelter's closing dialogue and the ending. It moves the camera between shots: position lerps `from→to` and the look target lerps `look→look_to`, both eased with smoothstep `3t² - 2t³` (starts and ends gently). It draws letterbox bars, subtitles and title cards. Lines are timed to their voice recordings: each line gets its clip length + 0.7 s, and if the voiced total is longer than the camera move, every shot is stretched by the same factor `k = need / total`. `warning_card()` is the boss card: a hard cut to black, the boss name with the last word set huge, a rule, and an orange WARNING band that scrolls along, held 1.7 s and then faded over 0.35 s while the reveal shot starts underneath. `level.cinematic` freezes players and enemies meanwhile.
 
 **`interactable.gd`** is anything you press E on: a `Node3D` marker with an action name, prompt, hold time, radius and a `local_only` flag (handled on your machine, like ammo; otherwise the host decides).
 
-**`props.gd`** holds static builders for cars, lamps, barrels, sandbags, jersey barriers, containers, the boat and pickups. Anything solid gets a `StaticBody3D` on layer 1, which also makes it part of the navigation mesh.
+**`props.gd`** holds static builders for cars, lamps, barrels, sandbags, jersey barriers, containers, the boat and pickups, plus the Blender props: `model(parent, file, variant, ...)` loads each glb's meshes once into a cache and places a `MeshInstance3D` with an optional box or cylinder collider (`wreck`, `palm` (trunk only, so you can walk under the fronds), `rock`, `bloom` (with a small teal light) and `lifeguard`). Anything solid gets a `StaticBody3D` on layer 1, which also makes it part of the navigation mesh.
 
 ### scripts/actors/
 
@@ -232,11 +279,11 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 * **On every machine:** the procedural body, eyes, blood, glowing Bloom growths (cached shared meshes, hidden past 26 m) and the LOD switch.
 * `prewarm_materials()` lists every material combination an enemy can roll so they can be built at load.
 
-**`humanoid.gd`** is the procedural body used by players and enemies: capsules and spheres on a joint hierarchy, animated in code. Walking is a sine-wave gait: `phase += dt·(1.5 + 1.9·speed)`, hips swing `±sin(phase)·stride`, knees bend on `max(0, cos(phase))`, with arms opposite to legs. Zombies hunch, reach (shoulders raised plus a slow sway), twitch their heads and gnash a hinged jaw: `0.5 + |sin(14t)|·0.35·sin(attack·π)` during attacks. It builds faces, claws, armour, and drops in Blender models if present. Tiny parts get a 24 m draw distance and no shadows.
+**`humanoid.gd`** is the procedural body used by players and enemies: capsules and spheres on a joint hierarchy, animated in code. Walking is a sine-wave gait: `phase += dt·(1.5 + 1.9·speed)`, hips swing `±sin(phase)·stride`, knees bend on `max(0, cos(phase))`, with arms opposite to legs. Zombies hunch, reach (shoulders raised plus a slow sway), twitch their heads and gnash a hinged jaw: `0.5 + |sin(14t)|·0.35·sin(attack·π)` during attacks. It builds faces, claws and armour, then attaches the Blender part kits (see [Blender assets](#blender-assets)): `_apply_zombie_kit` strips the procedural head, jaw, arm and hand meshes (keeping the glowing pupils) and parents one of three skulls (picked by the enemy's look seed), the jaw, the arms (mirrored with scale.x = -1 for the left side) and claws to those joints, plus a spine ridge and, on half of them, exposed ribs; `_build_armor` uses the armour kit. Whole-body Blender models replace it entirely if present. Tiny parts get a 24 m draw distance and no shadows.
 
 **`projectile.gd`** is the enemy projectiles (spore, needle, orb, rock). Every machine simulates its own copy (`velocity.y -= g·dt`, `position += velocity·dt`), so nothing is streamed. Only the host's copy checks hits and tells everyone to remove theirs.
 
-**`throwable.gd`** covers grenades, firebombs, Ripsaw shells and rockets. Same idea: everyone simulates, the host decides where it explodes. Rockets fly straight (no gravity) and explode on contact, near an enemy, or after 4 s.
+**`throwable.gd`** covers grenades, firebombs, Ripsaw shells and rockets. Same idea: everyone simulates, the host decides where it explodes. Rockets fly straight (no gravity) and explode on contact, near an enemy, or after 4 s. **Gunship missiles** are rockets that ignore the gunship's own collision, leave a smoke trail (left behind to fade when they hit), proximity-fuse within 2× their size of an enemy, and blow a 10 m radius for up to 1200 damage. Damage falls off linearly with distance like grenades.
 
 ### scripts/weapons/
 
@@ -254,9 +301,10 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 **`materials.gd`** is the shared, cached material library.
 * **`surface()`** uses photo-scanned PBR textures (colour, normal, roughness) with **world-space triplanar mapping**: the texture is projected from the x, y and z axes by world position and blended by how much the surface faces each axis (sharpness 4). Any box of any size gets correctly sized bricks without UVs.
 * **`organic()`** makes skin and cloth from a `NoiseTexture2D` for variation, optional blood stains and a rim light. It's cached by its arguments, which is why enemy colour choices are quantised: fewer unique materials means less memory and no runtime texture generation.
+* **`curtain_wall()`** is a generated texture of glass panes (each a slightly different shade, brightening towards the top like a sky reflection) and dark mullions, mapped in world space at one pane per 3.2 × 3.6 m, shiny and partly metallic.
 * There are also flat, emissive and glass materials.
 
-**`fx.gd`** has static effect builders: blood, sparks, tracers (a stretched glowing box from muzzle to hit that fades), decals, explosions (particles plus a flash light), fire and gas clouds. Effects are local to each machine.
+**`fx.gd`** has static effect builders: blood, sparks, tracers (a stretched glowing box from muzzle to hit that fades), decals, explosions (particles plus a flash light), fire, gas clouds, missile smoke trails (world-space particles that grow and fade) and big blasts. Effects are local to each machine.
 
 **`flicker.gd`** makes a light flicker: random dips for a "faulty" bulb, smooth noise for fire.
 
@@ -270,14 +318,25 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 * **`crosshair.gd`** is a crosshair that spreads with movement, plus hit markers. It is hidden while you fly (the helmet display has its own reticle).
 * **`heli_hud.gd`** is the pilot's green helmet display. The pitch ladder rungs are real directions, `flat_forward·cos θ + up·sin θ` for θ = -30°..30°, projected with `Camera3D.unproject_position`; the rung's on-screen direction is taken from projecting a second point 25 m to the side, so the ladder tilts with the bank by itself. Heading = `atan2(f.x, -f.z)` in degrees (north = -Z) on a tape at 5 px per degree, with a diamond at the waypoint's bearing. Speed, altitude and climb rate sit in boxes either side; the flight-path marker is the velocity direction projected 200 m ahead.
 * **`waymarker.gd`** draws the objective diamond, label and distance. Off screen (or behind you, where the projection comes out mirrored, so it's flipped) it's pushed from the centre along the direction to the target until it touches the margin box: `k = min(half_w/|dx|, half_h/|dy|)`, edge point = `centre + k·(dx, dy)`, with an arrow pointing on.
-* **`menu.gd`** is the main menu: a camera drifting down a rainy street, Solo / Playtest: Helicopter / Host / Join, the lobby and settings. It also handles the command-line shortcuts.
+* **`menu.gd`** is the main menu: a camera drifting down a rainy street, Solo / Playtest: Gunship / Host / Join, the lobby and settings. It also handles the command-line shortcuts.
 * **`shop.gd`** is the between-chapter shop, with a Ready check for every player.
 * **`settings_panel.gd`** builds the sliders and toggles from the settings dictionary.
 * **`ui_theme.gd`** is the shared font, panels and buttons.
 
 ### shaders/ and tools/
 
-**`post_process.gdshader`** runs on a full-screen quad: film grain (hashed noise per pixel and frame), colour grade, vignette (darkens with distance from the screen centre), and red/green screen effects for damage and spore gas. **`tools/character_preview.gd`** lines up every character placeholder or Blender model for inspection (`--close --shot` for close-up screenshots).
+**`post_process.gdshader`** runs on a full-screen quad:
+* **Grade ("inked rust"):** crushed ink-blue shadows, bone-coloured mids, highlights that bloom toward amber, low saturation except the Bloom's teal. Day chapters can set their own `shadow_tint`/`highlight_tint`.
+* **Paint:** a cheap 5-tap "brush" blur mixed back in where the image is flat, so surfaces look painted while edges stay crisp.
+* **Lo-fi dither:** each colour channel is quantised to a few levels, with a 4 × 4 Bayer matrix threshold added first, `floor(c·n + bayer(x,y)) / n`, which trades banding for a fine ordered pattern.
+* **Radio static** (`interference`, from `_tick_creep`): scanline tears and noise bands that strengthen as the infected close in.
+* **Heat haze** (day chapters): the UV is offset by sine waves, strongest in a band around the horizon: `heat · (1 - smoothstep(0, 0.25, |uv.y - 0.46|))`.
+* **Infrared:** luminance raised to the 0.8 power picks a colour from a white-hot thermal palette.
+* Film grain (hashed noise per pixel and frame), chromatic aberration, vignette (darkens with distance from the screen centre), and red/green screen effects for damage and spore gas.
+
+**`ink_outline.gdshader`** draws the heavy outlines: a full-screen pass that compares each pixel's depth and normal with its neighbours (a Sobel-like edge test) and darkens edges, fading with distance. **`smog.gdshader`** is a low `FogVolume` of drifting noise that hugs the ground (chapter keys `smog`, `smog_height`, `smog_color`). **`thermal.gdshader`** is the infrared overlay (`material_overlay`) worn by enemies and teammates while the sight is on: additive white heat, strongest where the surface faces you (`N·V`), so bodies read as glowing figures through the smog. **`ocean.gdshader`**: two crossing sine swells displace the vertices (`0.22·sin(0.11x + 0.9t) + 0.16·sin(0.07z - 0.05x + 0.6t)`), the normal comes from finite differences of that height, a scrolling noise normal map adds chop, the colour mixes deep → shallow by a fresnel term `(1 - N·V)³`, and white foam rides the crests, strongest within 25 m of the shore.
+
+**`tools/character_preview.gd`** lines up every character for inspection (`--close --shot` for close-up screenshots). **`tools/gen_voices.py`** collects every spoken line (cutscenes, outros, radio events and boss intros from `data/`, and `show_line`/`_radio` calls with literal text in `scripts/`), maps each speaker to a Windows voice with its own pitch and rate (NARRATOR Richard, COMMAND/RADIO David, MARIGOLD Linda, ROOK Mark, VESPER Zira, MAREN LOG Zira pitched down, SURVIVOR Mark pitched up, bosses Richard deep), and calls **`tools/tts.ps1`**, which renders SSML with the offline Windows speech synthesiser. It only records missing lines and deletes WAVs no line uses any more. Re-run it after editing any dialogue: `python tools/gen_voices.py`.
 
 ## Porting to Steam later
 
@@ -288,6 +347,10 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 
 ## Credits
 
-* Textures and night sky HDRI: [Poly Haven](https://polyhaven.com/) (CC0)
-* Font: [Oswald](https://github.com/googlefonts/OswaldFont), SIL Open Font License (`assets/fonts/OFL.txt`)
-* Everything else (models, sounds, ambience, code) is procedurally generated in this project.
+Every asset is either generated by this project or free to use under a permissive license:
+
+* Textures (including `sand_01`, `sandstone_brick_wall_01`) and the sky HDRIs (night sky, `desert_sky.hdr` = Goegap, `beach_sky.hdr` = Kloofendal 48d Partly Cloudy): [Poly Haven](https://polyhaven.com/), CC0 (public domain, no attribution required)
+* Font: [Oswald](https://github.com/googlefonts/OswaldFont), SIL Open Font License 1.1, free for any use including commercial (`assets/fonts/OFL.txt`)
+* 3D models: generated by the scripts in `tools/blender/`
+* Voices: generated offline with the speech voices built into Windows by `tools/gen_voices.py`
+* Sound effects, music stingers, ambience, the procedural characters and all code: generated in this project

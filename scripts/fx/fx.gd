@@ -56,6 +56,30 @@ static func _init_mats() -> void:
 	_gas_mat = _billboard_mat(Color(0.35, 0.5, 0.15, 0.35), false)
 
 
+static var _burst_mats := {}
+
+
+## A puff of glowing static motes in any colour (phaser blinks, missile smoke).
+static func burst(parent: Node, pos: Vector3, color: Color, amount: int = 30) -> Node3D:
+	if parent == null:
+		return null
+	if not _burst_mats.has(color):
+		_burst_mats[color] = _billboard_mat(color, true)
+	var p := _particles(parent, pos, amount, 0.7, _burst_mats[color], 0.09)
+	p.direction = Vector3.UP
+	p.spread = 180.0
+	p.initial_velocity_min = 1.0
+	p.initial_velocity_max = 4.5
+	p.gravity = Vector3(0, 1.5, 0)
+	p.damping_min = 3.0
+	p.damping_max = 5.0
+	p.scale_amount_min = 0.5
+	p.scale_amount_max = 2.0
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(0.3, 0.9, 0.3)
+	return p
+
+
 ## A spray of blood where a bullet hits flesh.
 static func blood(parent: Node, pos: Vector3, dir: Vector3) -> void:
 	_init_mats()
@@ -167,6 +191,75 @@ static func explosion(parent: Node, pos: Vector3) -> void:
 	parent.add_child(scorch)
 	scorch.global_position = pos
 	_decals.append(scorch)
+
+
+## A continuous smoke trail behind a missile (world-space particles, so the
+## smoke stays where it was puffed out and slowly spreads and rises).
+static func smoke_trail(parent: Node3D, offset: Vector3) -> CPUParticles3D:
+	_init_mats()
+	var p := CPUParticles3D.new()
+	p.amount = 70
+	p.lifetime = 1.8
+	p.local_coords = false
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.7, 0.7)
+	quad.material = _dust_mat
+	p.mesh = quad
+	p.direction = Vector3.UP
+	p.spread = 180.0
+	p.initial_velocity_min = 0.2
+	p.initial_velocity_max = 0.8
+	p.gravity = Vector3(0, 0.4, 0)
+	p.damping_min = 0.5
+	p.damping_max = 1.0
+	p.scale_amount_min = 0.8
+	p.scale_amount_max = 1.6
+	var curve := Curve.new() # puffs grow as they age
+	curve.add_point(Vector2(0, 0.4))
+	curve.add_point(Vector2(1, 2.2))
+	p.scale_amount_curve = curve
+	var grad := Gradient.new() # and fade out
+	grad.set_color(0, Color(1, 1, 1, 0.9))
+	grad.set_color(1, Color(1, 1, 1, 0.0))
+	p.color_ramp = grad
+	p.position = offset
+	parent.add_child(p)
+	p.emitting = true
+	return p
+
+
+## A big blast (gunship missile): three overlapping explosions, a rising
+## fireball, a shower of sparks and a bright flash that lights the block.
+static func big_blast(parent: Node, pos: Vector3) -> void:
+	_init_mats()
+	explosion(parent, pos)
+	explosion(parent, pos + Vector3(1.2, 0.8, 0.4))
+	explosion(parent, pos + Vector3(-0.9, 1.5, -0.7))
+	var ball := _particles(parent, pos + Vector3.UP * 1.5, 40, 1.4, _fire_mat, 2.4)
+	ball.direction = Vector3.UP
+	ball.spread = 35.0
+	ball.initial_velocity_min = 3.0
+	ball.initial_velocity_max = 9.0
+	ball.gravity = Vector3(0, 3.0, 0)
+	ball.damping_min = 2.0
+	ball.damping_max = 4.0
+	ball.scale_amount_min = 1.0
+	ball.scale_amount_max = 2.5
+	var sp := _particles(parent, pos + Vector3.UP * 0.5, 60, 1.2, _spark_mat, 0.15)
+	sp.direction = Vector3.UP
+	sp.spread = 90.0
+	sp.initial_velocity_min = 8.0
+	sp.initial_velocity_max = 18.0
+	sp.gravity = Vector3(0, -12.0, 0)
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.7, 0.35)
+	light.light_energy = 30.0
+	light.omni_range = 40.0
+	parent.add_child(light)
+	light.global_position = pos + Vector3.UP * 2.0
+	var tween := light.create_tween()
+	tween.tween_property(light, "light_energy", 0.0, 0.9)
+	tween.tween_callback(light.queue_free)
 
 
 ## A burning area (molotov, burning car). Returns the node so callers can free it.

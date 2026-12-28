@@ -20,6 +20,7 @@ var _voices := 0
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	var t := Time.get_ticks_msec()
+	_setup_buses()
 	_generate_all()
 	print("[Sfx] synthesised %d sounds in %d ms" % [streams.size(), Time.get_ticks_msec() - t])
 
@@ -37,6 +38,7 @@ func play_3d(sound: String, pos: Vector3, volume_db: float = 0.0, pitch_var: flo
 	p.max_distance = max_distance
 	p.unit_size = 8.0
 	p.attenuation_filter_cutoff_hz = 6000.0
+	p.bus = "World"
 	scene.add_child(p)
 	p.global_position = pos
 	p.play()
@@ -66,6 +68,108 @@ func make_loop_player(sound: String, volume_db: float) -> AudioStreamPlayer:
 	p.volume_db = volume_db
 	p.autoplay = true
 	return p
+
+
+# ---------------------------------------------------------------- voices
+
+## Audio buses (mixer channels) with effects, made from code:
+##   World     - every 3D sound goes through a light reverb: streets and
+##               stairwells ring a little, which is half of what makes it creepy
+##   Radio     - voices over the radio: band-passed to a 350-3200 Hz "walkie
+##               talkie" range with a touch of overdrive
+##   Narrator  - pitched down slightly, a dark room reverb
+##   Log       - Dr. Maren's recovered logs: lo-fi, crushed, like a damaged tape
+func _setup_buses() -> void:
+	_bus("World", [_reverb(0.55, 0.18, 0.5)])
+	var hp := AudioEffectHighPassFilter.new()
+	hp.cutoff_hz = 350.0
+	var lp := AudioEffectLowPassFilter.new()
+	lp.cutoff_hz = 3200.0
+	var drive := AudioEffectDistortion.new()
+	drive.mode = AudioEffectDistortion.MODE_OVERDRIVE
+	drive.drive = 0.22
+	drive.post_gain = -2.0
+	_bus("Radio", [hp, lp, drive, _reverb(0.15, 0.05, 0.2)])
+	var pitch := AudioEffectPitchShift.new()
+	pitch.pitch_scale = 0.9
+	_bus("Narrator", [pitch, _reverb(0.7, 0.22, 0.4)])
+	var hp2 := AudioEffectHighPassFilter.new()
+	hp2.cutoff_hz = 500.0
+	var lp2 := AudioEffectLowPassFilter.new()
+	lp2.cutoff_hz = 2600.0
+	var crush := AudioEffectDistortion.new()
+	crush.mode = AudioEffectDistortion.MODE_LOFI
+	crush.drive = 0.35
+	crush.post_gain = -4.0
+	_bus("Log", [hp2, lp2, crush, _reverb(0.4, 0.2, 0.3)])
+
+
+func _bus(bus_name: String, effects: Array) -> void:
+	if AudioServer.get_bus_index(bus_name) != -1:
+		return
+	AudioServer.add_bus()
+	var i := AudioServer.bus_count - 1
+	AudioServer.set_bus_name(i, bus_name)
+	AudioServer.set_bus_send(i, "Master")
+	for e in effects:
+		AudioServer.add_bus_effect(i, e)
+
+
+func _reverb(room: float, wet: float, damping: float) -> AudioEffectReverb:
+	var r := AudioEffectReverb.new()
+	r.room_size = room
+	r.wet = wet
+	r.dry = 1.0
+	r.damping = damping
+	return r
+
+
+var _voice_player: AudioStreamPlayer
+
+
+## The recorded voice line for (speaker, text), or null. Files are named by a
+## hash of speaker + text (tools/gen_voices.py makes them), so editing a line
+## in campaign.gd just needs the generator run again.
+static func voice_path(speaker: String, text: String) -> String:
+	return "res://assets/voice/%s.wav" % ("%s|%s" % [speaker, text]).md5_text().substr(0, 12)
+
+
+func voice_stream(speaker: String, text: String) -> AudioStream:
+	var path := voice_path(speaker, text)
+	if not ResourceLoader.exists(path):
+		return null
+	return load(path)
+
+
+## Play a voice line (cuts off the previous one). Returns its length in
+## seconds, or 0 if there's no recording for it.
+func play_voice(speaker: String, text: String, volume_db: float = 2.0) -> float:
+	var stream := voice_stream(speaker, text)
+	if stream == null:
+		return 0.0
+	if _voice_player == null:
+		_voice_player = AudioStreamPlayer.new()
+		add_child(_voice_player)
+	_voice_player.stop()
+	_voice_player.stream = stream
+	_voice_player.bus = voice_bus(speaker)
+	_voice_player.volume_db = volume_db
+	_voice_player.play()
+	return stream.get_length()
+
+
+func stop_voice() -> void:
+	if _voice_player:
+		_voice_player.stop()
+
+
+static func voice_bus(speaker: String) -> String:
+	match speaker:
+		"NARRATOR":
+			return "Narrator"
+		"MAREN LOG":
+			return "Log"
+	return "Radio"
 
 
 # ---------------------------------------------------------------- synthesis
@@ -128,6 +232,18 @@ func _generate_all() -> void:
 	_add_loop("flame_loop", _flame_loop())
 	_add_loop("saw_loop", _saw_loop())
 	_add_loop("rotor_loop", _rotor_loop())
+	# Horror layer: creepy one-shots the level scatters around you, the
+	# pocket-radio static that crackles when enemies are close, and more.
+	_add("blink", 2, _blink)
+	_add("creak", 2, _creak)
+	_add("knock", 1, _knock)
+	_add("music_box", 2, _music_box)
+	_add("distant_scream", 2, _distant_scream)
+	_add("swarm_roar", 2, _swarm_roar)
+	_add("missile", 2, _rocket_whoosh)
+	_add_loop("static_loop", _static_loop())
+	_add_loop("dread_loop", _dread_loop())
+	_add_loop("surf_loop", _surf_loop())
 	randomize()
 
 
@@ -671,3 +787,156 @@ func _saw_loop() -> PackedFloat32Array:
 		lp += ((randf() * 2.0 - 1.0) - lp) * 0.7
 		b[i] = (s * (0.7 + 0.3 * sin(TAU * 30.0 * t)) + lp * 0.25) * 0.35
 	return b
+
+
+# ---------------------------------------------------------------- horror layer
+
+## Phaser blink: a falling electric zap with crackle.
+func _blink() -> PackedFloat32Array:
+	var b := _buffer(0.6)
+	var ph := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		ph += (1800.0 * exp(-t * 7.0) + 60.0) / RATE
+		var crackle := (randf() * 2.0 - 1.0) * (1.0 if randf() < 0.08 else 0.15)
+		b[i] = (sin(TAU * ph) * 0.6 + crackle) * exp(-t * 6.0) * minf(t * 400.0, 1.0)
+	_echo(b, 0.09, 0.3)
+	return b
+
+
+## A long metal groan: a slowly bending low tone with resonant overtones.
+func _creak() -> PackedFloat32Array:
+	var b := _buffer(2.6)
+	var ph := 0.0
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var f := 70.0 + 25.0 * sin(t * 1.3) + 12.0 * sin(t * 7.1)
+		ph = fmod(ph + f / RATE, 1.0)
+		var saw := ph * 2.0 - 1.0
+		lp += (saw - lp) * 0.06
+		var stick := 0.6 + 0.4 * sin(TAU * 11.0 * t) # stick-slip judder
+		b[i] = lp * stick * sin(PI * t / 2.6) * 0.8
+	_echo(b, 0.35, 0.45)
+	return b
+
+
+## Three slow knocks behind a wall.
+func _knock() -> PackedFloat32Array:
+	var b := _buffer(2.2)
+	for k in 3:
+		var start := int((0.15 + k * 0.55) * RATE)
+		var lp := 0.0
+		for i in int(0.18 * RATE):
+			var t := float(i) / RATE
+			lp += ((randf() * 2.0 - 1.0) - lp) * 0.08
+			if start + i < b.size():
+				b[start + i] += (lp * 2.0 + sin(TAU * 95.0 * t)) * exp(-t * 28.0) * 0.8
+	_echo(b, 0.21, 0.35)
+	return b
+
+
+## A wind-up music box, out of tune and slowing down.
+func _music_box() -> PackedFloat32Array:
+	var b := _buffer(4.0)
+	var notes := [783.99, 659.25, 698.46, 587.33, 622.25, 523.25, 493.88, 466.16]
+	var t0 := 0.0
+	var gap := 0.32
+	for n in notes:
+		var f: float = n * randf_range(0.985, 1.0)
+		var start := int(t0 * RATE)
+		for i in int(1.2 * RATE):
+			var t := float(i) / RATE
+			if start + i >= b.size():
+				break
+			b[start + i] += (sin(TAU * f * t) + 0.3 * sin(TAU * f * 2.01 * t)) * exp(-t * 4.5) * 0.35
+		t0 += gap
+		gap *= 1.09 # running down
+	_echo(b, 0.27, 0.4)
+	return b
+
+
+## A scream far away down the streets: muffled, with a long echo.
+func _distant_scream() -> PackedFloat32Array:
+	var b := _scream(1.4)
+	var lp := 0.0
+	for i in b.size():
+		lp += (b[i] - lp) * 0.12
+		b[i] = lp * 0.9
+	var out := _buffer(3.0)
+	for i in b.size():
+		out[i] = b[i]
+	_echo(out, 0.42, 0.5)
+	return out
+
+
+## A swarm: dozens of voices shrieking at once, swelling like a wave.
+func _swarm_roar() -> PackedFloat32Array:
+	var b := _buffer(3.5)
+	var phases := []
+	var freqs := []
+	for k in 14:
+		phases.append(randf())
+		freqs.append(randf_range(140.0, 520.0))
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var s := 0.0
+		for k in 14:
+			var f: float = freqs[k] * (1.0 + 0.25 * sin(t * (2.0 + k) + k)) * (1.0 + t * 0.12)
+			phases[k] = fmod(float(phases[k]) + f / RATE, 1.0)
+			s += (float(phases[k]) * 2.0 - 1.0) * (0.5 + 0.5 * sin(t * (5.0 + k * 0.7) + k))
+		lp += ((randf() * 2.0 - 1.0) - lp) * 0.25
+		var env := smoothstep(0.0, 0.8, t) * (1.0 - smoothstep(2.6, 3.5, t))
+		b[i] = tanh((s / 14.0 * 1.6 + lp * 0.5) * 1.5) * env * 0.85
+	_echo(b, 0.18, 0.4)
+	return b
+
+
+## Pocket-radio static: hiss with crackles and a faint, unreadable tone that
+## comes and goes. It plays louder the closer the nearest enemy is.
+func _static_loop() -> PackedFloat32Array:
+	var b := _buffer(4.0)
+	var lp := 0.0
+	var hp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var n := randf() * 2.0 - 1.0
+		lp += (n - lp) * 0.45
+		hp = lp - hp * 0.2
+		var pop := (randf() * 2.0 - 1.0) * (1.0 if randf() < 0.004 else 0.0)
+		var tone := sin(TAU * 1170.0 * t) * 0.12 * maxf(0.0, sin(TAU * 0.5 * t))
+		var flutter := 0.7 + 0.3 * sin(TAU * 7.0 * t + sin(TAU * 0.25 * t) * 3.0)
+		b[i] = (hp * 0.45 * flutter + pop + tone)
+	return _seamless(b, 0.2)
+
+
+## Dread: a deep pulse and a dissonant, breathing choir-like pad.
+func _dread_loop() -> PackedFloat32Array:
+	var b := _buffer(8.0)
+	var freqs := [55.0, 58.3, 82.4, 116.5, 123.5]
+	for i in b.size():
+		var t := float(i) / RATE
+		var s := 0.0
+		for k in freqs.size():
+			var f: float = freqs[k]
+			s += sin(TAU * f * t + 0.6 * sin(TAU * 0.13 * (k + 1) * t)) * (0.6 + 0.4 * sin(TAU * 0.0625 * (k + 1) * t))
+		var pulse := 0.7 + 0.3 * pow(maxf(0.0, sin(TAU * 0.5 * t)), 8.0)
+		b[i] = s / freqs.size() * 0.55 * pulse
+	return _seamless(b, 0.5)
+
+
+## Waves on a beach: slow swells of filtered noise with a hiss on each break.
+func _surf_loop() -> PackedFloat32Array:
+	var b := _buffer(8.0)
+	var lp := 0.0
+	var lp2 := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var n := randf() * 2.0 - 1.0
+		lp += (n - lp) * 0.05
+		lp2 += (n - lp2) * 0.4
+		var swell := pow(0.5 + 0.5 * sin(TAU * t / 8.0 * 2.0), 2.0)
+		var brk := pow(maxf(0.0, sin(TAU * t / 8.0 * 2.0 + 0.6)), 6.0)
+		b[i] = lp * 2.2 * (0.3 + swell) * 0.5 + lp2 * brk * 0.25
+	return _seamless(b, 0.6)

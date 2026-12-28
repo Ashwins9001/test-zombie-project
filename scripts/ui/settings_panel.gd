@@ -73,6 +73,9 @@ func _build() -> void:
 	_check("Bounce lighting (SSIL: fires and lamps light up nearby walls)", "ssil")
 	_check("Bloom / glow", "bloom")
 	_check("Film effects (grain, vignette)", "film_fx")
+	_check("Ink outlines (the inked art style)", "ink")
+	_check("Lo-fi dither (grimy low-colour look)", "lofi")
+	_check("Smog (drifting ground haze, needs volumetric fog)", "smog")
 	_check("Anti-aliasing (MSAA 2x)", "msaa")
 	_check("Sharper distant textures (anisotropic filtering)", "aniso")
 

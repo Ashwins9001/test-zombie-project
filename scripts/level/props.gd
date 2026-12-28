@@ -265,3 +265,105 @@ static func boat(parent: Node3D) -> Node3D:
 	deck_light.position = Vector3(0, 4.0, 4.0)
 	root.add_child(deck_light)
 	return root
+
+
+# ---------------------------------------------------------------- Blender props (assets/models)
+#
+# palms.glb, rocks.glb, wrecks.glb, bloom.glb and lifeguard.glb come from
+# tools/blender/props.py. Each holds a few variants (Palm_0, Rock_2...), one
+# mesh each, modelled with the origin on the ground. The Mesh resources are
+# loaded once and shared; every placement is just a MeshInstance3D plus, for
+# solid props, a simple box or cylinder collider.
+
+static var _model_meshes := {} # file -> {variant: Mesh}
+
+
+## The mesh of one variant in a props glb, or null if the file is missing.
+static func model_mesh(file: String, variant: String) -> Mesh:
+	if not _model_meshes.has(file):
+		var d := {}
+		var path := "res://assets/models/" + file
+		if ResourceLoader.exists(path):
+			var inst: Node = (load(path) as PackedScene).instantiate()
+			for mi in inst.find_children("*", "MeshInstance3D", true, false):
+				d[String(mi.name)] = (mi as MeshInstance3D).mesh
+			inst.free()
+		_model_meshes[file] = d
+	return _model_meshes[file].get(variant, null)
+
+
+## Place a model variant. col = collider size (x, y, z; box from the ground
+## up), or Vector3.ZERO for none; cyl = cylinder collider of radius col.x.
+static func model(parent: Node3D, file: String, variant: String, pos: Vector3, rot_y: float, scl: float = 1.0,
+		col: Vector3 = Vector3.ZERO, cyl: bool = false) -> Node3D:
+	var mesh := model_mesh(file, variant)
+	if mesh == null:
+		return null
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.scale = Vector3.ONE * scl
+	if col == Vector3.ZERO:
+		mi.position = pos
+		mi.rotation.y = rot_y
+		parent.add_child(mi)
+		return mi
+	var body := StaticBody3D.new()
+	body.collision_layer = LAYER_WORLD
+	body.collision_mask = 0
+	body.position = pos
+	body.rotation.y = rot_y
+	var cs := CollisionShape3D.new()
+	if cyl:
+		var shape_c := CylinderShape3D.new()
+		shape_c.radius = col.x
+		shape_c.height = col.y
+		cs.shape = shape_c
+	else:
+		var shape := BoxShape3D.new()
+		shape.size = col
+		cs.shape = shape
+	cs.position.y = col.y * 0.5
+	body.add_child(cs)
+	body.add_child(mi)
+	parent.add_child(body)
+	return body
+
+
+## A wrecked car (burnt, rusted or faded; wheels missing on some).
+static func wreck(parent: Node3D, pos: Vector3, rot_y: float, variant: int, burning: bool) -> Node3D:
+	var n := model(parent, "wrecks.glb", "Wreck_%d" % (variant % 3), pos, rot_y, 1.0, Vector3(1.95, 1.5, 4.7))
+	if n == null:
+		return car(parent, pos, rot_y, Color(0.3, 0.25, 0.2), burning)
+	if burning:
+		Fx.fire(n, n.global_position + Vector3(0, 0.9, -0.6).rotated(Vector3.UP, rot_y), 0.7)
+	return n
+
+
+## A palm tree (trunk collider only, so you can walk under the fronds).
+static func palm(parent: Node3D, pos: Vector3, variant: int, rot_y: float = 0.0) -> Node3D:
+	return model(parent, "palms.glb", "Palm_%d" % (variant % 3), pos, rot_y, 1.0, Vector3(0.32, 4.0, 0.0), true)
+
+
+## A weathered sandstone rock (box collider ~ its footprint).
+static func rock(parent: Node3D, pos: Vector3, variant: int, rot_y: float, scl: float = 1.0) -> Node3D:
+	var sizes := [Vector3(2.0, 0.8, 1.6), Vector3(3.2, 1.35, 2.4), Vector3(1.0, 0.4, 0.9), Vector3(4.4, 2.5, 3.6)]
+	var v := variant % 4
+	return model(parent, "rocks.glb", "Rock_%d" % v, pos, rot_y, scl, (sizes[v] as Vector3) * scl * 0.85)
+
+
+## A glowing Bloom growth bursting out of the ground (no collision).
+static func bloom(parent: Node3D, pos: Vector3, variant: int, rot_y: float, scl: float = 1.0) -> Node3D:
+	var n := model(parent, "bloom.glb", "Bloom_%d" % (variant % 3), pos, rot_y, scl)
+	if n:
+		var l := OmniLight3D.new()
+		l.light_color = Color(0.3, 1.0, 0.8)
+		l.light_energy = 0.9
+		l.omni_range = 3.5 * scl
+		l.position = Vector3(0, 1.0, 0)
+		n.add_child(l)
+	return n
+
+
+## A lifeguard tower on the sand.
+static func lifeguard(parent: Node3D, pos: Vector3, rot_y: float) -> Node3D:
+	return model(parent, "lifeguard.glb", "Lifeguard_0", pos, rot_y, 1.0, Vector3(2.6, 4.6, 2.6))

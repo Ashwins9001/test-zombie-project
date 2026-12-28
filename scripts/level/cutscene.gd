@@ -12,6 +12,11 @@ extends CanvasLayer
 ##    "time": float}                             # seconds
 ##
 ## Usage:  cutscene.play(shots, lines, "Chapter 1", "Lights Out", on_done)
+##
+## Voiceovers: if a line has a recording (assets/voice, made by
+## tools/gen_voices.py) it is played, and the line stays up for as long as it
+## takes to say. If the voices run longer than the camera shots, every shot is
+## stretched by the same factor so the pictures and words end together.
 
 const UI = preload("res://scripts/ui/ui_theme.gd")
 
@@ -33,17 +38,19 @@ var _shot_t := 0.0
 var _line_i := -1
 var _line_t := 0.0
 var _line_len := 3.0
+var _line_starts: Array = [] # when each line begins (seconds into the cutscene)
 var _total := 0.0
 var _elapsed := 0.0
 var _title_t := 0.0
 var _running := false
 var _on_done: Callable
+var root: Control
 
 
 func _ready() -> void:
 	layer = 8
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	var root := Control.new()
+	root = Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = UI.get_theme()
@@ -128,6 +135,35 @@ func play(shots: Array, lines: Array, subtitle: String, title: String, on_done: 
 	for s in shots:
 		_total += float(s["time"])
 	_line_len = _total / maxf(1.0, lines.size()) if not lines.is_empty() else 0.0
+	# Voice timing.
+	var lead := 1.2 if title != "" else 0.3
+	var durations: Array = []
+	var voiced := 0.0
+	for l in lines:
+		var st: AudioStream = Sfx.voice_stream(String(l[0]), String(l[1]))
+		var d := st.get_length() + 0.7 if st else 0.0
+		durations.append(d)
+		voiced += d
+	_line_starts.clear()
+	if voiced > 0.0:
+		for i in durations.size():
+			if float(durations[i]) <= 0.0:
+				durations[i] = 3.5
+		var need := lead + 0.8
+		for d in durations:
+			need += float(d)
+		if need > _total:
+			var k := need / _total
+			_shots = []
+			for sh in shots:
+				var c: Dictionary = sh.duplicate()
+				c["time"] = float(sh["time"]) * k
+				_shots.append(c)
+			_total = need
+		var t := lead
+		for d in durations:
+			_line_starts.append(t)
+			t += float(d)
 	_title.text = title
 	_subtitle.text = subtitle
 	_title_t = 4.0 if title != "" else 0.0
@@ -149,6 +185,7 @@ func stop() -> void:
 	_running = false
 	visible = false
 	level.cinematic = false
+	Sfx.stop_voice()
 	camera.current = false
 	if level.local_player and is_instance_valid(level.local_player) and level.local_player.camera:
 		level.local_player.camera.current = true
@@ -181,11 +218,17 @@ func _process(delta: float) -> void:
 	# Subtitles.
 	if not _lines.is_empty():
 		var idx := mini(int(_elapsed / _line_len), _lines.size() - 1)
-		if idx != _line_i:
+		if not _line_starts.is_empty():
+			idx = -1
+			for i in _line_starts.size():
+				if _elapsed >= float(_line_starts[i]):
+					idx = i
+		if idx != _line_i and idx >= 0:
 			_line_i = idx
 			_speaker.text = String(_lines[idx][0])
 			_text.text = String(_lines[idx][1])
 			Sfx.play_ui("radio", -12.0)
+			Sfx.play_voice(String(_lines[idx][0]), String(_lines[idx][1]))
 	# Camera.
 	_shot_t += delta
 	while _shot_i < _shots.size() and _shot_t > float(_shots[_shot_i]["time"]):
@@ -210,3 +253,55 @@ func _apply_shot(t: float) -> void:
 	var w := Time.get_ticks_msec() * 0.001
 	camera.rotation.z = sin(w * 0.7) * 0.01
 	camera.rotation.x += sin(w * 1.1) * 0.004
+
+
+## A boss warning title card: a hard cut to black with stark white type, a
+## hazard band and a contact number, held for a beat before the boss reveal
+## shot fades in underneath. The big name is split so the last word is set
+## huge and the rest small above it (THE / BEHEMOTH).
+func warning_card(boss_name: String, contact: int) -> void:
+	var card := ColorRect.new()
+	card.color = Color(0.01, 0.01, 0.012)
+	card.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(card)
+	var words := boss_name.to_upper().split(" ")
+	var big := words[words.size() - 1]
+	var small := " ".join(words.slice(0, words.size() - 1))
+	var box := VBoxContainer.new()
+	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
+	box.offset_left = 120
+	box.offset_top = -170
+	box.offset_bottom = 170
+	box.offset_right = 1200
+	box.add_theme_constant_override("separation", -8)
+	card.add_child(box)
+	box.add_child(UI.label("CONTACT %02d  //  BLOOM PATTERN CONFIRMED" % contact, 22, Color(0.95, 0.35, 0.15)))
+	if small != "":
+		box.add_child(UI.label(small, 54, Color(0.96, 0.95, 0.92)))
+	var title := UI.label(big, 150, Color(0.98, 0.97, 0.94))
+	box.add_child(title)
+	var rule := ColorRect.new()
+	rule.color = Color(0.96, 0.95, 0.92)
+	rule.custom_minimum_size = Vector2(900, 3)
+	box.add_child(rule)
+	box.add_child(UI.label("ALL UNITS: DO NOT ENGAGE ALONE", 22, Color(0.7, 0.7, 0.68)))
+	# Hazard band along the bottom: WARNING repeated, alternating colour.
+	var band := Label.new()
+	band.text = "  WARNING  ///  ".repeat(12)
+	band.add_theme_font_size_override("font_size", 30)
+	band.add_theme_color_override("font_color", Color(0.02, 0.02, 0.02))
+	var bg := ColorRect.new()
+	bg.color = Color(0.95, 0.35, 0.12)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	bg.offset_top = -140
+	bg.offset_bottom = -96
+	bg.clip_contents = true
+	card.add_child(bg)
+	bg.add_child(band)
+	Sfx.play_ui("blink", 2.0, 0.0)
+	var tw := card.create_tween()
+	tw.tween_property(band, "position:x", -400.0, 2.0)
+	tw.parallel().tween_interval(1.7)
+	tw.tween_property(card, "modulate:a", 0.0, 0.35)
+	tw.tween_callback(card.queue_free)
