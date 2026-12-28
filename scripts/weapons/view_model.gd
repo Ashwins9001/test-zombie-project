@@ -10,9 +10,21 @@ extends Node3D
 ##
 ## display = true builds just the weapon (no hands, normal render layer, no
 ## animation). Used for gun racks, pickups and the gun other players hold.
+##
+## Blender models (tools/blender/weapons.py -> assets/models/weapons.glb): the
+## firearms, the knife and the gloved hands are modelled meshes. Moving parts
+## ("<gun>__slide", "__mag", "__bolt", "__pump", "__cylinder", ...) are
+## separate meshes in `parts`, animated on top of the whole-gun motion: the
+## slide blows back when you fire, magazines drop out and go back in on a
+## reload, a shotgun pumps after each shot, and every gun has its own
+## INSPECT (V) - a keyframed routine like turning the gun over, a press check,
+## spinning a revolver cylinder or working a bolt (see _inspect_track).
+## Guns without a model (the special weapons) keep their built-from-boxes look.
 
 const Mat = preload("res://scripts/fx/materials.gd")
 const LAYER := 2 # rendered on visual layer 2 so the flashlight can skip it
+const MODELS := "res://assets/models/weapons.glb"
+static var _glb := {} # node name -> [Mesh, Transform3D], loaded once
 
 var display := false
 var weapon_id := ""
@@ -49,6 +61,35 @@ var _charge := 0.0
 var _sawing := false
 var _swing := 0.0
 
+# Modelled moving parts and the keyframed animations that drive them
+var parts := {} # part name ("slide", "mag", ...) -> MeshInstance3D
+var _rest := {} # part name -> its rest Transform3D
+var _inspect := -1.0 # seconds into the inspect animation (< 0 = not inspecting)
+var _inspect_keys: Array = []
+var _inspect_sound := 0 # index of the next key whose sound hasn't played
+var _blowback := 0.0 # slide / bolt kick after a shot
+var _cycle := -1.0 # shotgun pump / sniper bolt cycle after a shot (seconds)
+var _reload_sounds := 0
+var _melee_combo := 0
+var _trail: MeshInstance3D
+var _trail_mesh: ImmediateMesh
+var _trail_pts: Array = [] # [tip, base, age] in view-model space
+var _arm: Node3D # left arm that reaches up to the helmet switch
+var _arm_t := -1.0
+# Left hand during reloads (modelled gloves only)
+var _lh: Node3D
+var _lh_rest_pos := Vector3.ZERO
+var _lh_rest_rot := Vector3.ZERO
+var _l_elbow := Vector3.ZERO
+var _l_fore_limb: MeshInstance3D
+var _l_sleeve: MeshInstance3D
+var _l_upper: MeshInstance3D
+var _held := {} # item name -> MeshInstance3D carried in the left hand
+var _reload_keys: Array = []
+var _spent := false # rocket fired: no warhead until the reload
+var _knife_sleeve: MeshInstance3D # re-aimed every frame from the wrist to an off-screen shoulder
+var _arm_sleeve: MeshInstance3D
+
 
 func set_weapon(id: String) -> void:
 	if id == weapon_id:
@@ -63,12 +104,25 @@ func set_weapon(id: String) -> void:
 	saw_chain = null
 	_chain = {}
 	flame_particles = null
+	parts = {}
+	_rest = {}
+	_lh = null
+	_held = {}
+	_spent = false
+	_inspect = -1.0
+	_cycle = -1.0
 	_build(id)
 
 
 func on_fire() -> void:
 	_kick = 1.0
 	_flash_time = 0.05
+	_blowback = 1.0
+	_inspect = -1.0
+	if weapon_id == "rocket":
+		_spent = true
+	if parts.has("pump") or weapon_id == "sniper":
+		_cycle = 0.0
 	if flash:
 		flash.rotation.z = randf() * TAU
 
@@ -76,10 +130,14 @@ func on_fire() -> void:
 func on_reload(duration: float) -> void:
 	_reload_total = duration
 	_reload_left = duration
+	_reload_sounds = 0
+	_inspect = -1.0
+	_reload_keys = _reload_track(weapon_id) if _lh else []
 
 
 func cancel_reload() -> void:
 	_reload_left = 0.0
+	_reload_keys = []
 
 
 func on_shove() -> void:
@@ -90,11 +148,43 @@ func on_swing() -> void:
 	_swing = 1.0
 
 
-## Quick melee (G): a combat knife slashes across the screen.
+## Quick melee (G): a combat knife combo - a backhand slash, then an
+## overhand stab - with a blade trail and the gun shoved out of the way.
 func on_melee() -> void:
 	_melee = 1.0
+	_melee_combo = (_melee_combo + 1) % 2
+	_inspect = -1.0
+	_trail_pts.clear()
 	if _knife == null and not display:
 		_build_knife()
+
+
+## V: turn the gun over and look at it (each weapon has its own routine).
+func inspect() -> void:
+	if display or gun == null or _reload_left > 0.0:
+		return
+	if _inspect >= 0.0:
+		return
+	_inspect_keys = _inspect_track(weapon_id)
+	_inspect = 0.0
+	_inspect_sound = 0
+
+
+func is_inspecting() -> bool:
+	return _inspect >= 0.0
+
+
+## Y: the left hand reaches up and presses the switch on the side of the
+## helmet. Returns the delay until the finger presses it (when the sight
+## should actually toggle).
+func on_helmet_switch() -> float:
+	if display:
+		return 0.0
+	if _arm == null:
+		_build_arm()
+	_arm_t = 0.0
+	_inspect = -1.0
+	return 0.3
 
 
 func on_mouse_motion(rel: Vector2) -> void:
@@ -130,7 +220,8 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 	_kick = move_toward(_kick, 0.0, delta * 7.0)
 	_shove = move_toward(_shove, 0.0, delta * 3.5)
 	_swing = move_toward(_swing, 0.0, delta * 3.2)
-	_melee = move_toward(_melee, 0.0, delta / 0.38)
+	_melee = move_toward(_melee, 0.0, delta / 0.42)
+	_blowback = move_toward(_blowback, 0.0, delta * 14.0)
 	_switch = move_toward(_switch, 0.0, delta * 3.0)
 	_sprint = move_toward(_sprint, 1.0 if sprinting and not aiming else 0.0, delta * 6.0)
 	_slide = move_toward(_slide, 1.0 if sliding else 0.0, delta * 7.0)
@@ -149,6 +240,15 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 	if _reload_left > 0.0:
 		_reload_left -= delta
 		reload = sin(clampf(1.0 - _reload_left / _reload_total, 0.0, 1.0) * PI)
+	# A hand-animated reload tilts the gun up and rolls it towards you so you
+	# can watch the magazine well; the old one dips it out of view.
+	var dip_y := 0.12
+	var dip_x := 0.55
+	var roll := 0.5
+	if not _reload_keys.is_empty():
+		dip_y = -0.1 # raised into view
+		dip_x = -0.1
+		roll = 0.5
 	var shove_curve := sin(_shove * PI)
 	var swing_curve := sin(_swing * PI)
 	var melee_k := 1.0 - _melee # 0 -> 1 through the slash
@@ -164,22 +264,35 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 	var cp := _charge if weapon_id == "breaker" else _charge * 0.15 # only the sword winds back
 	position = base + Vector3(
 		-_sway.x * 0.5 - shove_curve * 0.12 - _sprint * 0.06 - _slide * 0.05 - swing_curve * 0.25,
-		_sway.y * 0.5 - reload * 0.12 - _switch * 0.35 - _sprint * 0.05 - _slide * 0.06 - raise * 0.02 + cp * 0.05,
+		_sway.y * 0.5 - reload * dip_y - _switch * 0.35 - _sprint * 0.05 - _slide * 0.06 - raise * 0.02 + cp * 0.05,
 		_kick * (0.07 - ads_e * 0.03) - shove_curve * 0.18 + _retract * 0.15 + cp * 0.08) + bob
 	rotation = Vector3(
-		_kick * (0.12 - ads_e * 0.08) - reload * 0.55 + _sway.y + _retract * 0.6 - _sprint * 0.3 + cp * 0.5 - swing_curve * 0.9,
+		_kick * (0.12 - ads_e * 0.08) - reload * dip_x + _sway.y + _retract * 0.6 - _sprint * 0.3 + cp * 0.5 - swing_curve * 0.9,
 		_sway.x + shove_curve * 0.5 + _sprint * 0.6 + swing_curve * 1.4 - cp * 0.3,
-		reload * 0.5 + shove_curve * 0.6 + sin(_bob * 0.5) * 0.02 * bob_amt + raise * 0.22 + _slide * 0.35 + _crouch * 0.05)
+		reload * roll + shove_curve * 0.6 + sin(_bob * 0.5) * 0.02 * bob_amt + raise * 0.22 + _slide * 0.35 + _crouch * 0.05)
 
-	position += Vector3(0.12, -0.28, 0.08) * melee_dip
-	rotation.z += melee_dip * 0.5
-	if _knife:
-		_knife.visible = _melee > 0.0
-		if _melee > 0.0:
-			# Slash along an arc from upper right to lower left, fast in the middle.
-			var e := melee_k * melee_k * (3.0 - 2.0 * melee_k)
-			_knife.position = Vector3(lerpf(0.32, -0.28, e), lerpf(0.02, -0.24, e) + sin(e * PI) * 0.06, -0.42 - sin(e * PI) * 0.08)
-			_knife.rotation = Vector3(-0.3, lerpf(0.9, -0.6, e), lerpf(-0.9, 0.7, e))
+	# Melee: the gun is shoved down and right, out of the knife's way.
+	if not _reload_keys.is_empty():
+		position += Vector3(-0.08, 0.0, 0.03) * reload
+	position += Vector3(0.14, -0.45, 0.04) * melee_dip
+	rotation += Vector3(-0.35, 0.0, 0.35) * melee_dip
+	_update_knife(delta, melee_k)
+
+	# Inspect: keyframed offsets of the whole gun plus its parts.
+	var part_off := {}
+	if _inspect >= 0.0:
+		if aiming or sprinting or _switch > 0.5:
+			_inspect = -1.0
+		else:
+			_inspect += delta
+			var k := _sample(_inspect_keys, _inspect, part_off)
+			position += k[0]
+			rotation += k[1]
+			_inspect_sounds()
+			if _inspect >= float(_inspect_keys[-1][0]):
+				_inspect = -1.0
+	_update_arm(delta)
+	_animate_parts(delta, part_off)
 	_flash_time -= delta
 	var show_flash := _flash_time > 0.0
 	if flash:
@@ -418,6 +531,14 @@ func _build(id: String) -> void:
 			sight_height = 0.15
 			grip = Vector3(0, -0.11, 0.0)
 			fore = Vector3(0, -0.11, -0.3)
+	if _apply_model(id, {"GunMetal": dark_metal, "Polymer": polymer, "Wood": wood, "Steel": steel}):
+		match id: # sight lines of the modelled guns
+			"pistol":
+				sight_height = 0.04
+			"smg":
+				sight_height = 0.058
+			"rocket":
+				sight_height = 0.13
 	muzzle = Node3D.new()
 	muzzle.position = Vector3(0, 0.02, -length)
 	gun.add_child(muzzle)
@@ -487,20 +608,40 @@ func _place_chain() -> void:
 
 
 ## Combat knife used by the quick melee, built on first use.
+## It lives in camera space (a sibling of the gun), so the gun being shoved
+## aside doesn't drag it, and leaves a fading trail behind the blade.
 func _build_knife() -> void:
 	_knife = Node3D.new()
-	add_child(_knife)
+	get_parent().add_child(_knife)
 	var body_node := gun
 	gun = _knife
-	var steel := Mat.flat(Color(0.7, 0.72, 0.75), 0.2, 1.0)
-	var grip_mat := Mat.flat(Color(0.08, 0.08, 0.08), 0.7)
-	_part(Vector3(0.01, 0.03, 0.2), Vector3(0, 0.0, -0.14), steel) # blade
-	_part(Vector3(0.012, 0.012, 0.2), Vector3(0, 0.016, -0.14), Mat.flat(Color(0.85, 0.87, 0.9), 0.1, 1.0)) # edge glint
-	_part(Vector3(0.05, 0.012, 0.02), Vector3(0, 0.0, -0.03), steel) # guard
-	_part(Vector3(0.025, 0.03, 0.1), Vector3(0, 0.0, 0.03), grip_mat) # handle
-	_blob(Vector3(0, -0.01, 0.03), Vector3(0.05, 0.065, 0.09), Mat.organic(Color(0.07, 0.065, 0.06), 0.4, 0.0, 0.65, 0.0, 3)) # gloved fist
+	var glove := Mat.organic(Color(0.07, 0.065, 0.06), 0.4, 0.0, 0.65, 0.0, 3)
+	if glb().has("knife"):
+		_model_mesh("knife", {}, _knife)
+		var fist := _model_mesh("Hand_Grip", {"Glove": glove, "GlovePad": Mat.flat(Color(0.05, 0.055, 0.05), 0.6, 0.3)}, _knife)
+		fist.transform = Transform3D(Basis.from_euler(Vector3(-PI / 2.0, 0.0, 0.0)), Vector3(0.0, 0.0, 0.035))
+		_knife_sleeve = _sleeve_mesh(0.05)
+	else:
+		var steel := Mat.flat(Color(0.7, 0.72, 0.75), 0.2, 1.0)
+		_part(Vector3(0.01, 0.03, 0.2), Vector3(0, 0.0, -0.14), steel) # blade
+		_part(Vector3(0.05, 0.012, 0.02), Vector3(0, 0.0, -0.03), steel) # guard
+		_part(Vector3(0.025, 0.03, 0.1), Vector3(0, 0.0, 0.03), Mat.flat(Color(0.08, 0.08, 0.08), 0.7)) # handle
+		_blob(Vector3(0, -0.01, 0.03), Vector3(0.05, 0.065, 0.09), glove) # gloved fist
 	gun = body_node
 	_knife.visible = false
+	_trail_mesh = ImmediateMesh.new()
+	_trail = MeshInstance3D.new()
+	_trail.mesh = _trail_mesh
+	var tm := StandardMaterial3D.new()
+	tm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	tm.vertex_color_use_as_albedo = true
+	tm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_trail.material_override = tm
+	_trail.layers = LAYER
+	_trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	get_parent().add_child(_trail)
 
 func _build_flash() -> void:
 	flash = Node3D.new()
@@ -583,16 +724,48 @@ func _build_hands(grip: Vector3, fore: Vector3) -> void:
 	var sleeve: Material = sleeve_mat if sleeve_mat else Mat.organic(Color(0.2, 0.22, 0.16), 0.5, 0.1, 0.9, 0.0, 4)
 	var r_hand := grip + Vector3(0.012, -0.01, 0.0)
 	var l_hand := fore + Vector3(-0.015, -0.025, 0.0)
-	_blob(r_hand, Vector3(0.05, 0.07, 0.09), glove)
-	_blob(l_hand, Vector3(0.05, 0.065, 0.085), glove)
+	if glb().has("Hand_Grip"):
+		# Modelled gloves: the right hand wraps the grip; the left either cups
+		# the right (handguns) or holds the fore-end from below, mirrored.
+		var gm := {"Glove": glove, "GlovePad": Mat.flat(Color(0.05, 0.055, 0.05), 0.6, 0.3)}
+		var rh := _model_mesh("Hand_Grip", gm, gun)
+		rh.transform = Transform3D(Basis.from_euler(Vector3(0.25, 0, 0)), grip)
+		# The left hand is its own node so reloads can take it off the gun:
+		# it grabs magazines, thumbs in shells and racks the action, and its
+		# sleeve is re-aimed every frame (_pose_left_hand).
+		_lh = Node3D.new()
+		gun.add_child(_lh)
+		_model_mesh("Hand_Support", gm, _lh)
+		if fore.distance_to(grip) < 0.06:
+			_lh_rest_rot = Vector3(0.25, 0, 0.35)
+			_lh_rest_pos = grip + Vector3(-0.024, -0.014, 0.014)
+		else:
+			_lh_rest_rot = Vector3(PI / 2.0, 0, 0)
+			_lh_rest_pos = fore + Vector3(0, -0.012, 0)
+		_l_elbow = l_hand + Vector3(-0.17, -0.14, 0.2)
+		_l_fore_limb = _limb_mesh(gun, 0.04, glove)
+		_l_sleeve = _limb_mesh(gun, 0.05, sleeve)
+		_l_upper = _limb_mesh(gun, 0.055, sleeve)
+		for item in ["shell_12g", "speedloader", "rifle__mag"]:
+			if glb().has(item) and item != "rifle__mag":
+				_held[item] = _model_mesh(item, {"Polymer": Mat.flat(Color(0.08, 0.08, 0.08), 0.7, 0.0)}, _lh)
+				_held[item].transform = Transform3D(Basis.from_euler(Vector3(PI / 2.0, 0, 0)), Vector3(-0.005, 0.0, -0.01))
+				_held[item].visible = false
+		_pose_left_hand(_lh_rest_pos, Vector3.ZERO)
+	else:
+		_blob(r_hand, Vector3(0.05, 0.07, 0.09), glove)
+		_blob(l_hand, Vector3(0.05, 0.065, 0.085), glove)
 	var r_elbow := r_hand + Vector3(0.09, -0.16, 0.22)
 	var l_elbow := l_hand + Vector3(-0.17, -0.14, 0.2)
 	_limb(r_hand + Vector3(0, -0.02, 0.03), r_elbow, 0.035, glove)
-	_limb(l_hand + Vector3(0, -0.02, 0.03), l_elbow, 0.035, glove)
-	_limb(r_elbow, r_elbow + Vector3(0.1, -0.2, 0.3), 0.055, sleeve)
-	_limb(l_elbow, l_elbow + Vector3(-0.12, -0.2, 0.3), 0.055, sleeve)
+	# Upper arms run well back past the camera so their ends never show,
+	# even while the gun is turned over during an inspect.
+	_limb(r_elbow, r_elbow + Vector3(0.22, -0.42, 0.75), 0.055, sleeve)
 	_limb(r_hand + Vector3(0, -0.01, 0.06), r_elbow, 0.045, sleeve)
-	_limb(l_hand + Vector3(0, -0.01, 0.06), l_elbow, 0.045, sleeve)
+	if _lh == null:
+		_limb(l_hand + Vector3(0, -0.02, 0.03), l_elbow, 0.035, glove)
+		_limb(l_elbow, l_elbow + Vector3(-0.26, -0.42, 0.75), 0.055, sleeve)
+		_limb(l_hand + Vector3(0, -0.01, 0.06), l_elbow, 0.045, sleeve)
 
 
 func _part(size: Vector3, pos: Vector3, mat: Material, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
@@ -652,3 +825,561 @@ func _finish(mi: MeshInstance3D, pos: Vector3, rot: Vector3, mat: Material) -> M
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	gun.add_child(mi)
 	return mi
+
+
+# ---------------------------------------------------------------- Blender models
+
+## The meshes in weapons.glb by node name, with their rest transforms.
+static func glb() -> Dictionary:
+	if not _glb.is_empty() or not ResourceLoader.exists(MODELS):
+		return _glb
+	var inst: Node = (load(MODELS) as PackedScene).instantiate()
+	for mi in inst.find_children("*", "MeshInstance3D", true, false):
+		_glb[String(mi.name)] = [(mi as MeshInstance3D).mesh, (mi as Node3D).transform]
+	inst.free()
+	return _glb
+
+
+## Add one model mesh under `parent`, swapping named materials for ours.
+func _model_mesh(mesh_name: String, map: Dictionary, parent: Node3D) -> MeshInstance3D:
+	var e: Array = glb()[mesh_name]
+	var mi := MeshInstance3D.new()
+	var mesh: Mesh = e[0]
+	mi.mesh = mesh
+	mi.transform = e[1]
+	for i in mesh.get_surface_count():
+		var m := mesh.surface_get_material(i)
+		if m and map.has(m.resource_name):
+			mi.set_surface_override_material(i, map[m.resource_name])
+	_layer(mi)
+	if not display:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
+## Replace the box placeholder gun with the modelled one (and its moving parts).
+func _apply_model(id: String, map: Dictionary) -> bool:
+	var g := glb()
+	if not g.has(id):
+		return false
+	for c in gun.get_children():
+		c.free()
+	_model_mesh(id, map, gun)
+	for key: String in g:
+		if key.begins_with(id + "__"):
+			var part := key.substr(id.length() + 2)
+			var mi := _model_mesh(key, map, gun)
+			parts[part] = mi
+			_rest[part] = mi.transform
+	return true
+
+
+## True if this gun's reload is voiced by its parts (mag out / in, rack).
+func has_part_sounds() -> bool:
+	return parts.has("mag") or parts.has("cylinder") or (_lh != null and not parts.is_empty())
+
+
+func _bump(x: float, a: float, b: float) -> float:
+	return sin(PI * clampf((x - a) / maxf(b - a, 0.001), 0.0, 1.0))
+
+
+## Moving parts: fire blowback, pump / bolt cycling, reload, plus the inspect
+## offsets (`off`: part -> [position offset, rotation offset]).
+func _animate_parts(delta: float, off: Dictionary) -> void:
+	if parts.is_empty():
+		return
+	var reloading := _reload_left > 0.0 and _reload_total > 0.0
+	var r := 1.0 - _reload_left / _reload_total if reloading else 0.0
+	var hand_pos := _lh_rest_pos
+	var hand_rot := Vector3.ZERO
+	var tracked := reloading and not _reload_keys.is_empty()
+	for item in _held:
+		_held[item].visible = false
+	if tracked:
+		# Keyframed reload: the left hand and the parts it handles. Inspect
+		# offsets are ignored while reloading.
+		off = {}
+		var k := _sample(_reload_keys, r, off)
+		hand_pos = k[0]
+		hand_rot = k[1]
+		var i := 0
+		while i < _reload_keys.size() - 1 and r >= float(_reload_keys[i + 1][0]):
+			i += 1
+		var cur: Array = _reload_keys[i]
+		if cur.size() > 5 and String(cur[5]) != "" and _held.has(String(cur[5])):
+			_held[String(cur[5])].visible = true
+		while _reload_sounds < _reload_keys.size() and r >= float(_reload_keys[_reload_sounds][0]):
+			var key: Array = _reload_keys[_reload_sounds]
+			if key.size() > 4 and String(key[4]) != "" and not display:
+				Sfx.play_ui(String(key[4]), -4.0, 0.04)
+			_reload_sounds += 1
+		reloading = false # the built-in part motions below stay out of it
+	elif reloading and not display:
+		_reload_part_sounds(r)
+	if _lh:
+		_pose_left_hand(hand_pos, hand_rot)
+	if parts.has("warhead"):
+		if _spent and (not _lh or (tracked and r > 0.42)):
+			_spent = false # the new warhead is in the hand now
+		parts["warhead"].visible = not _spent
+	var c := -1.0
+	if _cycle >= 0.0:
+		_cycle += delta
+		c = _cycle / 0.6
+		if c >= 1.0:
+			_cycle = -1.0
+			c = -1.0
+	for part: String in parts:
+		var p := Vector3.ZERO
+		var rot := Vector3.ZERO
+		var vis := true
+		match part:
+			"slide":
+				p.z += _blowback * 0.03
+				if reloading:
+					p.z += _bump(r, 0.8, 0.94) * 0.035
+			"charge":
+				if reloading:
+					p.z += _bump(r, 0.8, 0.94) * 0.05
+			"bolt":
+				if weapon_id == "sniper":
+					var lift := 0.0
+					var back := 0.0
+					if c >= 0.0:
+						lift = _bump(c, 0.1, 0.95)
+						back = _bump(c, 0.25, 0.8)
+					if reloading:
+						lift = maxf(lift, _bump(r, 0.05, 0.95))
+						back = maxf(back, _bump(r, 0.1, 0.9))
+					rot.z = lift * 1.0
+					p.z = back * 0.08
+				else:
+					p.z += _blowback * 0.04
+					if reloading:
+						p.z += _bump(r, 0.8, 0.94) * 0.05
+			"mag":
+				if reloading:
+					var out := smoothstep(0.1, 0.28, r) * (1.0 - smoothstep(0.52, 0.72, r))
+					p += Vector3(0.0, -0.32, 0.06) * out
+					vis = out < 0.55
+			"pump":
+				if c >= 0.0:
+					p.z += _bump(c, 0.25, 0.85) * 0.075
+			"cylinder":
+				if reloading:
+					var out := smoothstep(0.06, 0.18, r) * (1.0 - smoothstep(0.82, 0.92, r))
+					p += Vector3(-0.04, -0.008, 0.0) * out
+					rot.z = r * TAU * 2.0
+			"hammer":
+				rot.x = -_blowback * 0.5
+		if off.has(part):
+			p += off[part][0]
+			rot += off[part][1]
+		var rest: Transform3D = _rest[part]
+		var mi: MeshInstance3D = parts[part]
+		mi.transform = Transform3D(rest.basis * Basis.from_euler(rot), rest.origin + p)
+		if part != "warhead":
+			mi.visible = vis
+
+
+func _reload_part_sounds(r: float) -> void:
+	var marks := [[0.12, "mag_out"], [0.6, "mag_in"], [0.82, "slide_back"], [0.9, "slide_fwd"]]
+	if parts.has("cylinder"):
+		marks = [[0.08, "cyl_open"], [0.3, "shells_out"], [0.6, "mag_in"], [0.86, "cyl_close"]]
+	elif not (parts.has("slide") or parts.has("charge") or parts.has("bolt")):
+		marks.resize(2)
+	while _reload_sounds < marks.size() and r >= float(marks[_reload_sounds][0]):
+		Sfx.play_ui(String(marks[_reload_sounds][1]), -5.0, 0.04)
+		_reload_sounds += 1
+
+
+## Sample a keyframe track at time t. Each key: [time, position offset,
+## rotation offset, {part: [pos, rot]} (optional), sound (optional)].
+## Smoothstep between keys; part offsets missing from a key are zero.
+func _sample(keys: Array, t: float, part_off: Dictionary) -> Array:
+	var i := 0
+	while i < keys.size() - 2 and t > float(keys[i + 1][0]):
+		i += 1
+	var a: Array = keys[i]
+	var b: Array = keys[mini(i + 1, keys.size() - 1)]
+	var u := clampf((t - float(a[0])) / maxf(float(b[0]) - float(a[0]), 0.001), 0.0, 1.0)
+	u = u * u * (3.0 - 2.0 * u)
+	var pa: Dictionary = a[3] if a.size() > 3 else {}
+	var pb: Dictionary = b[3] if b.size() > 3 else {}
+	for part: String in pa.keys() + pb.keys():
+		if part_off.has(part):
+			continue
+		var va: Array = pa.get(part, [Vector3.ZERO, Vector3.ZERO])
+		var vb: Array = pb.get(part, [Vector3.ZERO, Vector3.ZERO])
+		part_off[part] = [(va[0] as Vector3).lerp(vb[0], u), (va[1] as Vector3).lerp(vb[1], u)]
+	return [(a[1] as Vector3).lerp(b[1], u), (a[2] as Vector3).lerp(b[2], u)]
+
+
+func _inspect_sounds() -> void:
+	while _inspect_sound < _inspect_keys.size() and _inspect >= float(_inspect_keys[_inspect_sound][0]):
+		var key: Array = _inspect_keys[_inspect_sound]
+		if key.size() > 4 and String(key[4]) != "":
+			Sfx.play_ui(String(key[4]), -6.0, 0.04)
+		_inspect_sound += 1
+
+
+## Each weapon's inspect routine (see _sample for the key format).
+func _inspect_track(id: String) -> Array:
+	var Z := Vector3.ZERO
+	var V := func(x: float, y: float, z: float) -> Vector3: return Vector3(x, y, z)
+	match id:
+		"pistol":
+			# Turn it over, press-check the slide, flip to the other side.
+			var s1: Vector3 = V.call(-0.12, 0.08, 0.05)
+			var r1: Vector3 = V.call(0.15, 0.6, 1.1)
+			var back := {"slide": [V.call(0, 0, 0.035), Z]}
+			return [[0.0, Z, Z], [0.35, s1, r1 * 0.9, {}, "cloth"], [1.0, s1, r1],
+				[1.2, s1, r1, back, "slide_back"], [1.55, s1, r1, back], [1.7, s1, r1, {}, "slide_fwd"],
+				[2.1, V.call(-0.05, 0.06, 0.03), V.call(0.25, -0.5, -0.6), {}, "cloth"],
+				[2.7, V.call(-0.05, 0.06, 0.03), V.call(0.2, -0.6, -0.7)], [3.1, Z, Z]]
+		"revolver":
+			# Swing the cylinder out, spin it, flick it shut.
+			var s1: Vector3 = V.call(-0.1, 0.06, 0.04)
+			var r1: Vector3 = V.call(0.1, 0.3, 0.9)
+			var out: Vector3 = V.call(-0.04, -0.008, 0.0)
+			var spun: Vector3 = V.call(0, 0, TAU * 3.0)
+			return [[0.0, Z, Z], [0.3, s1, r1, {}, "cloth"],
+				[0.55, s1, r1, {"cylinder": [out, Z]}, "cyl_open"],
+				[0.7, s1, r1, {"cylinder": [out, Z]}, "cyl_spin"],
+				[1.6, s1, r1, {"cylinder": [out, spun]}],
+				[1.8, s1, r1, {"cylinder": [out, spun]}],
+				[1.95, V.call(-0.08, 0.05, 0.04), V.call(0.0, 0.3, 0.6), {"cylinder": [Z, spun]}, "cyl_close"],
+				[2.45, V.call(-0.05, 0.05, 0.03), V.call(0.2, -0.4, -0.5), {"cylinder": [Z, spun]}],
+				[2.9, Z, Z, {"cylinder": [Z, spun]}]]
+		"smg":
+			var s1: Vector3 = V.call(-0.08, 0.05, 0.04)
+			var r1: Vector3 = V.call(0.1, 0.45, 0.8)
+			return [[0.0, Z, Z], [0.35, s1, r1, {}, "cloth"], [0.9, s1, r1],
+				[1.05, s1, r1, {"mag": [V.call(0, -0.03, 0), Z]}, "mag_out"], [1.25, s1, r1, {}, "mag_in"],
+				[1.45, s1, r1, {"bolt": [V.call(0, 0, 0.06), Z]}, "slide_back"], [1.6, s1, r1, {}, "slide_fwd"],
+				[2.1, V.call(-0.03, 0.04, 0.02), V.call(0.15, -0.35, -0.4), {}, "cloth"], [2.7, Z, Z]]
+		"rifle":
+			# Roll it to show the ejection port, pull the charging handle, mag check.
+			var s1: Vector3 = V.call(-0.06, 0.06, 0.06)
+			var r1: Vector3 = V.call(0.05, -0.4, -1.0)
+			var s2: Vector3 = V.call(-0.08, 0.04, 0.05)
+			var r2: Vector3 = V.call(0.35, 0.35, 0.6)
+			var ch := {"charge": [V.call(0, 0, 0.05), Z]}
+			var mg := {"mag": [V.call(0, -0.04, 0.01), Z]}
+			return [[0.0, Z, Z], [0.4, s1, r1 * 0.9, {}, "cloth"], [1.1, s1, r1],
+				[1.3, s1, r1, ch, "slide_back"], [1.5, s1, r1, ch], [1.6, s1, r1, {}, "slide_fwd"],
+				[2.0, s2, r2, {}, "cloth"], [2.3, s2, r2, mg, "mag_out"], [2.6, s2, r2, mg],
+				[2.75, s2, r2, {}, "mag_in"], [3.3, Z, Z]]
+		"shotgun", "auto_shotgun":
+			# Half-rack to check the chamber, then a full roll of the gun.
+			var s1: Vector3 = V.call(-0.05, 0.05, 0.05)
+			var r1: Vector3 = V.call(0.05, 0.3, 0.7)
+			var part := "pump" if id == "shotgun" else "bolt"
+			var rk := {part: [V.call(0, 0, 0.06), Z]}
+			var spin: Vector3 = V.call(0, 0, -TAU)
+			return [[0.0, Z, Z], [0.35, s1, r1, {}, "cloth"], [0.9, s1, r1],
+				[1.1, s1, r1, rk, "pump_back"], [1.4, s1, r1, rk], [1.55, s1, r1, {}, "pump_fwd"],
+				[1.75, V.call(-0.03, 0.08, 0.02), V.call(0.2, 0, 0)],
+				[2.35, V.call(-0.03, 0.08, 0.02), V.call(0.2, 0, 0) + spin, {}, "shove"],
+				[2.8, Z, spin]]
+		"sniper":
+			# Bring the scope up to look at it, then work the bolt.
+			var s1: Vector3 = V.call(-0.1, 0.1, 0.12)
+			var r1: Vector3 = V.call(0.05, 0.55, 0.3)
+			var s2: Vector3 = V.call(-0.04, 0.05, 0.06)
+			var r2: Vector3 = V.call(0.1, -0.25, -0.3)
+			var up: Vector3 = V.call(0, 0, 1.0)
+			return [[0.0, Z, Z], [0.45, s1, r1, {}, "cloth"], [1.2, s1, r1 * 1.08],
+				[1.4, s2, r2, {"bolt": [Z, up]}, "bolt_up"],
+				[1.6, s2, r2, {"bolt": [V.call(0, 0, 0.08), up]}, "slide_back"],
+				[1.9, s2, r2, {"bolt": [V.call(0, 0, 0.08), up]}],
+				[2.05, s2, r2, {"bolt": [Z, up]}, "slide_fwd"],
+				[2.2, s2, r2, {}, "bolt_up"], [2.8, Z, Z]]
+		"rocket":
+			var s1: Vector3 = V.call(-0.05, 0.08, 0.06)
+			var r1: Vector3 = V.call(0.1, 0.35, 0.4)
+			return [[0.0, Z, Z], [0.5, s1, r1, {}, "cloth"], [1.3, s1, r1 * 1.15],
+				[1.5, s1, r1 * 1.15, {"warhead": [V.call(0, 0, -0.01), V.call(0, 0, 0.6)]}, "knock"],
+				[1.8, s1, r1 * 1.15], [2.6, Z, Z]]
+		"chainsword", "breaker":
+			# Show the edge, then roll the blade over the wrist.
+			var s1: Vector3 = V.call(-0.15, 0.05, 0.1)
+			var r1: Vector3 = V.call(0.5, 0.7, 1.0)
+			var flip: Vector3 = V.call(0, 0, PI)
+			return [[0.0, Z, Z], [0.45, s1, r1, {}, "cloth"], [1.3, s1, r1 * 1.05],
+				[1.8, s1, r1 + flip, {}, "shove"], [2.5, s1, r1 + flip], [3.0, Z, Z + flip * 0.0]]
+	# Everything else: turn it to one side, then the other.
+	return [[0.0, Z, Z], [0.45, V.call(-0.1, 0.06, 0.05), V.call(0.15, 0.5, 0.8), {}, "cloth"],
+		[1.4, V.call(-0.1, 0.07, 0.05), V.call(0.1, 0.6, 0.9)],
+		[1.9, V.call(-0.04, 0.05, 0.03), V.call(0.25, -0.4, -0.6), {}, "cloth"],
+		[2.6, V.call(-0.04, 0.05, 0.03), V.call(0.2, -0.5, -0.7)], [3.0, Z, Z]]
+
+
+# ---------------------------------------------------------------- melee knife
+
+# Two strikes in camera space (the knife's blade points along its -z):
+# a backhand slash from right to left, then an overhand stab.
+const MELEE_SLASH := [
+	[0.0, Vector3(0.36, -0.12, -0.5), Vector3(0.1, 0.7, -0.9)],
+	[0.2, Vector3(0.44, 0.0, -0.46), Vector3(0.25, 0.85, -1.1)],
+	[0.48, Vector3(0.0, -0.06, -0.64), Vector3(-0.05, 0.35, -0.2)],
+	[0.68, Vector3(-0.35, -0.18, -0.59), Vector3(-0.25, 0.0, 0.5)],
+	[1.0, Vector3(-0.45, -0.6, -0.49), Vector3(-0.5, -0.1, 0.9)],
+]
+const MELEE_STAB := [
+	[0.0, Vector3(0.12, -0.55, -0.44), Vector3(0.6, 0.2, 0.3)],
+	[0.24, Vector3(0.14, 0.12, -0.36), Vector3(1.15, 0.15, 0.25)],
+	[0.46, Vector3(0.02, -0.06, -0.76), Vector3(-0.25, 0.05, 0.1)],
+	[0.62, Vector3(0.0, -0.1, -0.72), Vector3(-0.3, 0.05, 0.15)],
+	[1.0, Vector3(0.22, -0.6, -0.44), Vector3(-0.6, 0.0, 0.4)],
+]
+
+
+func _update_knife(delta: float, k: float) -> void:
+	if _knife == null:
+		return
+	_knife.visible = _melee > 0.0
+	for p in _trail_pts:
+		p[2] += delta
+	while not _trail_pts.is_empty() and float(_trail_pts[0][2]) > 0.12:
+		_trail_pts.pop_front()
+	if _knife_sleeve:
+		_knife_sleeve.visible = _melee > 0.0
+	if _melee > 0.0:
+		var s := _sample(MELEE_SLASH if _melee_combo == 0 else MELEE_STAB, k, {})
+		_knife.position = s[0]
+		_knife.rotation = s[1]
+		if _knife_sleeve:
+			_aim_limb(_knife_sleeve, _knife.transform * Vector3(0.0, -0.01, 0.1), Vector3(0.32, -0.62, 0.45))
+		if k > 0.18 and k < 0.72:
+			_trail_pts.append([_knife.transform * Vector3(0, 0, -0.25), _knife.transform * Vector3(0, 0, -0.07), 0.0])
+	_trail_mesh.clear_surfaces()
+	if _trail_pts.size() >= 2:
+		_trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+		for p in _trail_pts:
+			var a := clampf(1.0 - float(p[2]) / 0.12, 0.0, 1.0)
+			_trail_mesh.surface_set_color(Color(0.85, 0.95, 1.0, a * 0.55))
+			_trail_mesh.surface_add_vertex(p[0])
+			_trail_mesh.surface_set_color(Color(0.85, 0.95, 1.0, 0.0))
+			_trail_mesh.surface_add_vertex(p[1])
+		_trail_mesh.surface_end()
+
+
+# ---------------------------------------------------------------- helmet switch arm
+
+const ARM_KEYS := [
+	[0.0, Vector3(-0.34, -0.5, -0.2), Vector3(0.4, 0.5, 0.3)],
+	[0.26, Vector3(-0.25, 0.02, -0.24), Vector3(1.0, 0.9, 0.7)],
+	[0.32, Vector3(-0.27, 0.06, -0.21), Vector3(1.05, 0.95, 0.75)],
+	[0.44, Vector3(-0.25, 0.02, -0.24), Vector3(1.0, 0.9, 0.7)],
+	[0.75, Vector3(-0.34, -0.55, -0.15), Vector3(0.4, 0.5, 0.3)],
+]
+
+
+## Left arm: gloved pointing hand, wrist computer and sleeve, in camera space.
+func _build_arm() -> void:
+	_arm = Node3D.new()
+	get_parent().add_child(_arm)
+	_arm.visible = false
+	var glove := Mat.organic(Color(0.07, 0.065, 0.06), 0.4, 0.0, 0.65, 0.0, 3)
+	var sleeve: Material = sleeve_mat if sleeve_mat else Mat.organic(Color(0.2, 0.22, 0.16), 0.5, 0.1, 0.9, 0.0, 4)
+	var body_node := gun
+	gun = _arm # _limb / _model_mesh build into `gun`
+	if glb().has("Hand_Point"):
+		var h := _model_mesh("Hand_Point", {"Glove": glove, "GlovePad": Mat.flat(Color(0.05, 0.055, 0.05), 0.6, 0.3)}, _arm)
+		h.transform = Transform3D(Basis().scaled(Vector3(-1, 1, 1)), Vector3.ZERO)
+		var b := _model_mesh("Bracer", {}, _arm)
+		b.transform = Transform3D(Basis.from_euler(Vector3(-PI / 2.0, 0, 0)).scaled(Vector3(-1, 1, 1)), Vector3(-0.025, -0.06, 0.1))
+	else:
+		_blob(Vector3.ZERO, Vector3(0.05, 0.07, 0.09), glove)
+	gun = body_node
+	_arm_sleeve = _sleeve_mesh(0.05)
+	_arm_sleeve.material_override = sleeve
+
+
+func _update_arm(_delta: float) -> void:
+	if _arm == null or _arm_t < 0.0:
+		return
+	_arm_t += _delta
+	var dur: float = ARM_KEYS[-1][0]
+	if _arm_t >= dur:
+		_arm_t = -1.0
+		_arm.visible = false
+		_arm_sleeve.visible = false
+		return
+	_arm.visible = true
+	var s := _sample(ARM_KEYS, _arm_t, {})
+	_arm.position = s[0]
+	_arm.rotation = s[1]
+	_arm_sleeve.visible = true
+	_aim_limb(_arm_sleeve, _arm.transform * Vector3(-0.03, -0.07, 0.14), Vector3(-0.4, -0.6, 0.35))
+	var dip := sin(PI * _arm_t / dur)
+	position += Vector3(0.04, -0.08, 0.03) * dip
+	rotation.z -= 0.18 * dip
+
+
+## A sleeve capsule in camera space (a sibling of the gun), aimed each frame.
+func _sleeve_mesh(radius: float) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cap := CapsuleMesh.new()
+	cap.radius = radius
+	cap.height = 1.0
+	mi.mesh = cap
+	mi.material_override = sleeve_mat if sleeve_mat else Mat.organic(Color(0.2, 0.22, 0.16), 0.5, 0.1, 0.9, 0.0, 4)
+	mi.layers = LAYER
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visible = false
+	get_parent().add_child(mi)
+	return mi
+
+
+## Stretch and turn a 1 m capsule so it runs from a to b.
+func _aim_limb(mi: MeshInstance3D, a: Vector3, b: Vector3) -> void:
+	var y := b - a
+	var len := y.length()
+	y = y / maxf(len, 0.001)
+	var x := y.cross(Vector3.FORWARD).normalized()
+	if x.length() < 0.1:
+		x = Vector3.RIGHT
+	var z := x.cross(y).normalized()
+	var cap: CapsuleMesh = mi.mesh
+	mi.transform = Transform3D(Basis(x, y * (len + cap.radius * 2.0), z), (a + b) * 0.5)
+
+
+# ---------------------------------------------------------------- reload animation
+
+## A capsule under `parent`, aimed each frame with _aim_limb.
+func _limb_mesh(parent: Node3D, radius: float, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cap := CapsuleMesh.new()
+	cap.radius = radius
+	cap.height = 1.0
+	mi.mesh = cap
+	mi.material_override = mat
+	_layer(mi)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
+## Put the left hand at `pos` (gun space) turned by `rot` from its rest pose,
+## and stretch the glove cuff, forearm and upper arm after it. The elbow
+## follows the hand half way, so the arm bends rather than stretching.
+func _pose_left_hand(pos: Vector3, rot: Vector3) -> void:
+	_lh.transform = Transform3D(Basis.from_euler(_lh_rest_rot + rot).scaled(Vector3(-1, 1, 1)), pos)
+	var wrist := _lh.transform * Vector3(0.03, -0.075, 0.08)
+	var elbow := _l_elbow + (pos - _lh_rest_pos) * 0.55
+	_aim_limb(_l_fore_limb, _lh.transform * Vector3(0.025, -0.05, 0.06), wrist)
+	_aim_limb(_l_sleeve, wrist, elbow)
+	_aim_limb(_l_upper, elbow, elbow + Vector3(-0.26, -0.42, 0.75))
+
+
+## The keyframes of each gun's reload, over the reload's length (0..1).
+## Keys: [t, left hand position (gun space), hand rotation from rest,
+## {part: [pos, rot]}, sound, item held in the hand].
+## Magazine guns: drop the mag, fetch a fresh one from the belt, seat it with
+## a slap, then rack the slide / charging handle / bolt. The shotgun thumbs
+## shells into the tube one at a time; the revolver swings its cylinder out,
+## ejects and uses a speedloader; the launcher takes a new warhead up front.
+func _reload_track(id: String) -> Array:
+	var Z := Vector3.ZERO
+	var fore := _lh_rest_pos
+	var away := fore + Vector3(-0.12, -0.5, 0.28) # down at the belt, out of view
+	var grab := Vector3(-PI / 2.0, 0.0, 0.0) if _lh_rest_rot.x > 1.0 else Vector3(-0.25, 0.0, -0.35) # hand upright round a mag
+	match id:
+		"shotgun", "auto_shotgun":
+			var port: Vector3 = Vector3(0.0, -0.06, -0.01)
+			var below := port + Vector3(-0.06, -0.32, 0.12)
+			var prot := Vector3(-0.6, 0.0, 0.3)
+			var keys := [[0.0, fore, Z], [0.06, below, prot, {}, "", "shell_12g"]]
+			for i in 3:
+				var b := 0.08 + i * 0.24
+				keys.append([b, below, prot, {}, "", "shell_12g"])
+				keys.append([b + 0.1, port + Vector3(0, -0.035, 0.03), prot, {}, "", "shell_12g"])
+				keys.append([b + 0.15, port, prot, {}, "shell_in", ""])
+				keys.append([b + 0.19, port + Vector3(0, -0.05, 0.04), prot, {}, "", ""])
+			if id == "shotgun":
+				var pk := {"pump": [Vector3(0, 0, 0.07), Z]}
+				keys.append_array([[0.86, fore, Z], [0.91, fore + Vector3(0, 0, 0.07), Z, pk, "pump_back"],
+					[0.96, fore, Z, {}, "pump_fwd"], [1.0, fore, Z]])
+			else:
+				var rack: Vector3 = _rest["bolt"].origin + Vector3(0.015, 0.03, 0.03)
+				var bk := {"bolt": [Vector3(0, 0, 0.05), Z]}
+				keys.append_array([[0.84, rack, Vector3(-1.0, 0.0, 0.8)], [0.9, rack + Vector3(0, 0, 0.05), Vector3(-1.0, 0.0, 0.8), bk, "slide_back"],
+					[0.93, rack + Vector3(0, 0, 0.04), Vector3(-1.0, 0.0, 0.8), {}, "slide_fwd"], [1.0, fore, Z]])
+			return keys
+		"revolver":
+			var cyl: Vector3 = _rest["cylinder"].origin
+			var out := Vector3(-0.04, -0.008, 0.0)
+			var co := {"cylinder": [out, Z]}
+			var rear := cyl + out + Vector3(-0.01, -0.01, 0.05)
+			return [[0.0, fore, Z], [0.1, cyl + Vector3(-0.03, -0.02, -0.03), Vector3(0.2, 0, 0.6), co, "cyl_open"],
+				[0.22, cyl + out + Vector3(0, 0, -0.05), Vector3(0.6, 0, 0.6), co],
+				[0.28, cyl + out + Vector3(0, 0, -0.03), Vector3(0.6, 0, 0.6), co, "shells_out"],
+				[0.4, away, Vector3(0.6, 0, 0.6), co, "", "speedloader"],
+				[0.52, away, Vector3(0.9, 0, 0.6), co, "", "speedloader"],
+				[0.66, rear + Vector3(0, -0.02, 0.06), Vector3(1.2, 0, 0.4), co, "", "speedloader"],
+				[0.72, rear, Vector3(1.2, 0, 0.4), co, "mag_in", "speedloader"],
+				[0.78, rear + Vector3(-0.05, -0.08, 0.06), Vector3(1.0, 0, 0.4), co],
+				[0.88, cyl + Vector3(-0.04, -0.02, 0.0), Vector3(0.2, 0, 0.6), {"cylinder": [Z, Vector3(0, 0, TAU)]}, "cyl_close"],
+				[1.0, fore, Z]]
+		"rocket":
+			var wh: Vector3 = _rest["warhead"].origin
+			var load := wh + Vector3(-0.03, -0.06, -0.05)
+			var front := Vector3(0, -0.3, -0.35)
+			return [[0.0, fore, Z], [0.14, fore + Vector3(-0.05, 0.02, -0.25), Vector3(0.0, 0, 0.4)],
+				[0.32, away, Vector3(0.3, 0, 0.4)],
+				[0.42, away, Vector3(0.3, 0, 0.4), {"warhead": [away - load + front, Z]}],
+				[0.62, load + Vector3(0, 0, -0.18), Vector3(0.0, 0, 0.3), {"warhead": [Vector3(0, 0, -0.18), Z]}, "rocket_load"],
+				[0.76, load, Vector3(0.0, 0, 0.3), {"warhead": [Z, Z]}],
+				[0.8, load + Vector3(0, -0.01, 0.0), Vector3(0.0, 0, 0.3), {}, "mag_in"],
+				[1.0, fore, Z]]
+	if not parts.has("mag"):
+		return []
+	# Magazine-fed: pistol, SMG, rifle, sniper.
+	var mag: Vector3 = _rest["mag"].origin + Vector3(-0.005, -0.08, 0.005)
+	var dm := Vector3(0, -0.12, 0.03)
+	var md := func(d: Vector3) -> Dictionary: return {"mag": [d, Z]}
+	var keys := [[0.0, fore, Z], [0.1, mag + Vector3(0, -0.025, 0), grab],
+		[0.16, mag, grab, md.call(Z), "mag_out"],
+		[0.26, mag + dm, grab, md.call(dm)],
+		[0.36, away, grab, md.call(away - mag)],
+		[0.46, away, grab, md.call(away - mag)],
+		[0.58, mag + Vector3(0, -0.1, 0.02), grab, md.call(Vector3(0, -0.1, 0.02))],
+		[0.64, mag + Vector3(0, 0.006, 0), grab, md.call(Z), "mag_in"],
+		[0.7, mag + Vector3(0, -0.01, 0), grab]]
+	var rack_part := ""
+	for pn in ["charge", "slide", "bolt"]:
+		if parts.has(pn):
+			rack_part = pn
+			break
+	if rack_part == "":
+		keys.append([1.0, fore, Z])
+		return keys
+	var rk: Vector3 = _rest[rack_part].origin
+	var rrot := Vector3(-1.1, 0.0, 0.7)
+	if rack_part == "slide": # pistol: pinch the rear of the slide
+		rk = Vector3(-0.01, 0.03, 0.03)
+		rrot = Vector3(-1.3, 0.0, 1.2)
+	elif rack_part == "charge":
+		rk += Vector3(-0.01, 0.03, 0.03)
+	elif id == "sniper": # reach over to the bolt handle on the right
+		rk = Vector3(0.05, 0.02, 0.05)
+		rrot = Vector3(-0.6, 0.0, 1.6)
+	else:
+		rk += Vector3(-0.02, 0.0, 0.01)
+	if id == "sniper":
+		var up := Vector3(0, 0, 1.0)
+		keys.append_array([[0.74, rk, rrot],
+			[0.78, rk + Vector3(-0.005, 0.02, 0), rrot, {"bolt": [Z, up]}, "bolt_up"],
+			[0.84, rk + Vector3(-0.005, 0.02, 0.08), rrot, {"bolt": [Vector3(0, 0, 0.08), up]}, "slide_back"],
+			[0.89, rk + Vector3(-0.005, 0.02, 0), rrot, {"bolt": [Z, up]}, "slide_fwd"],
+			[0.92, rk, rrot, {}, "bolt_up"], [1.0, fore, Z]])
+		return keys
+	var pull := Vector3(0, 0, 0.035 if rack_part == "slide" else 0.05)
+	keys.append_array([[0.76, rk, rrot],
+		[0.82, rk + pull, rrot, {rack_part: [pull, Z]}, "slide_back"],
+		[0.85, rk + pull + Vector3(-0.01, 0.0, 0.01), rrot, {}, "slide_fwd"],
+		[1.0, fore, Z]])
+	return keys

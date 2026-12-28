@@ -65,7 +65,7 @@ const CABIN := AABB(Vector3(-1.3, FLOOR_Y - 0.3, -1.9), Vector3(2.6, 2.6, 3.8))
 const NOSE := Vector3(0, 0.38, -5.0) # chin turret muzzle
 const MODEL := "res://assets/models/gunship.glb"
 const MISSILES := 12
-const MISSILE_SPEED := 60.0
+const MISSILE_SPEED := 18.0 # leaves the rail slowly; its motor accelerates it (throwable.gd)
 const MISSILE_CD := 0.55
 ## Where each wing-rail missile sits (Missile_0..3 in the model); launches
 ## alternate left and right.
@@ -717,6 +717,7 @@ func _launch_missile(aim: Vector3) -> void:
 	var origin := global_transform * (rail + Vector3(0, 0, -1.6))
 	level.request_throw("missile", origin, aim * MISSILE_SPEED + _vel)
 	level.play_sound_at.rpc("missile", origin, 6.0)
+	level.launch_puff.rpc(origin)
 
 
 ## Everyone: the pilot changed (pilot_id replicated). The local player starts

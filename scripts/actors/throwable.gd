@@ -112,6 +112,14 @@ func _ready() -> void:
 
 func _physics_process(delta: float) -> void:
 	_t += delta
+	if kind == "missile" and not _done:
+		# Motor: accelerate along the flight line; the plume flickers.
+		var v := linear_velocity
+		var spd := v.length()
+		if spd > 0.1 and spd < MISSILE_TOP_SPEED:
+			linear_velocity = v / spd * minf(spd + MISSILE_ACCEL * delta, MISSILE_TOP_SPEED)
+		if _plume:
+			_plume.scale = Vector3.ONE * randf_range(0.8, 1.2) * clampf(_t * 4.0, 0.3, 1.0)
 	if _done or not multiplayer.is_server():
 		return
 	if kind == "grenade" and _t >= FUSE:
@@ -139,44 +147,79 @@ func _detonate() -> void:
 	level.server_detonate(kind, throw_id, global_position)
 
 
-## The missile: a bone-white body with a red nose and fins, a hot motor glow
-## and a smoke trail. The trail particles live in world space (local_coords
-## off), so the smoke hangs in the air where the missile has been.
+## The missile: the gunship model's own rail missile (or a bone-white tube
+## with a red nose), a long flickering motor plume, a bright light and a thick
+## smoke trail. It leaves the rail slowly and the motor kicks it up to full
+## speed (see _physics_process), so you watch it streak away. The trail
+## particles live in world space (local_coords off), so the smoke hangs in the
+## air where the missile has been.
+const MISSILE_TOP_SPEED := 85.0
+const MISSILE_ACCEL := 140.0
+var _plume: Node3D = null
+
+
 func _build_missile(mi: MeshInstance3D) -> void:
 	var dir := linear_velocity.normalized()
-	var body_mesh := CylinderMesh.new()
-	body_mesh.top_radius = 0.08
-	body_mesh.bottom_radius = 0.08
-	body_mesh.height = 1.4
-	mi.mesh = body_mesh
-	mi.material_override = Mat.flat(Color(0.78, 0.74, 0.62), 0.6, 0.2)
 	var aim := Basis.looking_at(dir, Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT) if dir.length() > 0.1 else Basis.IDENTITY
-	mi.basis = aim * Basis(Vector3.RIGHT, PI / 2.0)
-	var nose := MeshInstance3D.new()
-	var nm := CylinderMesh.new()
-	nm.top_radius = 0.0
-	nm.bottom_radius = 0.08
-	nm.height = 0.3
-	nose.mesh = nm
-	nose.material_override = Mat.flat(Color(0.45, 0.08, 0.04), 0.6, 0.2)
-	nose.position = Vector3(0, 0.85, 0)
-	mi.add_child(nose)
-	var flame := MeshInstance3D.new()
-	var fs := SphereMesh.new()
-	fs.radius = 0.14
-	fs.height = 0.4
-	flame.mesh = fs
-	flame.material_override = Mat.glow(Color(1.0, 0.7, 0.3, 1.0), 10.0)
-	flame.position = -dir * 0.8
-	add_child(flame)
+	var rail: MeshInstance3D = null
+	if level and level.heli and not level.heli._missile_nodes.is_empty():
+		rail = level.heli._missile_nodes[0]
+	if rail and is_instance_valid(rail):
+		# The rail mesh sits where it is on the wing in model space: scale it
+		# like the model and shift it so its centre is on this body.
+		var scl := rail.global_transform.basis.get_scale()
+		mi.mesh = rail.mesh
+		mi.basis = aim * Basis.from_scale(scl)
+		mi.position = -(mi.basis * rail.mesh.get_aabb().get_center())
+	else:
+		var body_mesh := CylinderMesh.new()
+		body_mesh.top_radius = 0.1
+		body_mesh.bottom_radius = 0.1
+		body_mesh.height = 1.6
+		mi.mesh = body_mesh
+		mi.material_override = Mat.flat(Color(0.78, 0.74, 0.62), 0.6, 0.2)
+		mi.basis = aim * Basis(Vector3.RIGHT, PI / 2.0)
+		var nose := MeshInstance3D.new()
+		var nm := CylinderMesh.new()
+		nm.top_radius = 0.0
+		nm.bottom_radius = 0.1
+		nm.height = 0.35
+		nose.mesh = nm
+		nose.material_override = Mat.flat(Color(0.45, 0.08, 0.04), 0.6, 0.2)
+		nose.position = Vector3(0, 0.97, 0)
+		mi.add_child(nose)
+	# Motor plume: a hot core plus two crossed, stretched additive quads.
+	_plume = Node3D.new()
+	_plume.basis = aim
+	_plume.position = -dir * 0.85
+	add_child(_plume)
+	var core := MeshInstance3D.new()
+	var cs := SphereMesh.new()
+	cs.radius = 0.2
+	cs.height = 0.4
+	core.mesh = cs
+	core.material_override = Mat.glow(Color(1.0, 0.85, 0.55, 1.0), 14.0)
+	_plume.add_child(core)
+	var fm: StandardMaterial3D = Mat.glow(Color(1.0, 0.55, 0.2, 0.9), 9.0).duplicate()
+	fm.albedo_texture = Mat.radial_texture(0.5)
+	fm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for a in [0.0, PI / 2.0]:
+		var q := MeshInstance3D.new()
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.55, 2.6)
+		q.mesh = qm
+		q.material_override = fm
+		q.rotation = Vector3(PI / 2.0, 0, a)
+		q.position = Vector3(0, 0, 1.2) # trailing behind (+z is backwards)
+		q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_plume.add_child(q)
 	var glow := OmniLight3D.new()
 	glow.light_color = Color(1.0, 0.6, 0.25)
-	glow.light_energy = 5.0
-	glow.omni_range = 10.0
-	glow.position = -dir * 0.9
-	add_child(glow)
+	glow.light_energy = 9.0
+	glow.omni_range = 16.0
+	_plume.add_child(glow)
 	angular_velocity = Vector3.ZERO
-	_trail = Fx.smoke_trail(self, -dir * 0.9)
+	_trail = Fx.smoke_trail(self, -dir * 1.0, true)
 
 
 ## Leave the smoke trail behind in the world when the missile is removed:

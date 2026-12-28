@@ -7,8 +7,9 @@ extends Node
 ##   Sfx.make_loop_player("rain", -12.0)   - a looping ambience player
 ##
 ## Each sound is built sample-by-sample from noise, sine and saw waves with
-## envelopes and simple filters. To use real recordings later, load .wav/.ogg
-## files into `streams` under the same names and nothing else changes.
+## envelopes and simple filters. The gunshots, gun handling and zombie voices
+## are then replaced by the designed versions in assets/sfx (see
+## tools/gen_sfx.py and _load_files): same names, nothing else changes.
 
 const RATE := 22050
 const MAX_VOICES := 40
@@ -22,6 +23,7 @@ func _ready() -> void:
 	var t := Time.get_ticks_msec()
 	_setup_buses()
 	_generate_all()
+	_load_files()
 	print("[Sfx] synthesised %d sounds in %d ms" % [streams.size(), Time.get_ticks_msec() - t])
 
 
@@ -245,6 +247,28 @@ func _generate_all() -> void:
 	_add_loop("dread_loop", _dread_loop())
 	_add_loop("surf_loop", _surf_loop())
 	randomize()
+
+
+## Designed sounds (tools/gen_sfx.py) in assets/sfx/<name>_<n>.wav replace
+## the synthesised placeholder of the same name; the _<n> files are variants.
+func _load_files() -> void:
+	const DIR := "res://assets/sfx/"
+	var found := {}
+	for f: String in ResourceLoader.list_directory(DIR):
+		if not f.ends_with(".wav"):
+			continue
+		var base := f.get_basename()
+		var cut := base.rfind("_")
+		if cut <= 0 or not base.substr(cut + 1).is_valid_int():
+			continue
+		var sound := base.substr(0, cut)
+		var stream: AudioStream = load(DIR + f)
+		if stream:
+			if not found.has(sound):
+				found[sound] = []
+			found[sound].append(stream)
+	for sound in found:
+		streams[sound] = found[sound]
 
 
 func _add(sound: String, variants: int, gen: Callable) -> void:

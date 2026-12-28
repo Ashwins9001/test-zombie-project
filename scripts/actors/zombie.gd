@@ -90,6 +90,7 @@ var phase2 := false
 # ---- Cosmetic (every peer)
 var body # Humanoid (or a plain Node3D for the wisp)
 var growl_t := 0.0
+var _was_running := false
 var _seen_attack := 0
 var _seen_hit := 0
 var _died := false
@@ -456,12 +457,20 @@ func _visual_tick(delta: float) -> void:
 			# Vary the strike: claw swipe, overhead slam, lunging bite, backhand.
 			# Picked from the replicated attack counter, so every peer agrees.
 			body.attack_style = 4 if zombie_type == "berserker" else (attack_tick + look_seed) % 4
+			if (attack_tick + look_seed) % 2 == 0 and not is_boss:
+				_local_sound("zombie_attack", -2.0)
 		if hit_tick != _seen_hit:
 			_seen_hit = hit_tick
 			body.flinch = 0.6
 		body.pose = anim_pose
 		body.animate(delta, anim_speed)
-	# Groans (cosmetic, local only).
+	# Groans (cosmetic, local only). The moment one starts running at you it
+	# often lets out a shriek first.
+	var running := anim_speed > 3.0
+	if running and not _was_running and not is_boss and not flying and randf() < 0.55:
+		_local_sound("zombie_shriek", 2.0)
+		growl_t = maxf(growl_t, 2.5)
+	_was_running = running
 	growl_t -= delta
 	if growl_t <= 0.0:
 		var chasing := anim_speed > 3.0
@@ -1153,6 +1162,8 @@ func _on_death(dir: Vector3, headshot: bool) -> void:
 		body.visible = false
 		return
 	body.pose_dead()
+	if not is_boss:
+		_local_sound("zombie_death", -3.0)
 	var local_dir := global_transform.basis.inverse() * dir
 	var fall := PI / 2.0 if local_dir.z > 0.0 else -PI / 2.0
 	var tween := create_tween()

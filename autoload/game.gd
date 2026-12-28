@@ -314,7 +314,8 @@ func _setup_input() -> void:
 	_keys("melee", [KEY_G])
 	_keys("infrared", [KEY_Y])
 	_keys("throw_molotov", [KEY_F])
-	_keys("shove", [KEY_V])
+	_keys("shove", [KEY_Z])
+	_keys("inspect", [KEY_V])
 	_keys("flashlight", [KEY_L])
 	_keys("camera_toggle", [KEY_T])
 	_keys("barricade", [KEY_B])
@@ -322,6 +323,7 @@ func _setup_input() -> void:
 	_keys("fullscreen", [KEY_F11])
 	_mouse("shoot", MOUSE_BUTTON_LEFT)
 	_mouse("aim", MOUSE_BUTTON_RIGHT)
+	_mouse("shove", MOUSE_BUTTON_MIDDLE)
 
 
 func _keys(action: String, keys: Array) -> void:

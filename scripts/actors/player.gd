@@ -325,9 +325,21 @@ func _base_fov() -> float:
 
 
 ## Y: the infrared sight (handled by the level: it's a local, screen-wide effect).
+## The left hand reaches up to the switch on the helmet first; the sight
+## flips on when the finger presses it.
 func toggle_infrared() -> void:
-	if level:
+	if level == null:
+		return
+	var delay := 0.0
+	if view_model and view_model.visible:
+		delay = view_model.on_helmet_switch()
+	if delay <= 0.0:
 		level.toggle_thermal()
+		return
+	get_tree().create_timer(delay).timeout.connect(func():
+		Sfx.play_ui("helmet_click", -2.0)
+		if is_instance_valid(level):
+			level.toggle_thermal())
 
 
 func _can_act() -> bool:
@@ -555,6 +567,8 @@ func _local_physics(delta: float) -> void:
 			_melee()
 		if Input.is_action_just_pressed("infrared"):
 			toggle_infrared()
+		if Input.is_action_just_pressed("inspect") and not downed:
+			view_model.inspect()
 		if Input.is_action_just_pressed("flashlight"):
 			flashlight_on = not flashlight_on
 			Sfx.play_ui("ui_click", -4.0)
@@ -784,7 +798,8 @@ func start_reload() -> void:
 	charge = 0.0
 	reload_left = w["reload"]
 	view_model.on_reload(reload_left)
-	Sfx.play_ui("reload", -6.0)
+	if not view_model.has_part_sounds():
+		Sfx.play_ui("reload", -6.0)
 
 
 func _finish_reload() -> void:

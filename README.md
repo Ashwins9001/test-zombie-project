@@ -69,7 +69,8 @@ Godot_v4.8-stable_win64.exe --path . -- --join=127.0.0.1 --name=Guest
 | **Build a barricade** | B (uses a barricade kit) |
 | First / third person | T |
 | Flashlight on / off | L |
-| Shove | V |
+| Shove | Z / middle mouse |
+| Inspect weapon | V |
 | Use, pick up, revive a teammate (hold) | E |
 | Primary / sidearm / special weapon | 1 / 2 / 3 / mouse wheel |
 | Trauma kit (hold) / combat stim | H / Q |

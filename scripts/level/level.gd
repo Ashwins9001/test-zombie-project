@@ -2420,6 +2420,18 @@ func _stat_kill(special: bool, reward: int = 0, headshot: bool = false) -> void:
 	hud.on_kill(reward, headshot, special)
 
 
+## Everyone: a burst of grey smoke and sparks at a missile rail as it fires.
+@rpc("authority", "call_local", "unreliable")
+func launch_puff(pos: Vector3) -> void:
+	Fx.burst(fx_root, pos, Color(1.0, 0.7, 0.35), 24)
+	var trail := Fx.smoke_trail(fx_root, Vector3.ZERO, true)
+	trail.global_position = pos
+	trail.one_shot = true
+	trail.explosiveness = 0.9
+	trail.amount = 40
+	get_tree().create_timer(4.0).timeout.connect(trail.queue_free)
+
+
 @rpc("any_peer", "call_local", "reliable")
 func request_throw(kind: String, origin: Vector3, vel: Vector3) -> void:
 	if not multiplayer.is_server():

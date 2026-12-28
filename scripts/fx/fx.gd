@@ -195,14 +195,15 @@ static func explosion(parent: Node, pos: Vector3) -> void:
 
 ## A continuous smoke trail behind a missile (world-space particles, so the
 ## smoke stays where it was puffed out and slowly spreads and rises).
-static func smoke_trail(parent: Node3D, offset: Vector3) -> CPUParticles3D:
+## heavy = a thick, long-lasting trail (gunship missiles).
+static func smoke_trail(parent: Node3D, offset: Vector3, heavy: bool = false) -> CPUParticles3D:
 	_init_mats()
 	var p := CPUParticles3D.new()
-	p.amount = 70
-	p.lifetime = 1.8
+	p.amount = 220 if heavy else 70
+	p.lifetime = 3.2 if heavy else 1.8
 	p.local_coords = false
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.7, 0.7)
+	quad.size = Vector2(1.5, 1.5) if heavy else Vector2(0.7, 0.7)
 	quad.material = _dust_mat
 	p.mesh = quad
 	p.direction = Vector3.UP
