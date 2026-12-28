@@ -85,7 +85,17 @@ const GUN_CAMOS := [
 	["Dark Matter", "void", Color(0.5, 0.3, 1.0)],
 ]
 
-const DEFAULT := {"set": "ranger", "body": "male", "paint": 0, "camo": 0, "trim": 0, "visor": 1, "guns": {},
+## Face and hair. Hairstyles are Blender meshes (armor_sets.py), hidden
+## under helmets.
+const HAIR_STYLES := {"female": [["Long", "F_Hair"], ["Bob", "F_Bob"], ["High Ponytail", "F_Ponytail"], ["Shaved", ""]],
+	"male": [["Crop", "M_Crop"], ["Slick Back", "M_Slick"], ["Mohawk", "M_Mohawk"], ["Shaved", ""]]}
+const HAIR_COLORS := [["Black", Color(0.03, 0.025, 0.02)], ["Dark Brown", Color(0.12, 0.07, 0.04)], ["Auburn", Color(0.35, 0.12, 0.05)],
+	["Blonde", Color(0.75, 0.6, 0.35)], ["Platinum", Color(0.88, 0.86, 0.82)], ["Crimson", Color(0.6, 0.04, 0.06)], ["Teal", Color(0.05, 0.5, 0.5)], ["Violet", Color(0.35, 0.15, 0.6)]]
+const SKIN_TONES := [["Fair", Color(0.86, 0.7, 0.6)], ["Light", Color(0.78, 0.6, 0.48)], ["Olive", Color(0.66, 0.5, 0.36)],
+	["Tan", Color(0.58, 0.4, 0.28)], ["Brown", Color(0.42, 0.28, 0.18)], ["Deep", Color(0.25, 0.16, 0.1)]]
+const FACIAL := ["Clean", "Stubble", "Beard"]
+
+const DEFAULT := {"hair": 0, "hair_color": 1, "skin": 1, "facial": 1, "set": "ranger", "body": "male", "paint": 0, "camo": 0, "trim": 0, "visor": 1, "guns": {},
 	"helmet": "ranger", "chest": "ranger", "back": "ranger", "shoulders": "ranger", "arms": "ranger", "legs": "ranger"}
 
 
@@ -98,6 +108,10 @@ static func sanitize(l) -> Dictionary:
 			var v := String(l.get(slot, d["set"]))
 			d[slot] = v if (SETS.has(v) or v == "none") else d["set"]
 		d["body"] = "female" if String(l.get("body", "male")) == "female" else "male"
+		d["hair"] = clampi(int(l.get("hair", 0)), 0, 3)
+		d["hair_color"] = clampi(int(l.get("hair_color", 1)), 0, HAIR_COLORS.size() - 1)
+		d["skin"] = clampi(int(l.get("skin", 1)), 0, SKIN_TONES.size() - 1)
+		d["facial"] = clampi(int(l.get("facial", 1)), 0, FACIAL.size() - 1)
 		d["paint"] = clampi(int(l.get("paint", 0)), 0, PAINTS.size() - 1)
 		d["camo"] = clampi(int(l.get("camo", 0)), 0, CAMOS.size() - 1)
 		d["trim"] = clampi(int(l.get("trim", 0)), 0, TRIMS.size() - 1)
@@ -322,7 +336,11 @@ static func body_config(l: Dictionary) -> Dictionary:
 	var cfg := {"armor": skin_material(l["paint"], l["camo"]), "trim": trim_material(l["trim"]),
 		"visor": visor_material(l["visor"]), "armor_set": "mixed", "armor_slots": slots,
 		"hide_hair": SETS.has(helm) and bool(SETS[helm]["helmet"]),
-		"female": l["body"] == "female", "bulk": 0.86 if l["body"] == "female" else 1.14}
+		"female": l["body"] == "female", "bulk": 0.86 if l["body"] == "female" else 1.14,
+		"hair_style": HAIR_STYLES[l["body"]][l["hair"]][1],
+		"hair": Mat.organic(HAIR_COLORS[l["hair_color"]][1], 0.3, 0.0, 0.8, 0.0, 40),
+		"skin": Mat.organic(SKIN_TONES[l["skin"]][1], 0.15, 0.0, 0.6, 0.0, 10),
+		"facial": 0 if l["body"] == "female" else int(l["facial"])}
 	var chest := String(l["chest"])
 	if SETS.has(chest) and SETS[chest]["suit"]:
 		var suit := suit_material(l["paint"]) if int(l["camo"]) == 0 else skin_material(l["paint"], l["camo"])

@@ -288,24 +288,55 @@ def female(col):
     for sx in (-1, 1):
         p.append(box("Stripe", col, (sx * 0.11, 0.22, -0.11), (0.025, 0.16, 0.015), TRIM, bevel=0.004, rot=(0, 0, sx * 0.25)))
     join(p, "synchro_ChestF")
-    # Long hair: a cap hugging the skull with a side-swept fringe, and a
-    # smooth fall down the back to the shoulder blades (overlapping soft
-    # ellipsoids, tapering), with locks framing the face behind the cheeks.
-    p = [sphere("Cap", col, (0, 0.135, 0.012), 0.124, HAIR, scale=(0.96, 0.86, 1.04), segs=24),
-        sphere("Fringe", col, (0.03, 0.19, -0.085), 0.06, HAIR, scale=(1.5, 0.45, 0.6), segs=16)]
-    for k, (y, w, d, z) in enumerate(((0.08, 0.11, 0.07, 0.06), (-0.0, 0.105, 0.06, 0.075), (-0.08, 0.095, 0.05, 0.08), (-0.15, 0.075, 0.04, 0.078), (-0.2, 0.05, 0.03, 0.072))):
-        p.append(sphere("Fall", col, (0, y, z), 1.0, HAIR, scale=(w, 0.13, d), segs=18))
+    hairstyles(col)
+
+
+
+# ---------------------------------------------------------------- hairstyles
+# Head pivot space: skull centre (0, 0.1, 0), face toward -z, skull radius
+# ~0.115. Every style stays above the collar line (y > -0.02) so it never
+# pokes through chest or back armour. Material "Hair" takes the hair colour.
+def cap(col, y=0.135, sy=0.86, r=0.124):
+    return sphere("Cap", col, (0, y, 0.012), r, HAIR, scale=(0.96, sy, 1.04), segs=24)
+
+
+def hairstyles(col):
+    # Female long: shoulder-length, swept fringe, locks framing the face.
+    p = [cap(col), sphere("Fringe", col, (0.03, 0.19, -0.085), 0.06, HAIR, scale=(1.5, 0.45, 0.6), segs=16)]
+    for y, w, d, z in ((0.08, 0.115, 0.075, 0.055), (0.02, 0.11, 0.065, 0.068), (-0.0, 0.1, 0.055, 0.072)):
+        p.append(sphere("Fall", col, (0, y, z), 1.0, HAIR, scale=(w, 0.1, d), segs=18))
     for sx in (-1, 1):
-        p.append(sphere("Lock", col, (sx * 0.1, 0.04, -0.01), 1.0, HAIR, scale=(0.028, 0.11, 0.05), segs=12))
+        p.append(sphere("Lock", col, (sx * 0.1, 0.05, -0.02), 1.0, HAIR, scale=(0.028, 0.085, 0.05), segs=12))
     join(p, "F_Hair")
-    # Ponytail: a tie at the back of the head, then a tapering swing of hair.
-    p = [cylinder("Tie", col, (0, 0.16, 0.135), (0, 0.15, 0.165), 0.03, 0.03, DARK, verts=12)]
-    a = Vector((0, 0.15, 0.16))
-    for d, r0, r1 in (((0, -0.06, 0.05), 0.035, 0.04), ((0, -0.1, 0.03), 0.04, 0.034), ((0, -0.1, 0.0), 0.034, 0.022), ((0, -0.07, -0.02), 0.022, 0.006)):
+    # Female bob: chin length, straight fringe.
+    p = [cap(col, r=0.128), box("Fringe", col, (0, 0.19, -0.1), (0.19, 0.05, 0.05), HAIR, bevel=0.02)]
+    p.append(sphere("Bob", col, (0, 0.08, 0.02), 1.0, HAIR, scale=(0.135, 0.09, 0.125), segs=20))
+    join(p, "F_Bob")
+    # Female high ponytail.
+    p = [cap(col, r=0.122), cylinder("Tie", col, (0, 0.22, 0.09), (0, 0.24, 0.11), 0.026, 0.026, DARK, verts=12)]
+    a = Vector((0, 0.235, 0.105))
+    for d, r0, r1 in (((0, 0.02, 0.05), 0.03, 0.036), ((0, -0.07, 0.04), 0.036, 0.03), ((0, -0.1, 0.01), 0.03, 0.018), ((0, -0.07, -0.015), 0.018, 0.005)):
         b = a + Vector(d)
         p.append(cylinder("Tail", col, tuple(a), tuple(b), r0, r1, HAIR, verts=12))
         a = b
     join(p, "F_Ponytail")
+    # Male crop: short, tight to the skull, a hard hairline.
+    p = [sphere("Crop", col, (0, 0.14, 0.012), 0.121, HAIR, scale=(0.95, 0.8, 1.03), segs=24)]
+    join(p, "M_Crop")
+    # Male mohawk: shaved sides, a tall crest front to back.
+    p = [sphere("Shave", col, (0, 0.135, 0.012), 0.118, DARK, scale=(0.95, 0.8, 1.02), segs=20)]
+    for k in range(6):
+        z = -0.09 + k * 0.04
+        h = 0.07 - abs(k - 2) * 0.012
+        p.append(cone("Spike", col, (0, 0.2 - abs(z) * 0.3, z), (0, 0.2 - abs(z) * 0.3 + h, z + 0.02), 0.03, HAIR, verts=8))
+    join(p, "M_Mohawk")
+    # Male slick-back: volume on top swept back.
+    p = [cap(col, y=0.14, sy=0.9, r=0.125), sphere("Quiff", col, (0, 0.215, -0.04), 0.07, HAIR, scale=(1.3, 0.55, 1.4), segs=16)]
+    join(p, "M_Slick")
+    # Beard: jaw, chin and moustache.
+    p = [sphere("Jaw", col, (0, 0.02, -0.05), 0.08, HAIR, scale=(1.18, 0.75, 0.95), segs=18),
+        box("Stache", col, (0, 0.065, -0.11), (0.06, 0.014, 0.02), HAIR, bevel=0.006)]
+    join(p, "M_Beard")
 
 
 col = fresh_collection("ArmorSets")

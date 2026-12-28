@@ -63,6 +63,9 @@ func _ready() -> void:
 				_loadout[slot] = set_id
 			_loadout["body"] = "female" if set_id in ["shade", "synchro", "vanguard"] else "male"
 			_loadout["camo"] = {"ranger": 1, "vanguard": 0, "wolf": 0, "shade": 0, "synchro": 6}[set_id]
+			_loadout["helmet"] = "none" if set_id in ["ranger", "shade", "vanguard"] else set_id
+			_loadout["hair"] = {"ranger": 2, "vanguard": 1, "wolf": 0, "shade": 0, "synchro": 2}[set_id]
+			_loadout["hair_color"] = {"ranger": 0, "vanguard": 3, "wolf": 1, "shade": 0, "synchro": 5}[set_id]
 			_loadout["paint"] = {"ranger": 0, "vanguard": 3, "wolf": 1, "shade": 1, "synchro": 7}[set_id]
 			_loadout["trim"] = {"ranger": 0, "vanguard": 2, "wolf": 1, "shade": 0, "synchro": 4}[set_id]
 			_loadout["visor"] = {"ranger": 1, "vanguard": 0, "wolf": 2, "shade": 4, "synchro": 3}[set_id]
@@ -818,7 +821,7 @@ func _build_armory() -> void:
 		bodies.add_child(bb)
 		_body_buttons[b] = bb
 	col.add_child(bodies)
-	var rows := [["#", "ARMOUR PIECES"]]
+	var rows := [["hair", "HAIRSTYLE"], ["hair_color", "HAIR COLOUR"], ["skin", "SKIN TONE"], ["facial", "FACIAL HAIR"], ["#", "ARMOUR PIECES"]]
 	for slot in Armory.SLOTS:
 		rows.append([slot, Armory.SLOT_NAMES[slot]])
 	rows += [["#", "FINISH"], ["paint", "ARMOUR PAINT"], ["camo", "ARMOUR CAMO"], ["trim", "TRIM"], ["visor", "VISOR / GLOW"]]
@@ -877,6 +880,14 @@ func _cycle_loadout(key: String, dir: int) -> void:
 			_loadout[key] = posmod(int(_loadout[key]) + dir, Armory.CAMOS.size())
 		"trim":
 			_loadout["trim"] = posmod(int(_loadout["trim"]) + dir, Armory.TRIMS.size())
+		"hair":
+			_loadout["hair"] = posmod(int(_loadout["hair"]) + dir, 4)
+		"hair_color":
+			_loadout["hair_color"] = posmod(int(_loadout["hair_color"]) + dir, Armory.HAIR_COLORS.size())
+		"skin":
+			_loadout["skin"] = posmod(int(_loadout["skin"]) + dir, Armory.SKIN_TONES.size())
+		"facial":
+			_loadout["facial"] = posmod(int(_loadout["facial"]) + dir, Armory.FACIAL.size())
 		"visor":
 			_loadout["visor"] = posmod(int(_loadout["visor"]) + dir, Armory.VISORS.size())
 		_:
@@ -895,6 +906,10 @@ func _loadout_changed() -> void:
 	var s: Dictionary = Armory.SETS[chest_id] if Armory.SETS.has(chest_id) else Armory.SETS["ranger"]
 	for b in _body_buttons:
 		_body_buttons[b].button_pressed = b == _loadout["body"]
+	_armory_labels["hair"].text = Armory.HAIR_STYLES[_loadout["body"]][_loadout["hair"]][0]
+	_armory_labels["hair_color"].text = Armory.HAIR_COLORS[_loadout["hair_color"]][0]
+	_armory_labels["skin"].text = Armory.SKIN_TONES[_loadout["skin"]][0]
+	_armory_labels["facial"].text = "-" if _loadout["body"] == "female" else Armory.FACIAL[_loadout["facial"]]
 	for slot in Armory.SLOTS:
 		var v := String(_loadout[slot])
 		_armory_labels[slot].text = "NONE" if v == "none" else Armory.SETS[v]["name"]
