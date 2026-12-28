@@ -288,12 +288,15 @@ def female(col):
     for sx in (-1, 1):
         p.append(box("Stripe", col, (sx * 0.11, 0.22, -0.11), (0.025, 0.16, 0.015), TRIM, bevel=0.004, rot=(0, 0, sx * 0.25)))
     join(p, "synchro_ChestF")
-    # Long hair: a cap over the skull with bangs, falling past the shoulders.
-    p = [sphere("Cap", col, (0, 0.15, 0.015), 0.128, HAIR, scale=(0.98, 0.8, 1.06), segs=20),
-        box("Bangs", col, (0, 0.2, -0.1), (0.2, 0.06, 0.04), HAIR, bevel=0.015, rot=(0.3, 0, 0)),
-        box("Fall", col, (0, -0.02, 0.07), (0.22, 0.34, 0.07), HAIR, bevel=0.03)]
+    # Long hair: a cap hugging the skull with a side-swept fringe, and a
+    # smooth fall down the back to the shoulder blades (overlapping soft
+    # ellipsoids, tapering), with locks framing the face behind the cheeks.
+    p = [sphere("Cap", col, (0, 0.135, 0.012), 0.124, HAIR, scale=(0.96, 0.86, 1.04), segs=24),
+        sphere("Fringe", col, (0.03, 0.19, -0.085), 0.06, HAIR, scale=(1.5, 0.45, 0.6), segs=16)]
+    for k, (y, w, d, z) in enumerate(((0.08, 0.11, 0.07, 0.06), (-0.0, 0.105, 0.06, 0.075), (-0.08, 0.095, 0.05, 0.08), (-0.15, 0.075, 0.04, 0.078), (-0.2, 0.05, 0.03, 0.072))):
+        p.append(sphere("Fall", col, (0, y, z), 1.0, HAIR, scale=(w, 0.13, d), segs=18))
     for sx in (-1, 1):
-        p.append(box("Side", col, (sx * 0.1, 0.03, 0.0), (0.05, 0.26, 0.12), HAIR, bevel=0.02))
+        p.append(sphere("Lock", col, (sx * 0.1, 0.04, -0.01), 1.0, HAIR, scale=(0.028, 0.11, 0.05), segs=12))
     join(p, "F_Hair")
     # Ponytail: a tie at the back of the head, then a tapering swing of hair.
     p = [cylinder("Tie", col, (0, 0.16, 0.135), (0, 0.15, 0.165), 0.03, 0.03, DARK, verts=12)]

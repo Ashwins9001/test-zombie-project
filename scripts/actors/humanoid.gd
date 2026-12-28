@@ -82,6 +82,7 @@ var _t := 0.0
 
 var female := false
 var _beard_mi: MeshInstance3D
+var _ponytail_mi: MeshInstance3D
 
 func build(cfg: Dictionary) -> void:
 	is_zombie = cfg.get("zombie", true)
@@ -96,22 +97,26 @@ func build(cfg: Dictionary) -> void:
 
 	female = cfg.get("female", false)
 	hips = _pivot(self, Vector3(0, 0.95, 0))
-	# Female: hips wider than the shoulders; male: narrow hips under a broad chest.
-	_mesh(hips, _sphere(0.17), Vector3.ZERO, Vector3(1.26 if female else 1.05, 0.74, 0.86 if female else 0.82 * bulk), pants)
+	# One smooth torso, lathed from cross-sections (see _lathe): the pelvis
+	# rides the hips, the upper body the spine, and the two meet at the waist
+	# with the same section so there's no seam. Female: narrow waist, wide
+	# hips, a bust. Male: broad chest and shoulders over narrow hips.
+	var bx := 1.0 if female else bulk
+	if female:
+		_mesh(hips, _lathe([[-0.16, 0.12, 0.1], [-0.08, 0.19, 0.13], [0.0, 0.185, 0.125], [0.06, 0.15, 0.105], [0.1, 0.13, 0.095]]), Vector3.ZERO, Vector3.ONE, pants)
+	else:
+		_mesh(hips, _lathe([[-0.16, 0.12, 0.1], [-0.08, 0.165 * bx, 0.12], [0.0, 0.17 * bx, 0.12], [0.06, 0.165 * bx, 0.115], [0.1, 0.165 * bx, 0.115]]), Vector3.ZERO, Vector3.ONE, pants)
 	spine = _pivot(hips, Vector3(0, 0.08, 0))
 	if female:
-		# A narrow waist flaring to the bust, and the bust itself.
-		_mesh(spine, _capsule(0.15, 0.4), Vector3(0, 0.2, 0), Vector3(0.95, 1.0, 0.72), shirt)
-		_mesh(spine, _sphere(0.18), Vector3(0, 0.44, 0), Vector3(1.05, 0.6, 0.72), shirt)
+		_mesh(spine, _lathe([[0.0, 0.14, 0.1], [0.02, 0.13, 0.095], [0.12, 0.122, 0.09], [0.26, 0.15, 0.105], [0.4, 0.17, 0.115], [0.5, 0.175, 0.105], [0.57, 0.14, 0.085], [0.62, 0.07, 0.055], [0.66, 0.05, 0.048]]), Vector3.ZERO, Vector3.ONE, shirt)
 		for sx in [-1.0, 1.0]:
-			_mesh(spine, _sphere(0.066), Vector3(sx * 0.066, 0.39, -0.095), Vector3(1.0, 0.92, 0.88), shirt)
+			_mesh(spine, _sphere(0.068), Vector3(sx * 0.066, 0.39, -0.072), Vector3(1.0, 0.9, 0.85), shirt)
 	else:
-		_mesh(spine, _capsule(0.19, 0.62), Vector3(0, 0.3, 0), Vector3(1.18 * bulk, 1.0, 0.72 * bulk), shirt)
-		_mesh(spine, _sphere(0.2), Vector3(0, 0.47, 0), Vector3(1.28 * bulk, 0.55, 0.74 * bulk), shirt)
+		_mesh(spine, _lathe([[0.0, 0.165 * bx, 0.115], [0.02, 0.165 * bx, 0.115], [0.16, 0.18 * bx, 0.12], [0.32, 0.215 * bx, 0.135], [0.45, 0.245 * bx, 0.14], [0.54, 0.23 * bx, 0.125], [0.6, 0.15, 0.09], [0.64, 0.075, 0.065], [0.68, 0.06, 0.056]]), Vector3.ZERO, Vector3.ONE, shirt)
 	if cfg.get("belly", false):
 		_mesh(spine, _sphere(0.3), Vector3(0, 0.2, -0.12), Vector3(1.1, 1.0, 1.0), skin)
 	neck = _pivot(spine, Vector3(0, 0.6, 0))
-	_mesh(neck, _capsule(0.055, 0.16), Vector3(0, 0.04, 0), Vector3.ONE, skin)
+	_mesh(neck, _lathe([[-0.04, 0.062, 0.058], [0.04, 0.05, 0.05], [0.12, 0.048, 0.05]]), Vector3.ZERO, Vector3.ONE * (0.88 if female else 1.0), skin)
 	head = _pivot(neck, Vector3(0, 0.1, 0))
 	_mesh(head, _sphere(0.115), Vector3(0, 0.1, 0.005), Vector3(0.9, 1.12, 1.0), skin)
 	if not is_zombie: # zombies get a hinged jaw and no nose (see _build_scary_face)
@@ -127,7 +132,9 @@ func build(cfg: Dictionary) -> void:
 	_mesh(head, _sphere(0.03), Vector3(0.105, 0.09, 0.0), Vector3(0.4, 1.0, 0.8), skin)
 	if hair and female and not kit(ARMOR_SETS).is_empty():
 		_hair_mi = _kit_part(head, kit(ARMOR_SETS), "F_Hair", {"Hair": hair})
-		_kit_part(head, kit(ARMOR_SETS), "F_Ponytail", {"Hair": hair}) # shows even under a helmet
+		_ponytail_mi = _kit_part(head, kit(ARMOR_SETS), "F_Ponytail", {"Hair": hair}) # out the back of a helmet
+		if _ponytail_mi:
+			_ponytail_mi.visible = false
 	elif hair:
 		_hair_mi = _mesh(head, _sphere(0.122), Vector3(0, 0.145, 0.02), Vector3(0.95, 0.72, 1.04), hair)
 	var eye_mat: Material = cfg.get("eyes", null)
@@ -139,9 +146,13 @@ func build(cfg: Dictionary) -> void:
 
 	for side in [-1.0, 1.0]:
 		var sh := _pivot(spine, Vector3((0.19 if female else 0.235 * bulk) * side, 0.49, 0))
-		_mesh(sh, _capsule(0.058, 0.33), Vector3(0, -0.15, 0), Vector3.ONE * lerpf(1.0, bulk, 0.6), shirt)
+		var ls := (0.86 if female else lerpf(1.0, bulk, 0.6))
+		# Tapered limbs with round joint caps, so they read as one arm.
+		_mesh(sh, _sphere(0.064), Vector3(0, -0.01, 0), Vector3.ONE * ls, shirt)
+		_mesh(sh, _lathe([[0.0, 0.062, 0.06], [-0.12, 0.058, 0.055], [-0.3, 0.046, 0.046]], true), Vector3.ZERO, Vector3.ONE * ls, shirt)
 		var el := _pivot(sh, Vector3(0, -0.3, 0))
-		_mesh(el, _capsule(0.05, 0.29), Vector3(0, -0.14, 0), Vector3.ONE * lerpf(1.0, bulk, 0.6), sleeves)
+		_mesh(el, _sphere(0.047), Vector3.ZERO, Vector3.ONE * ls, sleeves)
+		_mesh(el, _lathe([[0.0, 0.047, 0.047], [-0.1, 0.05, 0.046], [-0.29, 0.034, 0.03]], true), Vector3.ZERO, Vector3.ONE * ls, sleeves)
 		var hand := _pivot(el, Vector3(0, -0.29, 0))
 		_mesh(hand, _sphere(0.05), Vector3(0, -0.03, 0), Vector3(0.75, 1.25, 0.55), skin)
 		if is_zombie:
@@ -157,9 +168,11 @@ func build(cfg: Dictionary) -> void:
 
 	for side in [-1.0, 1.0]:
 		var hp := _pivot(hips, Vector3((0.115 if female else 0.1 * bulk) * side, -0.03, 0))
-		_mesh(hp, _capsule(0.085, 0.47), Vector3(0, -0.22, 0), Vector3(bulk, 1.0, bulk), pants)
+		var lw := (0.95 if female else bulk)
+		_mesh(hp, _lathe([[0.04, 0.085, 0.085], [-0.06, 0.098 if female else 0.092, 0.095], [-0.25, 0.078, 0.08], [-0.45, 0.06, 0.062]], true), Vector3.ZERO, Vector3(lw, 1.0, lw), pants)
 		var kn := _pivot(hp, Vector3(0, -0.45, 0))
-		_mesh(kn, _capsule(0.066, 0.45), Vector3(0, -0.21, 0), Vector3.ONE, pants)
+		_mesh(kn, _sphere(0.062), Vector3.ZERO, Vector3.ONE * lw, pants)
+		_mesh(kn, _lathe([[0.0, 0.06, 0.062], [-0.1, 0.062, 0.07], [-0.3, 0.048, 0.05], [-0.44, 0.038, 0.04]], true), Vector3.ZERO, Vector3.ONE * (0.92 if female else 1.0), pants)
 		_mesh(kn, _box(Vector3(0.11, 0.08, 0.27)), Vector3(0, -0.45, -0.05), Vector3.ONE, shoes)
 		if side < 0.0:
 			l_hip = hp
@@ -233,6 +246,8 @@ func _build_armor_slots(slots: Dictionary, armor: Material, trim: Material, viso
 		_hair_mi.visible = false
 	if hide_hair and _beard_mi:
 		_beard_mi.visible = false
+	if hide_hair and _ponytail_mi:
+		_ponytail_mi.visible = true
 	var chest := String(slots.get("chest", "none"))
 	if chest != "none":
 		if female:
@@ -725,6 +740,62 @@ func _mesh(parent: Node3D, mesh: Mesh, pos: Vector3, scl: Vector3, mat: Material
 	parent.add_child(mi)
 	meshes.append(mi)
 	return mi
+
+
+## A smooth body segment lathed round the y axis through elliptical
+## cross-sections [y, half-width x, half-depth z], capped at both ends
+## (rounded caps with `round_ends`). Cached by profile.
+static func _lathe(profile: Array, round_ends: bool = false) -> ArrayMesh:
+	var key := "l" + str(profile) + str(round_ends)
+	if _mesh_cache.has(key):
+		return _mesh_cache[key]
+	var secs: Array = profile.duplicate()
+	if round_ends: # add shrinking rings past each end, like a capsule
+		var a: Array = secs[0]
+		var b: Array = secs[secs.size() - 1]
+		var up := 1.0 if float(a[0]) > float(b[0]) else -1.0
+		secs.push_front([float(a[0]) + up * float(a[1]) * 0.45, float(a[1]) * 0.75, float(a[2]) * 0.75])
+		secs.push_front([float(a[0]) + up * float(a[1]) * 0.8, float(a[1]) * 0.3, float(a[2]) * 0.3])
+		secs.push_back([float(b[0]) - up * float(b[1]) * 0.45, float(b[1]) * 0.75, float(b[2]) * 0.75])
+		secs.push_back([float(b[0]) - up * float(b[1]) * 0.8, float(b[1]) * 0.3, float(b[2]) * 0.3])
+	var N := 18
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings: Array = []
+	for sec in secs:
+		var ring: Array = []
+		for i in N:
+			var ang := TAU * i / N
+			ring.append(Vector3(cos(ang) * float(sec[1]), float(sec[0]), sin(ang) * float(sec[2])))
+		rings.append(ring)
+	for r in rings.size() - 1:
+		for i in N:
+			var a: Vector3 = rings[r][i]
+			var b: Vector3 = rings[r][(i + 1) % N]
+			var c: Vector3 = rings[r + 1][(i + 1) % N]
+			var d: Vector3 = rings[r + 1][i]
+			if float(secs[r][0]) > float(secs[r + 1][0]):
+				st.add_vertex(a); st.add_vertex(b); st.add_vertex(c)
+				st.add_vertex(a); st.add_vertex(c); st.add_vertex(d)
+			else:
+				st.add_vertex(a); st.add_vertex(c); st.add_vertex(b)
+				st.add_vertex(a); st.add_vertex(d); st.add_vertex(c)
+	# End caps (fans).
+	for e in [0, rings.size() - 1]:
+		var ctr := Vector3(0, float(secs[e][0]), 0)
+		var top: bool = (e == 0) == (float(secs[0][0]) > float(secs[secs.size() - 1][0]))
+		for i in N:
+			var a: Vector3 = rings[e][i]
+			var b: Vector3 = rings[e][(i + 1) % N]
+			if top:
+				st.add_vertex(ctr); st.add_vertex(b); st.add_vertex(a)
+			else:
+				st.add_vertex(ctr); st.add_vertex(a); st.add_vertex(b)
+	st.index() # merge shared vertices so the normals come out smooth
+	st.generate_normals()
+	var m := st.commit()
+	_mesh_cache[key] = m
+	return m
 
 
 static func _capsule(radius: float, height: float) -> CapsuleMesh:

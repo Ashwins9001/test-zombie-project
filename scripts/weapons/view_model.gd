@@ -1,4 +1,5 @@
 extends Node3D
+const Armory = preload("res://data/armory.gd")
 ## The first-person weapon you see in your hands: the gun, gloved hands and
 ## sleeves, all built from simple shapes, with procedural animation: walk bob,
 ## mouse sway, recoil kick, reload dip, melee, weapon switch, sprint, slide tilt
@@ -29,7 +30,8 @@ static var _glb := {} # node name -> [Mesh, Transform3D], loaded once
 var display := false
 var weapon_id := ""
 var sleeve_mat: Material
-var gun_skin: Material # Armory gun paint / camo (null = factory finish)
+var gun_skin: Material # Gunsmith camo (null = factory finish)
+var gun_loadout = null # if set, the camo is looked up per weapon in set_weapon
 var gun: Node3D
 var muzzle: Node3D
 var flash: Node3D
@@ -672,6 +674,8 @@ func _build(id: String) -> void:
 			sight_height = 0.15
 			grip = Vector3(0, -0.11, 0.0)
 			fore = Vector3(0, -0.11, -0.3)
+	if gun_loadout != null:
+		gun_skin = Armory.gun_material(gun_loadout, id)
 	var gmap := {"GunMetal": dark_metal, "Polymer": polymer, "Wood": wood, "Steel": steel}
 	if gun_skin and not id in ["chainsword", "knife", "axe"]:
 		gmap["GunMetal"] = gun_skin

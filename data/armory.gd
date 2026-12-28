@@ -65,8 +65,27 @@ const SLOTS := ["helmet", "chest", "back", "shoulders", "arms", "legs"]
 const SLOT_NAMES := {"helmet": "HELMET", "chest": "CHEST", "back": "BACK", "shoulders": "SHOULDERS", "arms": "ARMS", "legs": "LEGS"}
 const BODIES := ["male", "female"]
 const CAMOS := ["None", "Woodland", "Digital", "Tiger Stripe", "Urban", "Arctic", "Hex Grid", "Blood Spatter"]
+## Gunsmith camos, per weapon. [name, pattern, colours..., finish]
+## pattern: camo kind (as above) or "gold" / "diamond" / "damascus" / "carbon"
+const GUN_CAMOS := [
+	["Factory", "none"],
+	["Woodland", 1, Color(0.3, 0.33, 0.2)],
+	["Desert Digital", 2, Color(0.72, 0.62, 0.45)],
+	["Urban", 4, Color(0.5, 0.5, 0.5)],
+	["Arctic", 5, Color(0.9, 0.9, 0.9)],
+	["Red Tiger", "tiger", Color(0.75, 0.06, 0.04), Color(0.05, 0.02, 0.02)],
+	["Blue Tiger", "tiger", Color(0.1, 0.35, 0.95), Color(0.02, 0.03, 0.08)],
+	["Orange Fall", "tiger", Color(0.95, 0.45, 0.08), Color(0.12, 0.06, 0.02)],
+	["Fall", 1, Color(0.55, 0.38, 0.2)],
+	["Toxic", 6, Color(0.3, 0.9, 0.2)],
+	["Carbon Fibre", "carbon", Color(0.1, 0.1, 0.11)],
+	["Damascus", "damascus", Color(0.6, 0.6, 0.62)],
+	["Gold", "gold", Color(1.0, 0.76, 0.3)],
+	["Diamond", "diamond", Color(0.8, 0.92, 1.0)],
+	["Dark Matter", "void", Color(0.5, 0.3, 1.0)],
+]
 
-const DEFAULT := {"set": "ranger", "body": "male", "paint": 0, "camo": 0, "trim": 0, "visor": 1, "gun_paint": 0, "gun_camo": 0,
+const DEFAULT := {"set": "ranger", "body": "male", "paint": 0, "camo": 0, "trim": 0, "visor": 1, "guns": {},
 	"helmet": "ranger", "chest": "ranger", "back": "ranger", "shoulders": "ranger", "arms": "ranger", "legs": "ranger"}
 
 
@@ -83,9 +102,105 @@ static func sanitize(l) -> Dictionary:
 		d["camo"] = clampi(int(l.get("camo", 0)), 0, CAMOS.size() - 1)
 		d["trim"] = clampi(int(l.get("trim", 0)), 0, TRIMS.size() - 1)
 		d["visor"] = clampi(int(l.get("visor", 1)), 0, VISORS.size() - 1)
-		d["gun_paint"] = clampi(int(l.get("gun_paint", 0)), 0, PAINTS.size() - 1)
-		d["gun_camo"] = clampi(int(l.get("gun_camo", 0)), 0, CAMOS.size() - 1)
+		var guns := {}
+		var g = l.get("guns", {})
+		if g is Dictionary:
+			for k in g:
+				var v := clampi(int(g[k]), 0, GUN_CAMOS.size() - 1)
+				if v > 0:
+					guns[String(k)] = v
+		d["guns"] = guns
+	else:
+		d["guns"] = {}
 	return d
+
+
+static var _gun_cache := {}
+
+## A gunsmith camo material (null = factory finish), cached per camo.
+static func gun_camo_material(index: int) -> Material:
+	if index <= 0 or index >= GUN_CAMOS.size():
+		return null
+	if _gun_cache.has(index):
+		return _gun_cache[index]
+	var c: Array = GUN_CAMOS[index]
+	var m := StandardMaterial3D.new()
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3(4.0, 4.0, 4.0)
+	m.roughness = 0.55
+	var pat = c[1]
+	if pat is int:
+		m.albedo_texture = camo_texture(pat, c[2])
+		if pat == 2:
+			m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	else:
+		m.albedo_texture = _special_texture(String(pat), c[2], c[3] if c.size() > 3 else Color.BLACK)
+		match String(pat):
+			"gold":
+				m.metallic = 1.0
+				m.roughness = 0.18
+			"diamond":
+				m.metallic = 0.9
+				m.roughness = 0.05
+				m.emission_enabled = true
+				m.emission = Color(0.4, 0.6, 0.8)
+				m.emission_energy_multiplier = 0.25
+				m.emission_texture = m.albedo_texture
+			"damascus":
+				m.metallic = 1.0
+				m.roughness = 0.25
+			"carbon":
+				m.roughness = 0.3
+				m.clearcoat_enabled = true
+			"void":
+				m.metallic = 0.6
+				m.roughness = 0.2
+				m.emission_enabled = true
+				m.emission = Color(1, 1, 1)
+				m.emission_energy_multiplier = 1.2
+				m.emission_texture = m.albedo_texture
+	_gun_cache[index] = m
+	return m
+
+
+static func _special_texture(kind: String, a: Color, b: Color) -> ImageTexture:
+	var n := FastNoiseLite.new()
+	n.seed = kind.hash()
+	n.frequency = 0.02
+	var S := 256
+	var img := Image.create(S, S, false, Image.FORMAT_RGB8)
+	for y in S:
+		for x in S:
+			var c := a
+			match kind:
+				"tiger": # bold MW-style tiger: thick dark strokes over a vivid base
+					var v := n.get_noise_2d(x * 0.5, y * 2.4) + 0.25 * n.get_noise_2d(x * 3.0, y * 3.0)
+					c = b if v > 0.18 else (a.darkened(0.25) if v > 0.08 else a)
+				"gold": # polished gold with faint engraved swirls
+					var v := n.get_noise_2d(x * 1.5, y * 1.5)
+					c = a.darkened(0.15) if absf(v) < 0.03 else a.lightened(0.05 * v)
+				"diamond": # facets: voronoi-ish cells, bright edges
+					var cx := floorf(x / 24.0)
+					var cy := floorf(y / 24.0)
+					var h := fposmod(sin(cx * 12.99 + cy * 78.23) * 43758.5, 1.0)
+					var fx := fposmod(x / 24.0, 1.0) - 0.5
+					var fy := fposmod(y / 24.0, 1.0) - 0.5
+					var edge := maxf(absf(fx + fy), absf(fx - fy))
+					c = Color(1, 1, 1) if edge > 0.46 else a.lerp(Color(0.5, 0.8, 1.0), h * 0.6).lightened(h * 0.3)
+				"damascus": # folded steel: wavy light/dark bands
+					var v := sin((y + n.get_noise_2d(x, y) * 60.0) * 0.35)
+					c = a.lightened(0.25) if v > 0.3 else (a.darkened(0.45) if v < -0.3 else a)
+				"carbon": # woven carbon fibre
+					var cell := (int(x / 8) + int(y / 8)) % 2
+					var t := fposmod((x if cell == 0 else y) / 8.0, 1.0)
+					c = a.lightened(0.12 * sin(t * PI)) if cell == 0 else a.darkened(0.3).lightened(0.1 * sin(t * PI))
+				"void": # black with violet nebula veins and a few stars
+					var v := n.get_noise_2d(x, y)
+					c = Color(0.02, 0.01, 0.04).lerp(a, clampf((v - 0.1) * 3.0, 0.0, 1.0))
+					if fposmod(sin(x * 91.3 + y * 17.7) * 43758.5, 1.0) > 0.995:
+						c = Color(1, 1, 1)
+			img.set_pixel(x, y, c)
+	return ImageTexture.create_from_image(img)
 
 
 static var _camo_cache := {}
@@ -159,12 +274,12 @@ static func skin_material(paint: int, camo: int) -> Material:
 	return m
 
 
-## The gun's finish: paint 0 with no camo keeps the factory gunmetal.
-static func gun_material(l: Dictionary) -> Material:
+## The camo the Gunsmith put on this weapon (null = factory finish).
+static func gun_material(l: Dictionary, weapon_id: String) -> Material:
 	l = sanitize(l)
-	if int(l["gun_paint"]) == 0 and int(l["gun_camo"]) == 0:
-		return null
-	return skin_material(l["gun_paint"], l["gun_camo"])
+	var id := weapon_id.trim_prefix("akimbo_")
+	var idx := int(l["guns"].get(weapon_id, l["guns"].get(id, 0)))
+	return gun_camo_material(idx)
 
 
 static func paint_material(index: int) -> Material:

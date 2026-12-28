@@ -17,6 +17,7 @@ const UI = preload("res://scripts/ui/ui_theme.gd")
 const Armory = preload("res://data/armory.gd")
 const Props = preload("res://scripts/level/props.gd")
 const ViewModel = preload("res://scripts/weapons/view_model.gd")
+const Catalog = preload("res://data/catalog.gd")
 
 var camera: Camera3D
 var ui: Control
@@ -62,13 +63,35 @@ func _ready() -> void:
 				_loadout[slot] = set_id
 			_loadout["body"] = "female" if set_id in ["shade", "synchro", "vanguard"] else "male"
 			_loadout["camo"] = {"ranger": 1, "vanguard": 0, "wolf": 0, "shade": 0, "synchro": 6}[set_id]
-			_loadout["gun_camo"] = {"ranger": 2, "vanguard": 3, "wolf": 7, "shade": 0, "synchro": 6}[set_id]
 			_loadout["paint"] = {"ranger": 0, "vanguard": 3, "wolf": 1, "shade": 1, "synchro": 7}[set_id]
 			_loadout["trim"] = {"ranger": 0, "vanguard": 2, "wolf": 1, "shade": 0, "synchro": 4}[set_id]
 			_loadout["visor"] = {"ranger": 1, "vanguard": 0, "wolf": 2, "shade": 4, "synchro": 3}[set_id]
 			_loadout_changed()
 			await get_tree().create_timer(1.2).timeout
 			get_viewport().get_texture().get_image().save_png(dir + "/armory_%s.png" % set_id)
+		# Click test: real mouse events on the FEMALE button and the HELMET ">".
+		for target in [_body_buttons["female"], _armory_labels["helmet"].get_parent().get_child(3)]:
+			var c: Vector2 = (target as Control).get_global_rect().get_center()
+			for pressed in [true, false]:
+				var ev := InputEventMouseButton.new()
+				ev.button_index = MOUSE_BUTTON_LEFT
+				ev.pressed = pressed
+				ev.position = c
+				ev.global_position = c
+				get_viewport().push_input(ev)
+				await get_tree().process_frame
+		print("[ClickTest] body=%s helmet=%s" % [_loadout["body"], _loadout["helmet"]])
+		await get_tree().create_timer(1.0).timeout
+		get_viewport().get_texture().get_image().save_png(dir + "/armory_click.png")
+		armory_screen.visible = false
+		_open_gunsmith()
+		_gs_index = maxi(_gs_weapons.find("rifle"), 0)
+		_gs_set_camo(12)
+		await get_tree().create_timer(1.0).timeout
+		get_viewport().get_texture().get_image().save_png(dir + "/gunsmith.png")
+		_gs_set_camo(5)
+		await get_tree().create_timer(0.8).timeout
+		get_viewport().get_texture().get_image().save_png(dir + "/gunsmith2.png")
 		get_tree().quit()
 
 
@@ -108,6 +131,10 @@ func _process(delta: float) -> void:
 			_preview_yaw += delta * 0.35
 		_preview_pivot.rotation.y = _preview_yaw
 		_preview_body.animate(delta, 0.0)
+	if gunsmith_screen and gunsmith_screen.visible and _gs_pivot:
+		if not _dragging:
+			_gs_yaw += delta * 0.4
+		_gs_pivot.rotation.y = _gs_yaw
 	_animate_title(delta)
 	var target := int(Game.cmd.get("autostart", 0))
 	if target > 0 and Net.is_host() and Net.is_online and Net.players.size() >= target:
@@ -311,7 +338,7 @@ func _rebuild_hero() -> void:
 		body.scale = Vector3.ONE * 0.95
 	var gun := ViewModel.new()
 	gun.display = true
-	gun.gun_skin = Armory.gun_material(Game.settings.get("armor", {}))
+	gun.gun_loadout = Armory.sanitize(Game.settings.get("armor", {}))
 	gun.set_weapon("rifle")
 	body.spine.add_child(gun)
 	gun.position = Vector3(0.1, 0.42, -0.3)
@@ -361,6 +388,7 @@ func _build_ui() -> void:
 	_build_title()
 	_build_setup()
 	_build_armory()
+	_build_gunsmith()
 	# TV static used for the cut between screens.
 	static_rect = ColorRect.new()
 	static_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -523,7 +551,8 @@ func _build_setup() -> void:
 	row1.add_child(UI.button("Settings", func(): settings_panel.visible = true, 198))
 	row1.add_child(UI.button("Controls", func(): help.visible = not help.visible, 198))
 	main_panel.add_child(row1)
-	main_panel.add_child(UI.button("05   GUNSHIP PLAYTEST", _on_heli_playtest, 400))
+	main_panel.add_child(UI.button("05   GUNSMITH", _open_gunsmith, 400))
+	main_panel.add_child(UI.button("06   GUNSHIP PLAYTEST", _on_heli_playtest, 400))
 	var row2 := HBoxContainer.new()
 	row2.add_child(UI.button("Back", _go_title, 198))
 	row2.add_child(UI.button("Quit", func(): get_tree().quit(), 198))
@@ -677,6 +706,7 @@ var _preview_yaw := 0.4
 var _dragging := false
 var _armory_labels := {}
 var _set_desc: Label
+var _body_buttons := {}
 
 
 ## Full-screen survivor customisation: armour set, paint job, trim and visor,
@@ -776,11 +806,22 @@ func _build_armory() -> void:
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 3)
 	scroll.add_child(col)
-	var rows := [["#", "SURVIVOR"], ["body", "BODY"], ["set", "FULL SET"], ["#", "ARMOUR PIECES"]]
+	col.add_child(UI.label("// SURVIVOR", 13, Color(CYAN, 0.8)))
+	var bodies := HBoxContainer.new()
+	bodies.add_theme_constant_override("separation", 6)
+	for b in Armory.BODIES:
+		var bb := UI.button(String(b).to_upper(), func():
+			_loadout["body"] = b
+			_loadout_changed(), 200)
+		bb.toggle_mode = true
+		bb.custom_minimum_size = Vector2(200, 40)
+		bodies.add_child(bb)
+		_body_buttons[b] = bb
+	col.add_child(bodies)
+	var rows := [["#", "ARMOUR PIECES"]]
 	for slot in Armory.SLOTS:
 		rows.append([slot, Armory.SLOT_NAMES[slot]])
-	rows += [["#", "FINISH"], ["paint", "ARMOUR PAINT"], ["camo", "ARMOUR CAMO"], ["trim", "TRIM"], ["visor", "VISOR / GLOW"],
-		["#", "WEAPON"], ["gun_paint", "GUN PAINT"], ["gun_camo", "GUN CAMO"]]
+	rows += [["#", "FINISH"], ["paint", "ARMOUR PAINT"], ["camo", "ARMOUR CAMO"], ["trim", "TRIM"], ["visor", "VISOR / GLOW"]]
 	for row in rows:
 		if row[0] == "#":
 			var hl := UI.label("// " + row[1], 13, Color(CYAN, 0.8))
@@ -807,9 +848,8 @@ func _build_armory() -> void:
 		_armory_labels[row[0]] = l
 	var btns := HBoxContainer.new()
 	btns.add_child(UI.button("RANDOMISE", func():
-		var l2 := {"body": Armory.BODIES[randi() % 2], "paint": randi() % Armory.PAINTS.size(), "camo": randi() % Armory.CAMOS.size(),
-			"trim": randi() % Armory.TRIMS.size(), "visor": randi() % Armory.VISORS.size(),
-			"gun_paint": randi() % Armory.PAINTS.size(), "gun_camo": randi() % Armory.CAMOS.size()}
+		var l2 := {"body": _loadout["body"], "paint": randi() % Armory.PAINTS.size(), "camo": randi() % Armory.CAMOS.size(),
+			"trim": randi() % Armory.TRIMS.size(), "visor": randi() % Armory.VISORS.size(), "guns": _loadout["guns"]}
 		for slot in Armory.SLOTS:
 			l2[slot] = Armory.SET_ORDER[randi() % Armory.SET_ORDER.size()]
 		_loadout = l2
@@ -831,16 +871,9 @@ func _open_armory() -> void:
 func _cycle_loadout(key: String, dir: int) -> void:
 	var piece_order: Array = Armory.SET_ORDER + ["none"]
 	match key:
-		"body":
-			_loadout["body"] = "female" if _loadout["body"] == "male" else "male"
-		"set": # a full set: every slot from it
-			var i := Armory.SET_ORDER.find(_loadout["set"])
-			_loadout["set"] = Armory.SET_ORDER[posmod(i + dir, Armory.SET_ORDER.size())]
-			for slot in Armory.SLOTS:
-				_loadout[slot] = _loadout["set"]
-		"paint", "gun_paint":
+		"paint":
 			_loadout[key] = posmod(int(_loadout[key]) + dir, Armory.PAINTS.size())
-		"camo", "gun_camo":
+		"camo":
 			_loadout[key] = posmod(int(_loadout[key]) + dir, Armory.CAMOS.size())
 		"trim":
 			_loadout["trim"] = posmod(int(_loadout["trim"]) + dir, Armory.TRIMS.size())
@@ -858,9 +891,10 @@ func _loadout_changed() -> void:
 	Game.settings["armor"] = _loadout.duplicate()
 	Game.save_settings()
 	Net.local_armor = _loadout.duplicate()
-	var s: Dictionary = Armory.SETS[_loadout["set"]]
-	_armory_labels["set"].text = s["name"]
-	_armory_labels["body"].text = String(_loadout["body"]).to_upper()
+	var chest_id := String(_loadout["chest"])
+	var s: Dictionary = Armory.SETS[chest_id] if Armory.SETS.has(chest_id) else Armory.SETS["ranger"]
+	for b in _body_buttons:
+		_body_buttons[b].button_pressed = b == _loadout["body"]
 	for slot in Armory.SLOTS:
 		var v := String(_loadout[slot])
 		_armory_labels[slot].text = "NONE" if v == "none" else Armory.SETS[v]["name"]
@@ -868,8 +902,6 @@ func _loadout_changed() -> void:
 	_armory_labels["camo"].text = Armory.CAMOS[_loadout["camo"]]
 	_armory_labels["trim"].text = Armory.TRIMS[_loadout["trim"]][0]
 	_armory_labels["visor"].text = Armory.VISORS[_loadout["visor"]][0]
-	_armory_labels["gun_paint"].text = "Factory" if int(_loadout["gun_paint"]) == 0 else Armory.PAINTS[_loadout["gun_paint"]][0]
-	_armory_labels["gun_camo"].text = Armory.CAMOS[_loadout["gun_camo"]]
 	_set_desc.text = s["desc"]
 	if _preview_body:
 		_preview_body.queue_free()
@@ -891,9 +923,190 @@ func _loadout_changed() -> void:
 	# Their rifle slung across the chest, in the chosen gun finish.
 	var gun := ViewModel.new()
 	gun.display = true
-	gun.gun_skin = Armory.gun_material(_loadout)
+	gun.gun_loadout = _loadout
 	gun.set_weapon("rifle")
 	body.spine.add_child(gun)
 	gun.position = Vector3(0.05, 0.38, -0.26)
 	gun.rotation = Vector3(0.0, 0.0, 0.9)
 	gun.scale = Vector3.ONE * 1.1
+
+
+# ---------------------------------------------------------------- Gunsmith
+#
+# Camos per weapon: pick a gun, pick a camo, it's saved for that gun only
+# (loadout["guns"][id]). Your teammates see it on your gun too.
+
+var gunsmith_screen: Control
+var _gs_pivot: Node3D
+var _gs_gun: Node3D
+var _gs_yaw := 0.6
+var _gs_weapons: Array = []
+var _gs_index := 0
+var _gs_name: Label
+var _gs_camo_label: Label
+var _gs_camo_buttons: Array = []
+
+
+func _build_gunsmith() -> void:
+	for id in Catalog.WEAPONS:
+		var w: Dictionary = Catalog.WEAPONS[id]
+		if String(w.get("kind", "")) in ["melee", "saw", "sword", "beam", "flame"] or String(id).begins_with("akimbo_"):
+			continue
+		_gs_weapons.append(id)
+	gunsmith_screen = Control.new()
+	gunsmith_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	gunsmith_screen.visible = false
+	ui.add_child(gunsmith_screen)
+	var bg := ColorRect.new()
+	bg.color = Color(0.005, 0.008, 0.02, 0.94)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	gunsmith_screen.add_child(bg)
+	var svc := SubViewportContainer.new()
+	svc.stretch = true
+	svc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	svc.offset_left = 520
+	gunsmith_screen.add_child(svc)
+	svc.gui_input.connect(func(e: InputEvent):
+		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+			_dragging = e.pressed
+		elif e is InputEventMouseMotion and _dragging:
+			_gs_yaw += e.relative.x * 0.01)
+	var vp := SubViewport.new()
+	vp.own_world_3d = true
+	vp.msaa_3d = Viewport.MSAA_4X
+	svc.add_child(vp)
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.01, 0.012, 0.025)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.4, 0.42, 0.5)
+	env.ambient_light_energy = 0.9
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.glow_enabled = true
+	# A sky only for reflections, so gold and diamond have something to shine with.
+	var sky := Sky.new()
+	var psm := ProceduralSkyMaterial.new()
+	psm.sky_top_color = Color(0.5, 0.55, 0.9)
+	psm.sky_horizon_color = Color(0.9, 0.85, 0.8)
+	psm.ground_bottom_color = Color(0.05, 0.05, 0.08)
+	sky.sky_material = psm
+	env.sky = sky
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	var we := WorldEnvironment.new()
+	we.environment = env
+	vp.add_child(we)
+	var key := DirectionalLight3D.new()
+	key.rotation = Vector3(-0.7, 0.6, 0)
+	key.light_energy = 2.4
+	vp.add_child(key)
+	for l in [[Vector3(-1.2, 0.6, 1.0), Color(0.55, 0.3, 1.0)], [Vector3(1.2, 0.3, -1.0), Color(0.35, 0.95, 1.0)]]:
+		var o := OmniLight3D.new()
+		o.position = l[0]
+		o.light_color = l[1]
+		o.light_energy = 3.0
+		o.omni_range = 4.0
+		vp.add_child(o)
+	var cam := Camera3D.new()
+	cam.fov = 30.0
+	cam.position = Vector3(0, 0.2, 3.0)
+	vp.add_child(cam)
+	cam.look_at(Vector3(0, 0.0, 0))
+	_gs_pivot = Node3D.new()
+	vp.add_child(_gs_pivot)
+
+	var frame := PanelContainer.new()
+	gunsmith_screen.add_child(frame)
+	frame.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	frame.offset_left = 30
+	frame.offset_right = 500
+	frame.offset_top = 24
+	frame.offset_bottom = -24
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 8)
+	frame.add_child(col)
+	var head := UI.label("GUNSMITH", 32, BONE)
+	var tf := UI.title_font(10)
+	if tf:
+		head.add_theme_font_override("font", tf)
+	col.add_child(head)
+	col.add_child(UI.label("// WEAPON", 13, Color(CYAN, 0.8)))
+	var h := HBoxContainer.new()
+	h.add_child(UI.button("<", func(): _gs_pick(-1), 46))
+	_gs_name = UI.label("", 21, BONE)
+	_gs_name.custom_minimum_size = Vector2(318, 40)
+	_gs_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_gs_name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	h.add_child(_gs_name)
+	h.add_child(UI.button(">", func(): _gs_pick(1), 46))
+	col.add_child(h)
+	col.add_child(UI.label("// CAMO", 13, Color(CYAN, 0.8)))
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 5)
+	grid.add_theme_constant_override("v_separation", 5)
+	col.add_child(grid)
+	for i in Armory.GUN_CAMOS.size():
+		var b := UI.button(String(Armory.GUN_CAMOS[i][0]), func(): _gs_set_camo(i), 134)
+		b.toggle_mode = true
+		b.custom_minimum_size = Vector2(134, 40)
+		b.add_theme_font_size_override("font_size", 16)
+		grid.add_child(b)
+		_gs_camo_buttons.append(b)
+	_gs_camo_label = UI.label("", 15, Color(0.7, 0.78, 0.88))
+	col.add_child(_gs_camo_label)
+	var btns := HBoxContainer.new()
+	btns.add_child(UI.button("APPLY TO ALL GUNS", func():
+		var cur := int(_loadout["guns"].get(_gs_weapons[_gs_index], 0))
+		for id in _gs_weapons:
+			_loadout["guns"][id] = cur
+		_gs_save(), 250))
+	btns.add_child(UI.button("DONE", func():
+		gunsmith_screen.visible = false
+		setup_screen.visible = true
+		_rebuild_hero(), 160))
+	col.add_child(btns)
+	col.add_child(UI.label("Drag the gun to turn it. Each gun keeps its own camo.", 13, Color(0.5, 0.55, 0.65)))
+
+
+func _open_gunsmith() -> void:
+	_loadout = Armory.sanitize(Game.settings.get("armor", {}))
+	setup_screen.visible = false
+	gunsmith_screen.visible = true
+	_gs_refresh()
+
+
+func _gs_pick(dir: int) -> void:
+	_gs_index = posmod(_gs_index + dir, _gs_weapons.size())
+	_gs_refresh()
+
+
+func _gs_set_camo(i: int) -> void:
+	_loadout["guns"][_gs_weapons[_gs_index]] = i
+	_gs_save()
+
+
+func _gs_save() -> void:
+	_loadout = Armory.sanitize(_loadout)
+	Game.settings["armor"] = _loadout.duplicate(true)
+	Game.save_settings()
+	Net.local_armor = _loadout.duplicate(true)
+	_gs_refresh()
+
+
+func _gs_refresh() -> void:
+	var id: String = _gs_weapons[_gs_index]
+	_gs_name.text = Catalog.item_name(id).to_upper()
+	var cur := int(_loadout["guns"].get(id, 0))
+	for i in _gs_camo_buttons.size():
+		_gs_camo_buttons[i].button_pressed = i == cur
+	_gs_camo_label.text = "Equipped: %s" % Armory.GUN_CAMOS[cur][0]
+	if _gs_gun:
+		_gs_gun.queue_free()
+	var gun := ViewModel.new()
+	gun.display = true
+	gun.gun_loadout = _loadout
+	gun.set_weapon(id)
+	_gs_pivot.add_child(gun)
+	gun.position = Vector3(0, -0.05, 0.25)
+	gun.scale = Vector3.ONE * 1.7
+	_gs_gun = gun

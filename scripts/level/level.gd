@@ -35,8 +35,8 @@ const Mat = preload("res://scripts/fx/materials.gd")
 const TruckScript = preload("res://scripts/level/truck.gd")
 const CrowdLod = preload("res://scripts/level/crowd_lod.gd")
 const Backdrop = preload("res://scripts/level/backdrop.gd")
-const AMBIENT := 1.7 # ambient (fill) light energy
-const EXPOSURE := 2.0 # camera exposure; the Brightness setting multiplies this
+const AMBIENT := 1.0 # ambient (fill) light energy (darker: the flashlight matters)
+const EXPOSURE := 1.65 # camera exposure; the Brightness setting multiplies this
 const HeliScript = preload("res://scripts/level/heli.gd")
 const BarricadeScript = preload("res://scripts/level/barricade.gd")
 const LAYER_WORLD := 1
@@ -318,10 +318,10 @@ func _build_environment() -> void:
 	env.volumetric_fog_density = _vfog_base
 	# By default volumetric fog ignores ambient light, which makes it a black,
 	# light-swallowing haze: let the ambient light brighten it instead.
-	env.volumetric_fog_ambient_inject = 0.8 if not daylight else 0.4
+	env.volumetric_fog_ambient_inject = 0.5 if not daylight else 0.4
 	env.volumetric_fog_albedo = Color(0.7, 0.72, 0.78) if not daylight else fog_color
 	# A faint glow in the fog, so buildings show up as dark shapes against it.
-	env.volumetric_fog_emission = fog_color * 0.6 + Color(0.018, 0.022, 0.032) if not daylight else Color.BLACK
+	env.volumetric_fog_emission = fog_color * 0.3 + Color(0.008, 0.01, 0.016) if not daylight else Color.BLACK
 	env.volumetric_fog_anisotropy = 0.6
 	env.volumetric_fog_length = 70.0 if not daylight else 120.0
 	env.adjustment_enabled = true
@@ -1412,7 +1412,7 @@ func _scare_lights(pos: Vector3) -> void:
 			p.flashlight.visible = true
 			if not p.dead:
 				p.scare(1.0)
-		Sfx.play_ui("scare_sting", 2.0))
+		_sting())
 	get_tree().create_timer(2.3).timeout.connect(func():
 		if figure:
 			figure.queue_free())
@@ -1466,7 +1466,7 @@ func _scare_window(_pos: Vector3) -> void:
 			best = t
 	if best == null:
 		Sfx.play_ui("glass", 0.0)
-		Sfx.play_ui("scare_sting", 0.0)
+		_sting()
 		p.scare(0.7)
 		return
 	var tr: Transform3D = best
@@ -1501,7 +1501,7 @@ func _scare_window(_pos: Vector3) -> void:
 		face.add_child(hand)
 		hand.global_position = face.global_position + normal * 0.06 + tr.basis.z.normalized() * 0.4 * side + Vector3.UP * 0.1
 	Sfx.play_3d("glass", tr.origin, 6.0)
-	Sfx.play_ui("scare_sting", 2.0)
+	_sting()
 	p.scare(1.0)
 	var tween := create_tween()
 	tween.tween_interval(0.9)
@@ -1514,7 +1514,7 @@ func _scare_window(_pos: Vector3) -> void:
 func _scare_drop(pos: Vector3) -> void:
 	get_tree().create_timer(0.55).timeout.connect(func():
 		Sfx.play_3d("slam", pos, 6.0)
-		Sfx.play_ui("scare_sting", 0.0)
+		_sting()
 		Fx.impact(fx_root, pos + Vector3.UP * 0.05, Vector3.UP)
 		if local_player and is_instance_valid(local_player) and local_player.global_position.distance_to(pos) < 25.0:
 			local_player.scare(0.9))
@@ -2172,7 +2172,7 @@ func _shriek_fx(pos: Vector3) -> void:
 	Sfx.play_3d("leaper_shriek", pos + Vector3.UP * 2.0, 14.0, 0.0, 120.0)
 	Sfx.play_3d("scream", pos + Vector3.UP * 2.0, 10.0, 0.1, 120.0)
 	if local_player and is_instance_valid(local_player) and local_player.global_position.distance_to(pos) < 30.0:
-		Sfx.play_ui("scare_sting", 0.0)
+		_sting()
 		local_player.scare(0.8)
 
 
@@ -2185,7 +2185,7 @@ func server_jump_scare(pos: Vector3, _who) -> void:
 func _jump_scare(pos: Vector3) -> void:
 	Sfx.play_3d("leaper_shriek", pos + Vector3.UP * 1.5, 10.0, 0.05, 80.0)
 	if local_player and is_instance_valid(local_player) and local_player.global_position.distance_to(pos) < 16.0:
-		Sfx.play_ui("scare_sting", 2.0)
+		_sting()
 		local_player.scare(1.0)
 
 
@@ -2923,3 +2923,13 @@ func _tick_station(delta: float) -> void:
 		var light := l as OmniLight3D
 		var on := fmod(_station_t * 1.3 + light.position.z * 0.37, 2.2) < 1.5 or randf() < 0.03
 		light.light_energy = 2.6 if on else 0.15
+
+
+## The scare sting (a ringing chord): quiet, and at most once every 40 s.
+var _sting_ms := -100000
+func _sting() -> void:
+	var now := Time.get_ticks_msec()
+	if now - _sting_ms < 40000:
+		return
+	_sting_ms = now
+	Sfx.play_ui("scare_sting", -9.0)

@@ -499,8 +499,8 @@ func _visual_tick(delta: float) -> void:
 	# Groans (cosmetic, local only). The moment one starts running at you it
 	# often lets out a shriek first.
 	var running := anim_speed > 3.0
-	if running and not _was_running and not is_boss and not flying and randf() < 0.55:
-		_local_sound("zombie_shriek", 2.0)
+	if running and not _was_running and not is_boss and not flying and randf() < 0.12:
+		_local_sound("zombie_shriek", -3.0)
 		growl_t = maxf(growl_t, 2.5)
 	_was_running = running
 	growl_t -= delta

@@ -273,7 +273,7 @@ func _setup_local() -> void:
 	view_model = ViewModel.new()
 	var al := Armory.sanitize(armor_loadout)
 	view_model.sleeve_mat = Armory.skin_material(int(al["paint"]), int(al["camo"]))
-	view_model.gun_skin = Armory.gun_material(al)
+	view_model.gun_loadout = al
 	camera.add_child(view_model)
 	_load_loadout()
 	barricade_kits = int(level.chapter.get("barricades", 2))
@@ -361,9 +361,31 @@ func _can_act() -> bool:
 
 # ---------------------------------------------------------------- per-frame
 
+## Smooth first person: physics runs at a fixed tick, the screen faster.
+## The eye is drawn between the last two physics positions so motion
+## doesn't step on high-refresh displays.
+var _head_base := Vector3.ZERO
+var _prev_pos := Vector3.ZERO
+var _cur_pos := Vector3.ZERO
+
+func _process(_delta: float) -> void:
+	if not is_local or piloting or _head_base == Vector3.ZERO:
+		return
+	var f := Engine.get_physics_interpolation_fraction()
+	var offset := _prev_pos.lerp(_cur_pos, f) - _cur_pos
+	if offset.length() > 1.0: # teleported
+		offset = Vector3.ZERO
+	head.position = _head_base + global_transform.basis.inverse() * offset
+
+
 func _physics_process(delta: float) -> void:
+	if is_local and _head_base != Vector3.ZERO:
+		head.position = _head_base
 	if is_local:
+		_prev_pos = global_position
 		_local_physics(delta)
+		_cur_pos = global_position
+		_head_base = head.position
 	else:
 		_remote_physics(delta)
 	body.pitch = head.rotation.x if is_local else net_pitch
@@ -451,7 +473,7 @@ func _local_physics(delta: float) -> void:
 	_momentum_t -= delta
 	_sprint_block -= delta
 	adrenaline -= delta
-	shake = move_toward(shake, 0.0, delta * 5.0)
+	shake = move_toward(shake, 0.0, delta * 7.0)
 	gas_time -= delta
 	damage_flash = move_toward(damage_flash, 0.0, delta * 2.0)
 	scare_flash = move_toward(scare_flash, 0.0, delta * 1.5)
@@ -681,9 +703,11 @@ func _local_physics(delta: float) -> void:
 	if sliding:
 		roll = 0.07
 	camera.rotation.z = lerpf(camera.rotation.z, roll, minf(delta * 8.0, 1.0))
-	var sk := minf(shake, 2.0) * 0.022 # toned down: a nudge, not an earthquake
-	camera.h_offset = randf_range(-sk, sk)
-	camera.v_offset = randf_range(-sk, sk)
+	# Shake: a smooth sway (no per-frame random jitter), small and capped.
+	var sk := minf(shake, 2.0) * 0.012
+	var st := Time.get_ticks_msec() * 0.001
+	camera.h_offset = sin(st * 31.0) * sin(st * 7.3) * sk
+	camera.v_offset = cos(st * 27.0) * sin(st * 5.1) * sk
 	_sync_out()
 
 
@@ -889,7 +913,7 @@ func _fire() -> void:
 	var recoil: float = float(w["recoil"]) * lerpf(1.0, 0.55, ads) * (0.8 if crouched else 1.0)
 	head.rotation.x = clampf(head.rotation.x + recoil, deg_to_rad(-88), deg_to_rad(88))
 	rotate_y(randf_range(-0.4, 0.4) * recoil)
-	shake = maxf(shake, recoil * 20.0)
+	shake = maxf(shake, minf(recoil * 6.0, 0.5)) # recoil kicks the aim, barely the camera
 
 	var moving := clampf(move_speed / WALK_SPEED, 0.0, 1.0)
 	var spread: float = lerpf(float(w["spread"]), float(w["move_spread"]), moving)
@@ -1826,7 +1850,7 @@ func _update_tp_gun() -> void:
 		tp_gun.queue_free()
 	tp_gun = ViewModel.new()
 	tp_gun.display = true
-	tp_gun.gun_skin = Armory.gun_material(armor_loadout)
+	tp_gun.gun_loadout = armor_loadout
 	tp_gun.set_weapon(weapon_id)
 	body.spine.add_child(tp_gun)
 	tp_gun.position = Vector3(0.1, 0.42, -0.3)
