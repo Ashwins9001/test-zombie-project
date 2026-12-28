@@ -15,6 +15,8 @@ const Humanoid = preload("res://scripts/actors/humanoid.gd")
 const Mat = preload("res://scripts/fx/materials.gd")
 const UI = preload("res://scripts/ui/ui_theme.gd")
 const Armory = preload("res://data/armory.gd")
+const Props = preload("res://scripts/level/props.gd")
+const ViewModel = preload("res://scripts/weapons/view_model.gd")
 
 var camera: Camera3D
 var ui: Control
@@ -56,6 +58,11 @@ func _ready() -> void:
 		_open_armory()
 		for set_id in Armory.SET_ORDER:
 			_loadout["set"] = set_id
+			for slot in Armory.SLOTS:
+				_loadout[slot] = set_id
+			_loadout["body"] = "female" if set_id in ["shade", "synchro", "vanguard"] else "male"
+			_loadout["camo"] = {"ranger": 1, "vanguard": 0, "wolf": 0, "shade": 0, "synchro": 6}[set_id]
+			_loadout["gun_camo"] = {"ranger": 2, "vanguard": 3, "wolf": 7, "shade": 0, "synchro": 6}[set_id]
 			_loadout["paint"] = {"ranger": 0, "vanguard": 3, "wolf": 1, "shade": 1, "synchro": 7}[set_id]
 			_loadout["trim"] = {"ranger": 0, "vanguard": 2, "wolf": 1, "shade": 0, "synchro": 4}[set_id]
 			_loadout["visor"] = {"ranger": 1, "vanguard": 0, "wolf": 2, "shade": 4, "synchro": 3}[set_id]
@@ -84,10 +91,18 @@ func _handle_command_line() -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
-	camera.position = Vector3(sin(_t * 0.07) * 1.5, 1.7 + sin(_t * 0.3) * 0.05, -6.0 - fmod(_t * 0.8, 40.0))
-	camera.rotation = Vector3(-0.03, sin(_t * 0.05) * 0.15, 0)
+	camera.position = Vector3(sin(_t * 0.05) * 0.35, 0.15 + sin(_t * 0.21) * 0.06, 0.0)
+	camera.rotation = Vector3(0.04 + sin(_t * 0.13) * 0.01, sin(_t * 0.04) * 0.04, 0)
 	for z in _zombies:
 		z.animate(delta, 0.0)
+	for d in _debris:
+		var n: Node3D = d[0]
+		n.rotate(d[1].normalized(), delta * float(d[2]))
+		n.position.x += delta * 0.12
+		if n.position.x > 18.0:
+			n.position.x = -18.0
+	if _hero:
+		_hero.animate(delta, 0.0)
 	if armory_screen and armory_screen.visible and _preview_body:
 		if not _dragging:
 			_preview_yaw += delta * 0.35
@@ -102,50 +117,168 @@ func _process(delta: float) -> void:
 
 # ---------------------------------------------------------------- backdrop
 
+const SINGULARITY_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, fog_disabled;
+uniform float spin = 0.0;
+float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p);
+	float a = atan(p.y, p.x);
+	// The accretion disc: hot and thin at the inner edge, violet and ragged further out,
+	// streaked as it spirals in. Nothing inside the event horizon.
+	float swirl = n2(vec2(a * 3.0 + TIME * spin - r * 9.0, r * 14.0)) * 0.6 + n2(vec2(a * 9.0 - TIME * spin * 2.0, r * 40.0)) * 0.4;
+	float ring = smoothstep(0.26, 0.31, r) * smoothstep(1.0, 0.35, r);
+	float inner = exp(-pow((r - 0.31) * 18.0, 2.0)) * 2.5;
+	vec3 hot = vec3(1.0, 0.85, 0.7);
+	vec3 cold = vec3(0.45, 0.25, 1.0);
+	vec3 col = mix(hot, cold, smoothstep(0.3, 0.75, r)) * (ring * swirl * 1.6 + inner);
+	col += vec3(0.25, 0.8, 1.0) * exp(-pow((r - 0.29) * 60.0, 2.0)) * 1.5; // photon ring
+	ALBEDO = col;
+}
+"""
+
+var _singularity: MeshInstance3D
+var _debris: Array = []
+var _hero: Node3D
+var _hero_pivot: Node3D
+
+
+## The void: a dark-matter singularity with a turning accretion disc, a sea
+## of stars, wreckage of a station drifting past, a couple of the infected
+## tumbling in the dark, and your own survivor on a lit plinth.
 func _build_backdrop() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.02, 0.025, 0.035)
+	env.background_color = Color(0.0, 0.0, 0.008)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.2, 0.22, 0.28)
-	env.ambient_light_energy = 0.4
+	env.ambient_light_color = Color(0.3, 0.3, 0.5)
+	env.ambient_light_energy = 0.35
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.glow_enabled = true
-	env.ssr_enabled = true
-	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.05
-	env.volumetric_fog_albedo = Color(0.6, 0.62, 0.68)
+	env.glow_intensity = 1.1
+	env.glow_bloom = 0.15
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 0.75
+	env.adjustment_saturation = 1.1
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
-	var street := Node3D.new()
-	add_child(street)
-	var ch: Dictionary = Campaign.CHAPTERS[0].duplicate(true)
-	ch["length"] = 90.0
-	ch["events"] = []
-	ch["seed"] = 77
-	Builder.new().build(street, ch)
 	camera = Camera3D.new()
-	camera.fov = 65.0
+	camera.fov = 55.0
 	add_child(camera)
 	camera.current = true
-	# A few infected standing in the fog down the street.
-	for i in 4:
+	# Stars.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	var q := QuadMesh.new()
+	q.size = Vector2.ONE
+	var sm := StandardMaterial3D.new()
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	sm.albedo_color = Color(1.6, 1.6, 1.8)
+	q.material = sm
+	mm.mesh = q
+	mm.instance_count = 1400
+	for i in mm.instance_count:
+		var d := Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)).normalized()
+		mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ONE * rng.randf_range(0.15, 0.6)), d * 300.0))
+	var stars := MultiMeshInstance3D.new()
+	stars.multimesh = mm
+	add_child(stars)
+	# The singularity: a black sphere inside the disc.
+	var hole := MeshInstance3D.new()
+	var hs := SphereMesh.new()
+	hs.radius = 5.0
+	hs.height = 10.0
+	hole.mesh = hs
+	hole.material_override = Mat.flat(Color(0, 0, 0), 1.0, 0.0)
+	add_child(hole)
+	hole.position = Vector3(-3.0, 15.0, -60.0)
+	_singularity = MeshInstance3D.new()
+	var dq := QuadMesh.new()
+	dq.size = Vector2(36, 36)
+	_singularity.mesh = dq
+	var dmat := ShaderMaterial.new()
+	var dsh := Shader.new()
+	dsh.code = SINGULARITY_SHADER
+	dmat.shader = dsh
+	dmat.set_shader_parameter("spin", 0.35)
+	_singularity.material_override = dmat
+	add_child(_singularity)
+	_singularity.position = hole.position
+	_singularity.rotation = Vector3(-1.25, 0.2, 0.15) # seen nearly edge-on
+	var halo := _singularity.duplicate() as MeshInstance3D # the light bent over the top
+	halo.rotation = Vector3(0, 0, 0)
+	halo.scale = Vector3.ONE * 0.55
+	add_child(halo)
+	halo.position = hole.position + Vector3(0, 0, 0.5)
+	# Wreckage drifting past.
+	var parts := ["Frame_0", "Rack_0", "Hatch_0", "Bag_0", "Light_0", "Frame_0"]
+	for i in parts.size():
+		var holder := Node3D.new()
+		add_child(holder)
+		Props.model(holder, "station.glb", parts[i], Vector3.ZERO, 0.0)
+		holder.position = Vector3(rng.randf_range(-14, 14), rng.randf_range(-3, 7), rng.randf_range(-40, -14))
+		holder.rotation = Vector3(rng.randf() * TAU, rng.randf() * TAU, 0)
+		_debris.append([holder, Vector3(rng.randf_range(-0.3, 0.3), rng.randf_range(-0.3, 0.3), rng.randf_range(-0.2, 0.2)), rng.randf_range(0.05, 0.25)])
+	# Two of the infected, suited, tumbling slowly in the void.
+	for i in 2:
 		var body := Humanoid.new()
-		var shade := Color(0.5, 0.5, 0.44).darkened(i * 0.08)
-		body.build({"zombie": true, "skin": Mat.organic(shade, 0.35, 0.4, 0.55, 0.25, 100 + i % 3),
-			"shirt": Mat.organic(Color(0.3, 0.28, 0.26), 0.5, 0.7, 0.95, 0.0, 200 + i % 3),
-			"pants": Mat.organic(Color(0.12, 0.13, 0.16), 0.45, 0.3, 0.95, 0.0, 300 + i % 3),
-			"shoes": Mat.flat(Color(0.06, 0.05, 0.05))})
-		body.arms_forward = i % 2 == 0
-		body.head_tilt = randf_range(-0.4, 0.4)
-		body.hunch = 0.25
+		body.build({"zombie": true, "skin": Mat.organic(Color(0.45, 0.46, 0.4), 0.35, 0.4, 0.55, 0.25, 100 + i),
+			"shirt": Mat.organic(Color(0.8, 0.8, 0.78), 0.5, 0.6, 0.9, 0.0, 200 + i),
+			"pants": Mat.organic(Color(0.8, 0.8, 0.78), 0.45, 0.3, 0.9, 0.0, 300 + i),
+			"shoes": Mat.flat(Color(0.2, 0.2, 0.22)), "eyes": Mat.emissive(Color(0.3, 1.0, 0.85), 4.0)})
+		var k := Humanoid.kit("res://assets/models/astro_kit.glb")
+		var map := {"Suit": Mat.flat(Color(0.82, 0.82, 0.8), 0.6, 0.0)}
+		body._kit_part(body.head, k, "AstroHelmet_0", map)
+		body._kit_part(body.spine, k, "AstroPack_0", map)
+		body.arms_forward = true
 		add_child(body)
-		body.position = Vector3(randf_range(-4.0, 4.0), 0, -48.0 - i * 6.0)
-		body.rotation.y = randf_range(-0.4, 0.4)
+		body.position = Vector3(-6.0 + i * 13.0, 2.5 + i * 2.0, -26.0 - i * 8.0)
+		_debris.append([body, Vector3(0.25, 0.4, 0.15) * (1.0 if i == 0 else -1.0), 0.12])
 		_zombies.append(body)
+	# Your survivor, in your armour, on a lit plinth at the left of frame.
+	_hero_pivot = Node3D.new()
+	add_child(_hero_pivot)
+	_hero_pivot.position = Vector3(-1.55, -0.95, -4.2)
+	var plinth := MeshInstance3D.new()
+	var pc := CylinderMesh.new()
+	pc.top_radius = 0.7
+	pc.bottom_radius = 0.8
+	pc.height = 0.12
+	pc.radial_segments = 6
+	plinth.mesh = pc
+	plinth.material_override = Mat.flat(Color(0.05, 0.05, 0.07), 0.3, 0.7)
+	plinth.position.y = -0.06
+	_hero_pivot.add_child(plinth)
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.72
+	tm.outer_radius = 0.76
+	tm.rings = 6
+	ring.mesh = tm
+	ring.material_override = Mat.emissive(Color(0.35, 0.95, 1.0), 4.0)
+	_hero_pivot.add_child(ring)
+	var key := SpotLight3D.new()
+	key.position = Vector3(1.4, 3.0, 2.5)
+	key.light_color = Color(0.75, 0.85, 1.0)
+	key.light_energy = 6.0
+	key.spot_range = 8.0
+	key.spot_angle = 30.0
+	_hero_pivot.add_child(key)
+	key.look_at(_hero_pivot.global_position + Vector3(0, 1.0, 0))
+	var rim := OmniLight3D.new()
+	rim.position = Vector3(-0.8, 1.8, 1.0)
+	rim.light_color = Color(0.6, 0.3, 1.0)
+	rim.light_energy = 4.0
+	rim.omni_range = 4.0
+	_hero_pivot.add_child(rim)
+	_rebuild_hero()
 	var post := CanvasLayer.new()
 	post.layer = 1
 	add_child(post)
@@ -158,6 +291,34 @@ func _build_backdrop() -> void:
 	post.add_child(rect)
 
 
+func _rebuild_hero() -> void:
+	if _hero:
+		_hero.queue_free()
+	var body := Humanoid.new()
+	var cfg := {"zombie": false,
+		"skin": Mat.organic(Color(0.72, 0.55, 0.44), 0.15, 0.0, 0.6, 0.0, 10),
+		"shirt": Mat.organic(Color(0.12, 0.13, 0.15), 0.4, 0.05, 0.9, 0.0, 20),
+		"pants": Mat.organic(Color(0.1, 0.1, 0.12), 0.35, 0.0, 0.95, 0.0, 30),
+		"shoes": Mat.flat(Color(0.06, 0.05, 0.05), 0.7),
+		"hair": Mat.organic(Color(0.1, 0.07, 0.05), 0.3, 0.0, 0.8, 0.0, 40),
+		"eyes": Mat.flat(Color(0.05, 0.05, 0.05), 0.2)}
+	cfg.merge(Armory.body_config(Game.settings.get("armor", {})), true)
+	body.build(cfg)
+	body.arms_forward = false
+	_hero_pivot.add_child(body)
+	body.rotation.y = PI - 0.5 # three-quarter toward the camera
+	if body.female:
+		body.scale = Vector3.ONE * 0.95
+	var gun := ViewModel.new()
+	gun.display = true
+	gun.gun_skin = Armory.gun_material(Game.settings.get("armor", {}))
+	gun.set_weapon("rifle")
+	body.spine.add_child(gun)
+	gun.position = Vector3(0.1, 0.42, -0.3)
+	gun.scale = Vector3.ONE * 1.1
+	_hero = body
+
+
 # ---------------------------------------------------------------- UI
 #
 # Two screens. The title: nothing but DARK MATTER flickering like a dying
@@ -165,8 +326,10 @@ func _build_backdrop() -> void:
 # and one button - PLAY. PLAY tears through static to the setup screen
 # (name, chapter, solo / co-op, settings).
 
-const BLOOD := Color(0.62, 0.06, 0.05)
-const BONE := Color(0.86, 0.84, 0.78)
+const BLOOD := Color(0.55, 0.3, 1.0) # accent (violet)
+const BONE := Color(0.9, 0.95, 1.0)
+const CYAN := Color(0.35, 0.95, 1.0)
+const MAGENTA := Color(1.0, 0.2, 0.6)
 const WHISPERS := ["it is still dark down there", "they remember you", "do not let the lights go out",
 	"something answered the signal", "nobody came back from the deep", "you were never alone in here"]
 
@@ -191,7 +354,7 @@ func _build_ui() -> void:
 	layer.add_child(ui)
 
 	var dark := ColorRect.new()
-	dark.color = Color(0, 0, 0, 0.55)
+	dark.color = Color(0, 0, 0, 0.0)
 	dark.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	dark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(dark)
@@ -220,55 +383,66 @@ void fragment() {
 		_go_setup(false)
 
 
+var title_ghost2: Label
+
+## Title: DARK MATTER, wide and cold, split into cyan and magenta ghosts that
+## slip off-register; a thin rule; the tagline; one button.
 func _build_title() -> void:
 	title_screen = Control.new()
 	title_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	ui.add_child(title_screen)
 	var box := VBoxContainer.new()
 	title_screen.add_child(box)
-	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	box.offset_left = -600
-	box.offset_right = 600
-	box.offset_top = -230
-	box.offset_bottom = 260
+	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	box.offset_left = -820
+	box.offset_right = -70
+	box.offset_top = -200
+	box.offset_bottom = 240
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
-	box.add_theme_constant_override("separation", 14)
+	box.add_theme_constant_override("separation", 12)
+	box.add_child(UI.label("// SIGNAL RECEIVED  -  ORIGIN: TETHYS SYSTEM", 15, Color(CYAN, 0.7)))
 	var holder := Control.new()
-	holder.custom_minimum_size = Vector2(1200, 130)
+	holder.custom_minimum_size = Vector2(750, 110)
 	box.add_child(holder)
-	# A red "ghost" copy of the title jitters behind the real one.
-	title_ghost = UI.label(Campaign.TITLE, 118, Color(BLOOD, 0.55))
-	title_label = UI.label(Campaign.TITLE, 118, BONE)
-	for l in [title_ghost, title_label]:
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var tf := UI.title_font(14)
+	title_ghost = UI.label(Campaign.TITLE, 76, Color(CYAN, 0.5))
+	title_ghost2 = UI.label(Campaign.TITLE, 76, Color(MAGENTA, 0.45))
+	title_label = UI.label(Campaign.TITLE, 76, BONE)
+	for l in [title_ghost, title_ghost2, title_label]:
+		if tf:
+			l.add_theme_font_override("font", tf)
 		l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		l.add_theme_constant_override("outline_size", 0)
 		holder.add_child(l)
-	var tag := UI.label(Campaign.TAGLINE.to_upper(), 17, Color(0.6, 0.58, 0.55))
-	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var rule := ColorRect.new()
+	rule.color = Color(CYAN, 0.6)
+	rule.custom_minimum_size = Vector2(0, 2)
+	box.add_child(rule)
+	var tag := UI.label(Campaign.TAGLINE.to_upper(), 19, Color(0.7, 0.78, 0.88))
 	box.add_child(tag)
-	box.add_child(_spacer(70))
-	var play := Button.new()
-	play.text = "PLAY"
-	play.flat = true
-	play.custom_minimum_size = Vector2(260, 70)
-	play.add_theme_font_size_override("font_size", 40)
-	play.add_theme_color_override("font_color", Color(0.75, 0.72, 0.68))
-	play.add_theme_color_override("font_hover_color", Color(1.0, 0.2, 0.15))
-	play.add_theme_color_override("font_focus_color", Color(1.0, 0.2, 0.15))
-	play.mouse_entered.connect(func(): Sfx.play_ui("helmet_click", -12.0, 0.1))
-	play.pressed.connect(func():
+	box.add_child(_spacer(40))
+	var play := UI.button("PLAY", func():
 		Sfx.play_ui("distant_scream", -8.0, 0.0)
-		_go_setup(true))
-	var row := CenterContainer.new()
+		_go_setup(true), 280)
+	play.custom_minimum_size = Vector2(280, 62)
+	var pf := UI.title_font(8)
+	if pf:
+		play.add_theme_font_override("font", pf)
+	play.add_theme_font_size_override("font_size", 28)
+	play.mouse_entered.connect(func(): Sfx.play_ui("helmet_click", -12.0, 0.1))
+	var row := HBoxContainer.new()
 	row.add_child(play)
 	box.add_child(row)
-	whisper = UI.label("", 16, Color(0.55, 0.1, 0.08, 0.0))
-	whisper.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	whisper = UI.label("", 17, Color(CYAN.lerp(MAGENTA, 0.3), 0.0))
 	box.add_child(whisper)
-	message = UI.label("", 18, Color(1.0, 0.5, 0.4))
-	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	message = UI.label("", 18, Color(1.0, 0.5, 0.6))
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# Corner readouts.
+	var corner := UI.label("DM-0  //  HALCYON RELAY  //  BUILD %s" % Time.get_date_string_from_system().replace("-", "."), 13, Color(0.5, 0.6, 0.75, 0.7))
+	title_screen.add_child(corner)
+	corner.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	corner.offset_left = 30
+	corner.offset_top = -40
 
 
 func _go_setup(with_static: bool) -> void:
@@ -297,66 +471,59 @@ func _build_setup() -> void:
 	setup_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	setup_screen.visible = false
 	ui.add_child(setup_screen)
-	var strip := ColorRect.new()
-	strip.color = Color(0.0, 0.0, 0.0, 0.6)
-	strip.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
-	strip.offset_right = 500
-	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	setup_screen.add_child(strip)
-	var edge := ColorRect.new()
-	edge.color = BLOOD
-	edge.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
-	edge.offset_left = 500
-	edge.offset_right = 503
-	edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	setup_screen.add_child(edge)
-
+	var frame := PanelContainer.new()
+	setup_screen.add_child(frame)
+	frame.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	frame.offset_left = -520
+	frame.offset_right = -50
+	frame.offset_top = 40
+	frame.offset_bottom = -40
 	var col := VBoxContainer.new()
-	setup_screen.add_child(col)
-	col.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
-	col.offset_left = 60
-	col.offset_right = 460
-	col.offset_top = 36
-	col.offset_bottom = -20
+	frame.add_child(col)
 	col.add_theme_constant_override("separation", 8)
-	col.add_child(UI.label(Campaign.TITLE, 40, BONE))
+	var head := UI.label(Campaign.TITLE, 30, BONE)
+	var tf := UI.title_font(8)
+	if tf:
+		head.add_theme_font_override("font", tf)
+	col.add_child(head)
+	col.add_child(UI.label("MISSION TERMINAL  //  AWAITING ORDERS", 14, Color(CYAN, 0.75)))
 
 	main_panel = VBoxContainer.new()
 	main_panel.add_theme_constant_override("separation", 8)
 	col.add_child(main_panel)
-	main_panel.add_child(UI.label("CALLSIGN", 14, Color(0.6, 0.3, 0.26)))
+	main_panel.add_child(UI.label("CALLSIGN", 14, Color(CYAN, 0.8)))
 	name_edit = LineEdit.new()
 	name_edit.text = Game.settings["name"]
 	name_edit.max_length = 16
 	name_edit.custom_minimum_size = Vector2(300, 40)
 	main_panel.add_child(name_edit)
-	main_panel.add_child(UI.label("CHAPTER", 14, Color(0.6, 0.3, 0.26)))
+	main_panel.add_child(UI.label("CHAPTER", 14, Color(CYAN, 0.8)))
 	chapter_pick = OptionButton.new()
 	for i in Campaign.CHAPTERS.size():
 		var ch: Dictionary = Campaign.CHAPTERS[i]
 		chapter_pick.add_item("%s: %s" % [ch["subtitle"], ch["title"]], i)
 	main_panel.add_child(chapter_pick)
-	main_panel.add_child(UI.button("Go In Alone", _on_solo, 400))
-	main_panel.add_child(UI.button("Host Co-op", _on_host, 400))
+	main_panel.add_child(UI.button("01   GO IN ALONE", _on_solo, 400))
+	main_panel.add_child(UI.button("02   HOST CO-OP", _on_host, 400))
 	var join_row := HBoxContainer.new()
 	ip_edit = LineEdit.new()
 	ip_edit.text = "127.0.0.1"
 	ip_edit.placeholder_text = "Host IP address"
 	ip_edit.custom_minimum_size = Vector2(170, 46)
 	join_row.add_child(ip_edit)
-	join_row.add_child(UI.button("Join Co-op", _on_join, 226))
+	join_row.add_child(UI.button("03   JOIN", _on_join, 226))
 	main_panel.add_child(join_row)
 	var settings_panel := SettingsPanel.new()
 	settings_panel.visible = false
 	ui.add_child.call_deferred(settings_panel)
 	var help := PanelContainer.new()
 	help.visible = false
-	main_panel.add_child(UI.button("Armory: Customise Your Survivor", _open_armory, 400))
+	main_panel.add_child(UI.button("04   ARMORY", _open_armory, 400))
 	var row1 := HBoxContainer.new()
 	row1.add_child(UI.button("Settings", func(): settings_panel.visible = true, 198))
 	row1.add_child(UI.button("Controls", func(): help.visible = not help.visible, 198))
 	main_panel.add_child(row1)
-	main_panel.add_child(UI.button("Playtest: Gunship", _on_heli_playtest, 400))
+	main_panel.add_child(UI.button("05   GUNSHIP PLAYTEST", _on_heli_playtest, 400))
 	var row2 := HBoxContainer.new()
 	row2.add_child(UI.button("Back", _go_title, 198))
 	row2.add_child(UI.button("Quit", func(): get_tree().quit(), 198))
@@ -397,13 +564,15 @@ func _animate_title(delta: float) -> void:
 		return
 	_flicker_t -= delta
 	if _flicker_t <= 0.0:
-		_flicker_t = randf_range(0.04, 0.12) if randf() < 0.25 else randf_range(0.8, 3.5)
-		title_label.modulate.a = 0.15 if randf() < 0.5 else 1.0
+		_flicker_t = randf_range(0.04, 0.1) if randf() < 0.25 else randf_range(1.0, 4.0)
+		title_label.modulate.a = 0.3 if randf() < 0.5 else 1.0
 	else:
 		title_label.modulate.a = move_toward(title_label.modulate.a, 1.0, delta * 3.0)
-	var jit := 0.0 if randf() > 0.08 else randf_range(-14.0, 14.0)
-	title_ghost.position = Vector2(4.0 + jit + sin(_t * 0.9) * 3.0, 2.0 + cos(_t * 1.3) * 2.0)
-	title_ghost.modulate.a = 0.45 + 0.35 * absf(sin(_t * 0.6))
+	var glitch := randf() < 0.06
+	var jit := randf_range(-18.0, 18.0) if glitch else 0.0
+	var sep := 3.0 + 2.0 * sin(_t * 0.8)
+	title_ghost.position = Vector2(-sep + jit, 0.0)
+	title_ghost2.position = Vector2(sep - jit * 0.5, 1.0)
 	_beat_t -= delta
 	if _beat_t <= 0.0:
 		_beat_t = 1.6
@@ -411,13 +580,11 @@ func _animate_title(delta: float) -> void:
 	_whisper_t -= delta
 	if _whisper_t <= 0.0:
 		_whisper_t = randf_range(7.0, 12.0)
-		whisper.text = WHISPERS[randi() % WHISPERS.size()]
+		whisper.text = "> " + WHISPERS[randi() % WHISPERS.size()]
 		var tw := create_tween()
-		tw.tween_property(whisper, "modulate:a", 0.0, 0.01)
-		tw.tween_property(whisper, "theme_override_colors/font_color:a", 0.8, 1.5)
+		tw.tween_property(whisper, "theme_override_colors/font_color:a", 0.85, 1.2)
 		tw.tween_interval(2.5)
 		tw.tween_property(whisper, "theme_override_colors/font_color:a", 0.0, 2.0)
-		whisper.modulate.a = 1.0
 
 
 func _spacer(h: float) -> Control:
@@ -584,39 +751,75 @@ func _build_armory() -> void:
 	_preview_pivot = Node3D.new()
 	vp.add_child(_preview_pivot)
 
-	var col := VBoxContainer.new()
-	armory_screen.add_child(col)
-	col.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
-	col.offset_left = 50
-	col.offset_right = 480
-	col.offset_top = 40
-	col.add_theme_constant_override("separation", 12)
-	col.add_child(UI.label("ARMORY", 44, BONE))
-	_set_desc = UI.label("", 16, Color(0.7, 0.68, 0.64))
+	var frame := PanelContainer.new()
+	armory_screen.add_child(frame)
+	frame.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	frame.offset_left = 30
+	frame.offset_right = 500
+	frame.offset_top = 24
+	frame.offset_bottom = -24
+	var outer := VBoxContainer.new()
+	frame.add_child(outer)
+	var head := UI.label("ARMORY", 32, BONE)
+	var tf := UI.title_font(10)
+	if tf:
+		head.add_theme_font_override("font", tf)
+	outer.add_child(head)
+	_set_desc = UI.label("", 15, Color(0.7, 0.78, 0.88))
 	_set_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_set_desc.custom_minimum_size = Vector2(420, 70)
-	for row in [["set", "ARMOUR"], ["paint", "PAINT JOB"], ["trim", "TRIM"], ["visor", "VISOR / GLOW"]]:
-		col.add_child(UI.label(row[1], 14, Color(0.6, 0.3, 0.26)))
+	_set_desc.custom_minimum_size = Vector2(420, 44)
+	outer.add_child(_set_desc)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	outer.add_child(scroll)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 3)
+	scroll.add_child(col)
+	var rows := [["#", "SURVIVOR"], ["body", "BODY"], ["set", "FULL SET"], ["#", "ARMOUR PIECES"]]
+	for slot in Armory.SLOTS:
+		rows.append([slot, Armory.SLOT_NAMES[slot]])
+	rows += [["#", "FINISH"], ["paint", "ARMOUR PAINT"], ["camo", "ARMOUR CAMO"], ["trim", "TRIM"], ["visor", "VISOR / GLOW"],
+		["#", "WEAPON"], ["gun_paint", "GUN PAINT"], ["gun_camo", "GUN CAMO"]]
+	for row in rows:
+		if row[0] == "#":
+			var hl := UI.label("// " + row[1], 13, Color(CYAN, 0.8))
+			col.add_child(hl)
+			continue
 		var h := HBoxContainer.new()
-		h.add_child(UI.button("<", _cycle_loadout.bind(row[0], -1), 60))
-		var l := UI.label("", 24, BONE)
-		l.custom_minimum_size = Vector2(280, 46)
+		h.add_theme_constant_override("separation", 4)
+		var name_l := UI.label(row[1], 15, Color(0.6, 0.68, 0.8))
+		name_l.custom_minimum_size = Vector2(130, 34)
+		name_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		h.add_child(name_l)
+		var lb := UI.button("<", _cycle_loadout.bind(row[0], -1), 40)
+		lb.custom_minimum_size = Vector2(40, 34)
+		h.add_child(lb)
+		var l := UI.label("", 19, BONE)
+		l.custom_minimum_size = Vector2(170, 34)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		h.add_child(l)
-		h.add_child(UI.button(">", _cycle_loadout.bind(row[0], 1), 60))
+		var rb := UI.button(">", _cycle_loadout.bind(row[0], 1), 40)
+		rb.custom_minimum_size = Vector2(40, 34)
+		h.add_child(rb)
 		col.add_child(h)
 		_armory_labels[row[0]] = l
-		if row[0] == "set":
-			col.add_child(_set_desc)
-	col.add_child(UI.button("Randomise", func():
-		_loadout = {"set": Armory.SET_ORDER[randi() % Armory.SET_ORDER.size()], "paint": randi() % Armory.PAINTS.size(),
-			"trim": randi() % Armory.TRIMS.size(), "visor": randi() % Armory.VISORS.size()}
-		_loadout_changed(), 400))
-	col.add_child(UI.button("Done", func():
+	var btns := HBoxContainer.new()
+	btns.add_child(UI.button("RANDOMISE", func():
+		var l2 := {"body": Armory.BODIES[randi() % 2], "paint": randi() % Armory.PAINTS.size(), "camo": randi() % Armory.CAMOS.size(),
+			"trim": randi() % Armory.TRIMS.size(), "visor": randi() % Armory.VISORS.size(),
+			"gun_paint": randi() % Armory.PAINTS.size(), "gun_camo": randi() % Armory.CAMOS.size()}
+		for slot in Armory.SLOTS:
+			l2[slot] = Armory.SET_ORDER[randi() % Armory.SET_ORDER.size()]
+		_loadout = l2
+		_loadout_changed(), 205))
+	btns.add_child(UI.button("DONE", func():
 		armory_screen.visible = false
-		setup_screen.visible = true, 400))
-	col.add_child(UI.label("Drag the survivor to turn them.", 14, Color(0.5, 0.5, 0.5)))
+		setup_screen.visible = true
+		_rebuild_hero(), 205))
+	outer.add_child(btns)
+	outer.add_child(UI.label("Drag the survivor to turn them.", 13, Color(0.5, 0.55, 0.65)))
 
 
 func _open_armory() -> void:
@@ -626,16 +829,27 @@ func _open_armory() -> void:
 
 
 func _cycle_loadout(key: String, dir: int) -> void:
+	var piece_order: Array = Armory.SET_ORDER + ["none"]
 	match key:
-		"set":
+		"body":
+			_loadout["body"] = "female" if _loadout["body"] == "male" else "male"
+		"set": # a full set: every slot from it
 			var i := Armory.SET_ORDER.find(_loadout["set"])
 			_loadout["set"] = Armory.SET_ORDER[posmod(i + dir, Armory.SET_ORDER.size())]
-		"paint":
-			_loadout["paint"] = posmod(int(_loadout["paint"]) + dir, Armory.PAINTS.size())
+			for slot in Armory.SLOTS:
+				_loadout[slot] = _loadout["set"]
+		"paint", "gun_paint":
+			_loadout[key] = posmod(int(_loadout[key]) + dir, Armory.PAINTS.size())
+		"camo", "gun_camo":
+			_loadout[key] = posmod(int(_loadout[key]) + dir, Armory.CAMOS.size())
 		"trim":
 			_loadout["trim"] = posmod(int(_loadout["trim"]) + dir, Armory.TRIMS.size())
 		"visor":
 			_loadout["visor"] = posmod(int(_loadout["visor"]) + dir, Armory.VISORS.size())
+		_:
+			if key in Armory.SLOTS:
+				var i := piece_order.find(_loadout[key])
+				_loadout[key] = piece_order[posmod(i + dir, piece_order.size())]
 	_loadout_changed()
 
 
@@ -646,9 +860,16 @@ func _loadout_changed() -> void:
 	Net.local_armor = _loadout.duplicate()
 	var s: Dictionary = Armory.SETS[_loadout["set"]]
 	_armory_labels["set"].text = s["name"]
+	_armory_labels["body"].text = String(_loadout["body"]).to_upper()
+	for slot in Armory.SLOTS:
+		var v := String(_loadout[slot])
+		_armory_labels[slot].text = "NONE" if v == "none" else Armory.SETS[v]["name"]
 	_armory_labels["paint"].text = Armory.PAINTS[_loadout["paint"]][0]
+	_armory_labels["camo"].text = Armory.CAMOS[_loadout["camo"]]
 	_armory_labels["trim"].text = Armory.TRIMS[_loadout["trim"]][0]
 	_armory_labels["visor"].text = Armory.VISORS[_loadout["visor"]][0]
+	_armory_labels["gun_paint"].text = "Factory" if int(_loadout["gun_paint"]) == 0 else Armory.PAINTS[_loadout["gun_paint"]][0]
+	_armory_labels["gun_camo"].text = Armory.CAMOS[_loadout["gun_camo"]]
 	_set_desc.text = s["desc"]
 	if _preview_body:
 		_preview_body.queue_free()
@@ -663,5 +884,16 @@ func _loadout_changed() -> void:
 	cfg.merge(Armory.body_config(_loadout), true)
 	body.build(cfg)
 	body.arms_forward = false
+	if body.female:
+		body.scale = Vector3.ONE * 0.95
 	_preview_pivot.add_child(body)
 	_preview_body = body
+	# Their rifle slung across the chest, in the chosen gun finish.
+	var gun := ViewModel.new()
+	gun.display = true
+	gun.gun_skin = Armory.gun_material(_loadout)
+	gun.set_weapon("rifle")
+	body.spine.add_child(gun)
+	gun.position = Vector3(0.05, 0.38, -0.26)
+	gun.rotation = Vector3(0.0, 0.0, 0.9)
+	gun.scale = Vector3.ONE * 1.1

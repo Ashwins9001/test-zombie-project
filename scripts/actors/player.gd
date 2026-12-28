@@ -223,6 +223,8 @@ func _ready() -> void:
 	}
 	cfg.merge(Armory.body_config(armor_loadout), true) # the Armory screen's set and paint
 	body.build(cfg)
+	if body.female:
+		body.scale = Vector3.ONE * 0.95
 	add_child(body)
 
 	flashlight = SpotLight3D.new()
@@ -269,7 +271,9 @@ func _setup_local() -> void:
 	flashlight.position = Vector3(0.25, -0.2, 0.0)
 	body.set_shadow_only(true) # you see your shadow but not your own body
 	view_model = ViewModel.new()
-	view_model.sleeve_mat = Armory.paint_material(int(Armory.sanitize(armor_loadout)["paint"]))
+	var al := Armory.sanitize(armor_loadout)
+	view_model.sleeve_mat = Armory.skin_material(int(al["paint"]), int(al["camo"]))
+	view_model.gun_skin = Armory.gun_material(al)
 	camera.add_child(view_model)
 	_load_loadout()
 	barricade_kits = int(level.chapter.get("barricades", 2))
@@ -1822,6 +1826,7 @@ func _update_tp_gun() -> void:
 		tp_gun.queue_free()
 	tp_gun = ViewModel.new()
 	tp_gun.display = true
+	tp_gun.gun_skin = Armory.gun_material(armor_loadout)
 	tp_gun.set_weapon(weapon_id)
 	body.spine.add_child(tp_gun)
 	tp_gun.position = Vector3(0.1, 0.42, -0.3)

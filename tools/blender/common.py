@@ -194,6 +194,11 @@ def join(objs, name):
         o.select_set(True)
     bpy.context.view_layer.objects.active = objs[0]
     bpy.ops.object.join()
+    # Bake rotation/scale into the mesh: games load the mesh alone.
+    bpy.ops.object.select_all(action="DESELECT")
+    objs[0].select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
     objs[0].name = name
     objs[0].data.name = name
     # Origin back on the world origin (the model's ground point), not on

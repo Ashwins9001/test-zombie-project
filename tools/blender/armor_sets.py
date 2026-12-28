@@ -27,6 +27,7 @@ ARMOR = material("Armor", (0.4, 0.42, 0.45), 0.4, 0.7)
 TRIM = material("Trim", (0.55, 0.12, 0.08), 0.45, 0.4)
 DARK = material("Dark", (0.05, 0.05, 0.055), 0.5, 0.4)
 FANG = material("Fang", (0.75, 0.7, 0.6), 0.5, 0.0)
+HAIR = material("Hair", (0.12, 0.08, 0.05), 0.55, 0.0)
 VISOR = material("Visor", (1.0, 0.75, 0.2), 0.15, 0.0, emit=(1.0, 0.7, 0.2), emit_strength=3.0)
 
 
@@ -153,6 +154,7 @@ def vanguard(col):
     join(p, "vanguard_Helmet")
     v = front_band("Visor", col, (0, 0.11, -0.01), 0.15, (0.95, 0.5, 1.02), VISOR, keep_y=0.05)
     v.name = "vanguard_Visor"
+    join([v], "vanguard_Visor") # bakes the scale into the mesh
     p = [sphere("Pec", col, (0, 0.4, -0.04), 0.22, ARMOR, scale=(1.1, 0.68, 0.72), segs=20),
         box("Abs", col, (0, 0.17, -0.12), (0.28, 0.16, 0.08), DARK, bevel=0.02),
         box("Ab1", col, (0, 0.2, -0.155), (0.22, 0.05, 0.03), ARMOR, bevel=0.01),
@@ -235,11 +237,80 @@ def synchro(col):
     join(p, "synchro_Thigh")
 
 
+# ---------------------------------------------------------------- female cut
+# The female body (Humanoid "female") is narrower in the shoulders and waist,
+# wider at the hips, with a bust: every set gets its own sculpted cuirass
+# (<set>_ChestF) that follows those lines, and long hair (F_Hair) plus a
+# ponytail (F_Ponytail) that comes out of the back of any helmet.
+def bust(col, mat, z=-0.105, y=0.39, r=0.072):
+    return [sphere("Bust", col, (sx * 0.068, y, z), r, mat, scale=(1.0, 0.92, 0.88), segs=18) for sx in (-1, 1)]
+
+
+def female(col):
+    # Ranger: segmented colony-security plate, belted at a narrow waist.
+    p = [sphere("Plate", col, (0, 0.42, -0.04), 0.17, ARMOR, scale=(1.0, 0.62, 0.62), segs=20)] + bust(col, ARMOR)
+    p += [cylinder("Waist", col, (0, 0.12, 0), (0, 0.25, 0), 0.135, 0.15, DARK, verts=20),
+        box("Back", col, (0, 0.34, 0.11), (0.3, 0.36, 0.06), ARMOR, bevel=0.015),
+        cylinder("Collar", col, (0, 0.53, 0), (0, 0.6, 0), 0.115, 0.1, DARK, verts=18),
+        box("Light", col, (0.08, 0.47, -0.135), (0.04, 0.012, 0.012), VISOR)]
+    join(p, "ranger_ChestF")
+    # Wolfplate: a blackened cuirass with a keel down the centre and a
+    # thorned gorget, its bust moulded in iron.
+    p = [sphere("Plate", col, (0, 0.41, -0.035), 0.175, ARMOR, scale=(1.0, 0.66, 0.64), segs=20)] + bust(col, ARMOR, r=0.075)
+    p += [box("Keel", col, (0, 0.27, -0.155), (0.03, 0.3, 0.03), TRIM, bevel=0.006),
+        cylinder("Waist", col, (0, 0.1, 0), (0, 0.24, 0), 0.13, 0.15, ARMOR, verts=20),
+        cylinder("Gorget", col, (0, 0.53, 0), (0, 0.64, 0), 0.13, 0.105, DARK, verts=18),
+        box("Back", col, (0, 0.33, 0.115), (0.32, 0.4, 0.07), ARMOR, bevel=0.015)]
+    for sx in (-1, 1):
+        p.append(cone("Thorn", col, (sx * 0.1, 0.6, -0.04), (sx * 0.16, 0.68, -0.06), 0.015, DARK, verts=6))
+    join(p, "wolf_ChestF")
+    # Vanguard: smooth powered plate, sculpted, with a tall collar.
+    p = [sphere("Pec", col, (0, 0.41, -0.03), 0.18, ARMOR, scale=(1.05, 0.62, 0.66), segs=20)] + bust(col, ARMOR, r=0.078)
+    p += [box("Abs", col, (0, 0.17, -0.1), (0.22, 0.14, 0.06), DARK, bevel=0.02),
+        cylinder("Waist", col, (0, 0.1, 0), (0, 0.22, 0), 0.13, 0.14, ARMOR, verts=20),
+        cylinder("Collar", col, (0, 0.54, 0), (0, 0.64, 0), 0.14, 0.12, ARMOR, verts=20),
+        box("Stripe", col, (0.09, 0.47, -0.19), (0.06, 0.016, 0.016), TRIM, bevel=0.004)]
+    join(p, "vanguard_ChestF")
+    # Shade: the suit is the paint; a collar, seams and nodes that trace the shape.
+    p = [cylinder("Collar", col, (0, 0.54, 0), (0, 0.63, 0), 0.105, 0.095, DARK, verts=20)]
+    p += node("ChestNode", col, (0, 0.33, -0.13), (0, 0.1, -1), 0.022)
+    for sx in (-1, 1):
+        p += node("CollarNode", col, (sx * 0.075, 0.59, -0.075), (sx * 0.6, 0, -1), 0.015)
+        p.append(box("Seam", col, (sx * 0.12, 0.22, -0.1), (0.012, 0.22, 0.01), DARK, rot=(0, 0, sx * -0.3)))
+    p += [cylinder("Belt", col, (0, 0.08, 0), (0, 0.12, 0), 0.14, 0.14, DARK, verts=20)]
+    join(p, "shade_ChestF")
+    # Synchro: a glossy moulded chest plate with the core between.
+    p = [sphere("Plate", col, (0, 0.43, -0.05), 0.16, ARMOR, scale=(1.0, 0.5, 0.6), segs=20)] + bust(col, ARMOR, r=0.07)
+    p += [cylinder("Core", col, (0, 0.33, -0.15), (0, 0.33, -0.165), 0.028, 0.024, VISOR, verts=20),
+        cylinder("CoreRim", col, (0, 0.33, -0.14), (0, 0.33, -0.153), 0.04, 0.038, DARK, verts=20),
+        box("Waist", col, (0, 0.13, -0.1), (0.22, 0.045, 0.04), TRIM, bevel=0.01),
+        cylinder("Collar", col, (0, 0.54, 0), (0, 0.61, 0), 0.1, 0.09, ARMOR, verts=18)]
+    for sx in (-1, 1):
+        p.append(box("Stripe", col, (sx * 0.11, 0.22, -0.11), (0.025, 0.16, 0.015), TRIM, bevel=0.004, rot=(0, 0, sx * 0.25)))
+    join(p, "synchro_ChestF")
+    # Long hair: a cap over the skull with bangs, falling past the shoulders.
+    p = [sphere("Cap", col, (0, 0.15, 0.015), 0.128, HAIR, scale=(0.98, 0.8, 1.06), segs=20),
+        box("Bangs", col, (0, 0.2, -0.1), (0.2, 0.06, 0.04), HAIR, bevel=0.015, rot=(0.3, 0, 0)),
+        box("Fall", col, (0, -0.02, 0.07), (0.22, 0.34, 0.07), HAIR, bevel=0.03)]
+    for sx in (-1, 1):
+        p.append(box("Side", col, (sx * 0.1, 0.03, 0.0), (0.05, 0.26, 0.12), HAIR, bevel=0.02))
+    join(p, "F_Hair")
+    # Ponytail: a tie at the back of the head, then a tapering swing of hair.
+    p = [cylinder("Tie", col, (0, 0.16, 0.135), (0, 0.15, 0.165), 0.03, 0.03, DARK, verts=12)]
+    a = Vector((0, 0.15, 0.16))
+    for d, r0, r1 in (((0, -0.06, 0.05), 0.035, 0.04), ((0, -0.1, 0.03), 0.04, 0.034), ((0, -0.1, 0.0), 0.034, 0.022), ((0, -0.07, -0.02), 0.022, 0.006)):
+        b = a + Vector(d)
+        p.append(cylinder("Tail", col, tuple(a), tuple(b), r0, r1, HAIR, verts=12))
+        a = b
+    join(p, "F_Ponytail")
+
+
 col = fresh_collection("ArmorSets")
 wolf(col)
 vanguard(col)
 shade(col)
 synchro(col)
+female(col)
 if os.environ.get("HARROW_EXPORT", "1") == "1":
     export_glb(col, "armor_sets.glb")
 col.hide_viewport = False

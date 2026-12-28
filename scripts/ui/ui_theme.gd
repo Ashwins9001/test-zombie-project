@@ -1,63 +1,91 @@
 extends RefCounted
-## Shared look for all UI: the Oswald font (SIL Open Font License, see
-## assets/fonts/OFL.txt), dark translucent panels and gritty buttons.
+## Shared look for all UI: Rajdhani for text and Orbitron for titles (both
+## SIL Open Font License, see assets/fonts/OFL-*.txt), void-black panels with
+## chamfered corners and cold cyan edges that light violet on hover.
 
 static var _theme: Theme
+
+
+## Palette: void black, cold cyan lines, violet light. Chamfered corners.
+const CYAN := Color(0.35, 0.95, 1.0)
+const VIOLET := Color(0.55, 0.3, 1.0)
+const INK := Color(0.015, 0.02, 0.04)
+static var _title_font: Font
+
+
+## Orbitron (OFL, assets/fonts/OFL-Orbitron.txt), wide-spaced, for titles.
+static func title_font(spacing: int = 10) -> Font:
+	var base := load("res://assets/fonts/Orbitron.ttf") as FontFile
+	if base == null:
+		return null
+	var fv := FontVariation.new()
+	fv.base_font = base
+	fv.variation_opentype = {"wght": 800}
+	fv.spacing_glyph = spacing
+	return fv
+
+
+static func _chamfer(bg: Color, border: Color, width: int = 1) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(width)
+	sb.corner_radius_top_left = 12
+	sb.corner_radius_bottom_right = 12
+	sb.corner_detail = 1 # straight diagonal cuts, not rounded
+	sb.content_margin_left = 18
+	sb.content_margin_right = 18
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	return sb
 
 
 static func get_theme() -> Theme:
 	if _theme:
 		return _theme
 	var t := Theme.new()
-	var font := load("res://assets/fonts/Oswald.ttf") as FontFile
+	var font := load("res://assets/fonts/Rajdhani-SemiBold.ttf") as FontFile
 	if font:
 		var fv := FontVariation.new()
 		fv.base_font = font
-		fv.variation_opentype = {"wght": 500}
+		fv.spacing_glyph = 1
 		t.default_font = fv
-	t.default_font_size = 20
+	t.default_font_size = 21
 
-	var panel := StyleBoxFlat.new()
-	panel.bg_color = Color(0.03, 0.03, 0.035, 0.82)
-	panel.border_color = Color(0.5, 0.12, 0.08, 0.8)
-	panel.border_width_left = 3
-	panel.content_margin_left = 18
-	panel.content_margin_right = 18
-	panel.content_margin_top = 12
-	panel.content_margin_bottom = 12
+	var panel := _chamfer(Color(INK, 0.84), Color(CYAN, 0.35))
+	panel.content_margin_left = 22
+	panel.content_margin_right = 22
+	panel.content_margin_top = 16
+	panel.content_margin_bottom = 16
 	t.set_stylebox("panel", "PanelContainer", panel)
 
-	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color(0.08, 0.075, 0.07, 0.9)
-	normal.border_color = Color(0.35, 0.3, 0.25, 0.6)
-	normal.set_border_width_all(1)
-	normal.content_margin_left = 16
-	normal.content_margin_right = 16
-	normal.content_margin_top = 8
-	normal.content_margin_bottom = 8
-	var hover: StyleBoxFlat = normal.duplicate()
-	hover.bg_color = Color(0.45, 0.08, 0.05, 0.95)
-	hover.border_color = Color(0.9, 0.3, 0.2, 0.9)
-	var pressed: StyleBoxFlat = hover.duplicate()
-	pressed.bg_color = Color(0.3, 0.05, 0.03, 1.0)
-	var disabled: StyleBoxFlat = normal.duplicate()
-	disabled.bg_color = Color(0.05, 0.05, 0.05, 0.6)
+	var normal := _chamfer(Color(0.03, 0.05, 0.09, 0.78), Color(CYAN, 0.32))
+	var hover := _chamfer(Color(VIOLET.darkened(0.45), 0.9), Color(CYAN, 0.95), 2)
+	hover.shadow_color = Color(CYAN, 0.35)
+	hover.shadow_size = 10
+	var pressed := _chamfer(Color(CYAN.darkened(0.55), 0.95), CYAN, 2)
+	var disabled := _chamfer(Color(0.03, 0.03, 0.05, 0.5), Color(0.3, 0.32, 0.4, 0.3))
 	for kind in ["Button", "OptionButton"]:
 		t.set_stylebox("normal", kind, normal)
 		t.set_stylebox("hover", kind, hover)
 		t.set_stylebox("pressed", kind, pressed)
 		t.set_stylebox("disabled", kind, disabled)
 		t.set_stylebox("focus", kind, StyleBoxEmpty.new())
-		t.set_color("font_color", kind, Color(0.88, 0.85, 0.8))
+		t.set_color("font_color", kind, Color(0.78, 0.9, 0.98))
 		t.set_color("font_hover_color", kind, Color(1, 1, 1))
-		t.set_color("font_disabled_color", kind, Color(0.45, 0.43, 0.4))
-	var edit: StyleBoxFlat = normal.duplicate()
-	edit.bg_color = Color(0.02, 0.02, 0.02, 0.9)
+		t.set_color("font_pressed_color", kind, Color(1, 1, 1))
+		t.set_color("font_disabled_color", kind, Color(0.4, 0.42, 0.5))
+	var edit := _chamfer(Color(0.0, 0.01, 0.02, 0.9), Color(CYAN, 0.25))
 	t.set_stylebox("normal", "LineEdit", edit)
-	t.set_stylebox("focus", "LineEdit", hover)
-	t.set_color("font_color", "Label", Color(0.9, 0.88, 0.84))
-	t.set_color("font_outline_color", "Label", Color(0, 0, 0))
-	t.set_constant("outline_size", "Label", 5)
+	t.set_stylebox("focus", "LineEdit", _chamfer(Color(0.0, 0.01, 0.02, 0.95), CYAN, 2))
+	t.set_color("font_color", "LineEdit", Color(0.85, 0.97, 1.0))
+	t.set_color("caret_color", "LineEdit", CYAN)
+	t.set_color("font_color", "Label", Color(0.86, 0.9, 0.95))
+	t.set_color("font_outline_color", "Label", Color(0, 0, 0.02))
+	t.set_constant("outline_size", "Label", 4)
+	var popup := _chamfer(Color(INK, 0.96), Color(CYAN, 0.4))
+	t.set_stylebox("panel", "PopupMenu", popup)
+	t.set_stylebox("hover", "PopupMenu", _chamfer(Color(VIOLET.darkened(0.4), 0.9), CYAN))
 
 	var bar_bg := StyleBoxFlat.new()
 	bar_bg.bg_color = Color(0, 0, 0, 0.6)

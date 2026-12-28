@@ -80,6 +80,9 @@ var phase := 0.0
 var _t := 0.0
 
 
+var female := false
+var _beard_mi: MeshInstance3D
+
 func build(cfg: Dictionary) -> void:
 	is_zombie = cfg.get("zombie", true)
 	bulk = cfg.get("bulk", 1.0)
@@ -91,11 +94,20 @@ func build(cfg: Dictionary) -> void:
 	var hair: Material = cfg.get("hair", null)
 	var sleeves: Material = shirt if cfg.get("long_sleeves", true) else skin
 
+	female = cfg.get("female", false)
 	hips = _pivot(self, Vector3(0, 0.95, 0))
-	_mesh(hips, _sphere(0.17), Vector3.ZERO, Vector3(1.15 * bulk, 0.75, 0.82 * bulk), pants)
+	# Female: hips wider than the shoulders; male: narrow hips under a broad chest.
+	_mesh(hips, _sphere(0.17), Vector3.ZERO, Vector3(1.26 if female else 1.05, 0.74, 0.86 if female else 0.82 * bulk), pants)
 	spine = _pivot(hips, Vector3(0, 0.08, 0))
-	_mesh(spine, _capsule(0.19, 0.62), Vector3(0, 0.3, 0), Vector3(1.18 * bulk, 1.0, 0.72 * bulk), shirt)
-	_mesh(spine, _sphere(0.2), Vector3(0, 0.47, 0), Vector3(1.28 * bulk, 0.55, 0.74 * bulk), shirt)
+	if female:
+		# A narrow waist flaring to the bust, and the bust itself.
+		_mesh(spine, _capsule(0.15, 0.4), Vector3(0, 0.2, 0), Vector3(0.95, 1.0, 0.72), shirt)
+		_mesh(spine, _sphere(0.18), Vector3(0, 0.44, 0), Vector3(1.05, 0.6, 0.72), shirt)
+		for sx in [-1.0, 1.0]:
+			_mesh(spine, _sphere(0.066), Vector3(sx * 0.066, 0.39, -0.095), Vector3(1.0, 0.92, 0.88), shirt)
+	else:
+		_mesh(spine, _capsule(0.19, 0.62), Vector3(0, 0.3, 0), Vector3(1.18 * bulk, 1.0, 0.72 * bulk), shirt)
+		_mesh(spine, _sphere(0.2), Vector3(0, 0.47, 0), Vector3(1.28 * bulk, 0.55, 0.74 * bulk), shirt)
 	if cfg.get("belly", false):
 		_mesh(spine, _sphere(0.3), Vector3(0, 0.2, -0.12), Vector3(1.1, 1.0, 1.0), skin)
 	neck = _pivot(spine, Vector3(0, 0.6, 0))
@@ -103,13 +115,20 @@ func build(cfg: Dictionary) -> void:
 	head = _pivot(neck, Vector3(0, 0.1, 0))
 	_mesh(head, _sphere(0.115), Vector3(0, 0.1, 0.005), Vector3(0.9, 1.12, 1.0), skin)
 	if not is_zombie: # zombies get a hinged jaw and no nose (see _build_scary_face)
-		_mesh(head, _sphere(0.07), Vector3(0, 0.03, -0.045), Vector3(1.05, 0.75, 1.0), skin) # jaw
+		if female:
+			_mesh(head, _sphere(0.062), Vector3(0, 0.035, -0.045), Vector3(0.9, 0.72, 1.0), skin) # finer jaw
+		else:
+			_mesh(head, _sphere(0.075), Vector3(0, 0.03, -0.045), Vector3(1.2, 0.78, 1.0), skin) # square jaw
+			_beard_mi = _mesh(head, _sphere(0.076), Vector3(0, 0.025, -0.05), Vector3(1.22, 0.72, 1.0), Mat_flat(Color(0.09, 0.07, 0.06), 0.9, 0.0)) # stubble
 		_mesh(head, _sphere(0.022), Vector3(0, 0.09, -0.112), Vector3(0.8, 1.3, 1.0), skin) # nose
 	else:
 		_mesh(head, _sphere(0.02), Vector3(0, 0.085, -0.108), Vector3(1.2, 0.8, 0.5), Mat_flat(Color(0.03, 0.01, 0.01), 0.9, 0.0)) # rotted-away nose
 	_mesh(head, _sphere(0.03), Vector3(-0.105, 0.09, 0.0), Vector3(0.4, 1.0, 0.8), skin) # ears
 	_mesh(head, _sphere(0.03), Vector3(0.105, 0.09, 0.0), Vector3(0.4, 1.0, 0.8), skin)
-	if hair:
+	if hair and female and not kit(ARMOR_SETS).is_empty():
+		_hair_mi = _kit_part(head, kit(ARMOR_SETS), "F_Hair", {"Hair": hair})
+		_kit_part(head, kit(ARMOR_SETS), "F_Ponytail", {"Hair": hair}) # shows even under a helmet
+	elif hair:
 		_hair_mi = _mesh(head, _sphere(0.122), Vector3(0, 0.145, 0.02), Vector3(0.95, 0.72, 1.04), hair)
 	var eye_mat: Material = cfg.get("eyes", null)
 	if eye_mat and is_zombie:
@@ -119,7 +138,7 @@ func build(cfg: Dictionary) -> void:
 		_mesh(head, _sphere(0.016), Vector3(0.038, 0.115, -0.098), Vector3.ONE, eye_mat)
 
 	for side in [-1.0, 1.0]:
-		var sh := _pivot(spine, Vector3(0.235 * side * bulk, 0.49, 0))
+		var sh := _pivot(spine, Vector3((0.19 if female else 0.235 * bulk) * side, 0.49, 0))
 		_mesh(sh, _capsule(0.058, 0.33), Vector3(0, -0.15, 0), Vector3.ONE * lerpf(1.0, bulk, 0.6), shirt)
 		var el := _pivot(sh, Vector3(0, -0.3, 0))
 		_mesh(el, _capsule(0.05, 0.29), Vector3(0, -0.14, 0), Vector3.ONE * lerpf(1.0, bulk, 0.6), sleeves)
@@ -137,7 +156,7 @@ func build(cfg: Dictionary) -> void:
 			r_hand = hand
 
 	for side in [-1.0, 1.0]:
-		var hp := _pivot(hips, Vector3(0.1 * side * bulk, -0.03, 0))
+		var hp := _pivot(hips, Vector3((0.115 if female else 0.1 * bulk) * side, -0.03, 0))
 		_mesh(hp, _capsule(0.085, 0.47), Vector3(0, -0.22, 0), Vector3(bulk, 1.0, bulk), pants)
 		var kn := _pivot(hp, Vector3(0, -0.45, 0))
 		_mesh(kn, _capsule(0.066, 0.45), Vector3(0, -0.21, 0), Vector3.ONE, pants)
@@ -151,7 +170,9 @@ func build(cfg: Dictionary) -> void:
 
 	if is_zombie and cfg.get("kit", true):
 		_apply_zombie_kit(int(cfg.get("rng_seed", 0)))
-	if cfg.has("armor") and String(cfg.get("armor_set", "ranger")) != "ranger" and not kit(ARMOR_SETS).is_empty():
+	if cfg.has("armor_slots") and not kit(ARMOR_SETS).is_empty():
+		_build_armor_slots(cfg["armor_slots"], cfg["armor"], cfg.get("trim", null), cfg.get("visor", null), bool(cfg.get("hide_hair", false)))
+	elif cfg.has("armor") and String(cfg.get("armor_set", "ranger")) != "ranger" and not kit(ARMOR_SETS).is_empty():
 		_build_armor_set(String(cfg["armor_set"]), cfg["armor"], cfg.get("trim", null), cfg.get("visor", null), bool(cfg.get("hide_hair", false)))
 	elif cfg.has("armor"):
 		_build_armor(cfg["armor"], cfg.get("visor", null), pants)
@@ -189,6 +210,65 @@ func _build_armor_set(id: String, armor: Material, trim: Material, visor: Materi
 	_kit_part(l_knee, k, id + "_KneePad", map, Vector3(-1, 1, 1))
 	_kit_part(r_hip, k, id + "_Thigh", map)
 	_kit_part(l_hip, k, id + "_Thigh", map, Vector3(-1, 1, 1))
+
+
+## Armory loadout: each slot takes its piece from its own set (ranger parts
+## come from the original armour kit). The female body wears the sculpted
+## <set>_ChestF cuirass and slimmer shoulder pieces.
+func _build_armor_slots(slots: Dictionary, armor: Material, trim: Material, visor: Material, hide_hair: bool) -> void:
+	var ks := kit(ARMOR_SETS)
+	var kr := kit(ARMOR_KIT)
+	var dark := Mat_flat(Color(0.08, 0.085, 0.09), 0.5, 0.4)
+	var vis: Material = visor if visor else Mat_emissive(Color(0.35, 0.9, 1.0), 3.0)
+	var map := {"Armor": armor, "Trim": trim if trim else armor, "Visor": vis, "Dark": dark}
+	var sh_scale := 0.82 if female else 1.08
+	var helm := String(slots.get("helmet", "none"))
+	if helm == "ranger":
+		_kit_part(head, kr, "Helmet_0", map)
+		_kit_part(head, kr, "Visor_0", map)
+	elif helm != "none":
+		_kit_part(head, ks, helm + "_Helmet", map)
+		_kit_part(head, ks, helm + "_Visor", map)
+	if hide_hair and _hair_mi:
+		_hair_mi.visible = false
+	if hide_hair and _beard_mi:
+		_beard_mi.visible = false
+	var chest := String(slots.get("chest", "none"))
+	if chest != "none":
+		if female:
+			_kit_part(spine, ks, chest + "_ChestF", map)
+		elif chest == "ranger":
+			_kit_part(spine, kr, "Chest_0", map, Vector3(bulk, 1.0, bulk))
+		else:
+			_kit_part(spine, ks, chest + "_Chest", map, Vector3(bulk, 1.0, bulk))
+	var back := String(slots.get("back", "none"))
+	if back == "ranger":
+		_kit_part(spine, kr, "Pack_0", map, Vector3(1.0, 1.0, bulk))
+	elif back != "none":
+		_kit_part(spine, ks, back + "_Pack", map, Vector3(1.0, 1.0, bulk))
+		_kit_part(spine, ks, back + "_Cape", map, Vector3(bulk, 1.0, 1.0))
+	var sho := String(slots.get("shoulders", "none"))
+	if sho != "none":
+		var part := "Pauldron_0" if sho == "ranger" else sho + "_Pauldron"
+		var k2 := kr if sho == "ranger" else ks
+		_kit_part(r_shoulder, k2, part, map, Vector3.ONE * sh_scale)
+		_kit_part(l_shoulder, k2, part, map, Vector3(-sh_scale, sh_scale, sh_scale))
+	var arms := String(slots.get("arms", "none"))
+	if arms != "none":
+		var part := "Gauntlet_0" if arms == "ranger" else arms + "_Gauntlet"
+		var k2 := kr if arms == "ranger" else ks
+		_kit_part(r_elbow, k2, part, map)
+		_kit_part(l_elbow, k2, part, map, Vector3(-1, 1, 1))
+	var legs := String(slots.get("legs", "none"))
+	if legs == "ranger":
+		_kit_part(r_knee, kr, "KneePad_0", map)
+		_kit_part(l_knee, kr, "KneePad_0", map, Vector3(-1, 1, 1))
+		for hp in [l_hip, r_hip]:
+			_mesh(hp, _box(Vector3(0.11, 0.2, 0.06)), Vector3(0, -0.2, -0.08), Vector3.ONE, armor)
+	elif legs != "none":
+		for pair in [[r_knee, r_hip, Vector3.ONE], [l_knee, l_hip, Vector3(-1, 1, 1)]]:
+			_kit_part(pair[0], ks, legs + "_KneePad", map, pair[2])
+			_kit_part(pair[1], ks, legs + "_Thigh", map, pair[2])
 
 
 ## Sci-fi armour kit for survivors: helmet + glowing visor, chest plate,

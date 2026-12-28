@@ -29,6 +29,7 @@ static var _glb := {} # node name -> [Mesh, Transform3D], loaded once
 var display := false
 var weapon_id := ""
 var sleeve_mat: Material
+var gun_skin: Material # Armory gun paint / camo (null = factory finish)
 var gun: Node3D
 var muzzle: Node3D
 var flash: Node3D
@@ -671,7 +672,12 @@ func _build(id: String) -> void:
 			sight_height = 0.15
 			grip = Vector3(0, -0.11, 0.0)
 			fore = Vector3(0, -0.11, -0.3)
-	if _apply_model(id, {"GunMetal": dark_metal, "Polymer": polymer, "Wood": wood, "Steel": steel}):
+	var gmap := {"GunMetal": dark_metal, "Polymer": polymer, "Wood": wood, "Steel": steel}
+	if gun_skin and not id in ["chainsword", "knife", "axe"]:
+		gmap["GunMetal"] = gun_skin
+		gmap["Polymer"] = gun_skin
+		gmap["Olive"] = gun_skin
+	if _apply_model(id, gmap):
 		match id: # sight lines of the modelled guns
 			"pistol":
 				sight_height = 0.04
