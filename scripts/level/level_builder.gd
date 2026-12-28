@@ -25,6 +25,7 @@ const ROOM_DEPTH := 8.0
 const WALL := 0.3
 const STUB_LEN := 24.0
 const CORNER := 14.0
+const STATION_H := 7.5 # station module ceiling height
 
 var rng := RandomNumberGenerator.new()
 var base: Node3D # the navigation region everything is built under
@@ -244,7 +245,7 @@ func _ground() -> void:
 
 
 func _sidewalks(length: float, z0: float) -> void:
-	if style in ["highway", "desert"]: # open roads and sand streets have no kerbs
+	if style in ["highway", "desert", "station", "mars"]: # open roads, sand, decks and regolith have no kerbs
 		return
 	var wet: bool = chapter["rain"]
 	var pave := Mat.surface("concrete_pavement", 2.5, Color(0.75, 0.75, 0.75), 0.6 if wet else 1.0)
@@ -269,6 +270,21 @@ func _street(s: Dictionary) -> void:
 		z_end = -length if finale else -length - 16.0
 	_sidewalks(length + (17.0 if s["first"] else 0.0), 17.0 if s["first"] else 0.0)
 	var sea := float(s.get("sea", 0.0))
+	if style == "station":
+		for side in [-1.0, 1.0]:
+			_buildings(side, z_start, z_end)
+		_station_interior(z_start, z_end)
+		_pickups(length)
+		_spawn_points(length)
+		return
+	if style == "mars":
+		for side in [-1.0, 1.0]:
+			_buildings(side, z_start, z_end)
+		_mars_props(length)
+		_lamps(length)
+		_pickups(length)
+		_spawn_points(length)
+		return
 	if style == "highway":
 		_highway(length, s["first"], s["last"])
 	else:
@@ -284,6 +300,16 @@ func _street(s: Dictionary) -> void:
 
 
 func _buildings(side: float, z_from: float, z_to: float) -> void:
+	if style in ["station", "mars"]:
+		var zz := z_from
+		while zz > z_to + 0.5:
+			var ww := minf(rng.randf_range(6.0, 12.0) if style == "station" else rng.randf_range(11.0, 16.0), zz - z_to)
+			if style == "station":
+				_station_wall(side, zz, ww)
+			else:
+				_mars_plot(side, zz, ww)
+			zz -= ww
+		return
 	var z := z_from
 	while z > z_to + 1.0:
 		var w := rng.randf_range(8.0, 16.0)
@@ -325,6 +351,10 @@ func _facade_mat() -> Material:
 		"glass": # downtown curtain-wall towers
 			var tints := [Color(0.45, 0.6, 0.72), Color(0.55, 0.5, 0.42), Color(0.4, 0.62, 0.6), Color(0.6, 0.64, 0.68)]
 			return Mat.curtain_wall(tints[rng.randi() % tints.size()])
+		"station": # padded white module panels
+			return Mat.surface("plastered_wall_04", 3.0, Color(0.9, 0.9, 0.86))
+		"mars": # rust-red basalt cliffs
+			return Mat.surface("sand_01", 6.0, Color(0.6, 0.32, 0.2).darkened(rng.randf() * 0.2))
 		"desert": # sandstone blocks, some lime-washed in ochre
 			if rng.randf() < 0.7:
 				return Mat.surface("sandstone_brick_wall_01", 3.0, Color(1.0, 0.92, 0.82).darkened(rng.randf() * 0.2))
@@ -354,6 +384,10 @@ func _building_height() -> float:
 			return rng.randf_range(26.0, 62.0)
 		"desert":
 			return rng.randf_range(4.0, 9.0)
+		"station":
+			return STATION_H
+		"mars":
+			return rng.randf_range(7.0, 16.0)
 	return rng.randf_range(7.0, 14.0)
 
 
@@ -420,7 +454,7 @@ func _building(side: float, z_start: float, w: float) -> void:
 		if style == "residential" and h > 9.0 and rng.randf() < 0.4:
 			_fire_escape(side, cz + rng.randf_range(-w * 0.2, w * 0.2), h)
 		# Bloom growth creeping up some walls (glowing fungus).
-		if rng.randf() < 0.3:
+		if rng.randf() < 0.08:
 			_bloom_patch(Vector3(side * (KERB - 0.03), rng.randf_range(0.8, 3.0), cz + rng.randf_range(-w * 0.3, w * 0.3)), side)
 	else:
 		Props.box(root, Vector3(side * (KERB - 0.05), 2.2, cz), Vector3(0.1, 4.4, minf(5.0, w * 0.5)), Mat.surface("corrugated_iron_02", 1.5, Color(0.35, 0.35, 0.33), 0.9, 0.5), false)
@@ -536,7 +570,7 @@ func _beach(side: float, length: float, z_start: float) -> void:
 		var x := side * (KERB + 8.0 + rng.randf_range(0.0, to_sea * 0.5))
 		var zz := rng.randf_range(z1 + 6.0, z0 - 6.0)
 		Props.wreck(root, Vector3(x, 0.0, zz), rng.randf() * TAU, rng.randi_range(1, 2), false)
-	for i in int(seg_len / 14.0):
+	for i in int(seg_len / 40.0):
 		var x := side * (KERB + 5.0 + to_sea - rng.randf_range(1.0, 6.0))
 		var zz := rng.randf_range(z1 + 2.0, z0 - 2.0)
 		Props.bloom(root, Vector3(x, 0.0, zz), rng.randi(), rng.randf() * TAU, rng.randf_range(0.6, 1.4))
@@ -662,6 +696,16 @@ func _intersection(x: Dictionary) -> void:
 		else:
 			_closed_side(d)
 
+	if style == "station":
+		_station_ceiling(Vector3(0, 0, 0), Vector2(width + CORNER, width + CORNER))
+		_station_light(Vector3(0, STATION_H - 0.3, 0))
+		info["spawn_points"].append(_g(-exit_dir * 5.0 + Vector3(0, 0, -6.5)))
+		return
+	if style == "mars":
+		Props.street_lamp(root, Vector3(-exit_dir.x * (hw - 0.8), 0, -(hw - 0.8)), -exit_dir.x, "on")
+		Props.model(root, "mars.glb", "Rover_0", -exit_dir * 4.0 + Vector3(0, 0, -4.0), rng.randf() * TAU, 1.0, Vector3(3.2, 2.2, 4.8))
+		info["spawn_points"].append(_g(-exit_dir * 5.0 + Vector3(0, 0, -6.5)))
+		return
 	if style != "highway":
 		# Zebra crossing, a traffic light that still cycles a single colour.
 		var white := Mat.flat(Color(0.7, 0.7, 0.65), 0.8)
@@ -735,6 +779,18 @@ func _stub(inter_node: Node3D, d: Vector3, kind: String, special: String) -> voi
 	# Dead end: a building across the far end plus a heap of wrecks.
 	var h := _building_height()
 	Props.box(root, Vector3(0, h * 0.5, -STUB_LEN - 6.0), Vector3(width + 8.0, h, 12.0), _facade_mat(), true)
+	if style in ["station", "mars"]:
+		if style == "station":
+			_station_ceiling(Vector3(0, 0, -STUB_LEN * 0.5), Vector2(width + 2.0, STUB_LEN + 1.0))
+			Props.model(root, "station.glb", "Hatch_0", Vector3(0, 0, -STUB_LEN + 0.05), 0.0)
+			_station_light(Vector3(0, STATION_H - 0.3, -STUB_LEN * 0.5))
+		else:
+			Props.model(root, "mars.glb", "Rover_0", Vector3(-3.5, 0, -STUB_LEN + 4.0), 0.4, 1.0, Vector3(3.2, 2.2, 4.8))
+		var loot := Vector3(1.0, 0.0, -STUB_LEN + 4.0)
+		_stub_loot(kind, special, loot)
+		root = prev_root
+		_seg = prev_seg
+		return
 	Props.car(root, Vector3(-3.5, 0, -STUB_LEN + 3.0), 0.4, Color(0.25, 0.2, 0.18), true)
 	Props.trash_pile(root, Vector3(-6.5, 0, -10.0), rng)
 	Props.trash_pile(root, Vector3(6.5, 0, -16.0), rng)
@@ -742,7 +798,13 @@ func _stub(inter_node: Node3D, d: Vector3, kind: String, special: String) -> voi
 		Props.dumpster(root, Vector3(KERB - 1.1, 0, -STUB_LEN + 2.0), PI / 2.0)
 		_bloom_patch(Vector3(-(KERB - 0.03), 1.5, -12.0), -1.0)
 	Props.street_lamp(root, Vector3(half_width - 1.0, 0, -8.0), 1.0, "faulty")
-	var loot_pos := Vector3(1.0, 0.0, -STUB_LEN + 4.0)
+	_stub_loot(kind, special, Vector3(1.0, 0.0, -STUB_LEN + 4.0))
+	root = prev_root
+	_seg = prev_seg
+
+
+## What's waiting at the end of a dead-end stub: a special weapon or supplies.
+func _stub_loot(kind: String, special: String, loot_pos: Vector3) -> void:
 	match kind:
 		"special":
 			var id := special if special != "" else String(Catalog.SPECIAL_WEAPONS[rng.randi() % Catalog.SPECIAL_WEAPONS.size()])
@@ -759,8 +821,6 @@ func _stub(inter_node: Node3D, d: Vector3, kind: String, special: String) -> voi
 	# Something is usually hiding back here.
 	info["scare_points"].append(_g(Vector3(-4.0, 0, -STUB_LEN + 7.0)))
 	info["spawn_points"].append(_g(Vector3(0, 0, -STUB_LEN + 1.5)))
-	root = prev_root
-	_seg = prev_seg
 
 
 ## A weapons case with a special weapon on it. Also used by level.gd when a boss drops one.
@@ -1508,7 +1568,7 @@ func _street_props(length: float) -> void:
 					occ.append([side * (ROAD_HALF + 1.2), z, 0.8])
 			z -= rng.randf_range(12.0, 18.0)
 	# Bloom growths pushing up through the pavement, glowing (every chapter).
-	for i in int(length / 45.0) + 1:
+	for i in int(length / 120.0):
 		var side := -1.0 if rng.randf() < 0.5 else 1.0
 		var x := side * rng.randf_range(ROAD_HALF + 0.5, KERB - 0.6)
 		var z := rng.randf_range(-length + 5.0, -5.0)
@@ -1644,3 +1704,138 @@ func _mm(transforms: Array, mesh: Mesh, mat: Material) -> void:
 	mmi.multimesh = mm
 	mmi.material_override = mat
 	base.add_child(mmi)
+
+
+# ---------------------------------------------------------------- orbital station (Kestrel)
+
+## One wall section of a station module: padded panels from deck to ceiling,
+## a porthole (an actual hole with glass, so you see space) or a rack of
+## drawers and strapped-down cargo, chamfered corners and a yellow handrail.
+func _station_wall(side: float, z_start: float, w: float) -> void:
+	var panel := _facade_mat()
+	var cz := z_start - w * 0.5
+	var x := side * (KERB + 0.3)
+	var H := STATION_H
+	if w > 8.0 and rng.randf() < 0.3:
+		# Observation viewport: most of the wall is window.
+		var y0 := 1.4
+		var y1 := 5.8
+		Props.box(root, Vector3(x, y0 * 0.5, cz), Vector3(0.6, y0, w), panel, true)
+		Props.box(root, Vector3(x, (y1 + H) * 0.5, cz), Vector3(0.6, H - y1, w), panel, true)
+		for e in [z_start - 0.5, z_start - w + 0.5]:
+			Props.box(root, Vector3(x, (y0 + y1) * 0.5, e), Vector3(0.6, y1 - y0, 1.0), panel, true)
+		Props.box(root, Vector3(x, (y0 + y1) * 0.5, cz), Vector3(0.05, y1 - y0, w - 2.0), Mat.glass(), true)
+		var metal := Mat.flat(Color(0.5, 0.52, 0.55), 0.35, 0.85)
+		var mz := z_start - 1.0
+		while mz > z_start - w + 1.0:
+			Props.box(root, Vector3(side * (KERB + 0.0), (y0 + y1) * 0.5, mz), Vector3(0.25, y1 - y0, 0.18), metal, false)
+			mz -= 2.4
+		Props.box(root, Vector3(side * (KERB - 0.6), y0 - 0.1, cz), Vector3(1.2, 0.2, w - 1.0), metal, true) # a ledge to stand on
+	elif w > 4.5 and rng.randf() < 0.55:
+		var wy := 3.4
+		var hs := 0.72 # half the window opening
+		Props.box(root, Vector3(x, (wy - hs) * 0.5, cz), Vector3(0.6, wy - hs, w), panel, true)
+		Props.box(root, Vector3(x, (wy + hs + H) * 0.5, cz), Vector3(0.6, H - wy - hs, w), panel, true)
+		var a := z_start - (cz + hs)
+		Props.box(root, Vector3(x, wy, z_start - a * 0.5), Vector3(0.6, hs * 2.0, a), panel, true)
+		var b := (cz - hs) - (z_start - w)
+		Props.box(root, Vector3(x, wy, z_start - w + b * 0.5), Vector3(0.6, hs * 2.0, b), panel, true)
+		Props.box(root, Vector3(x, wy, cz), Vector3(0.04, hs * 2.0, hs * 2.0), Mat.glass(), true)
+		Props.model(root, "station.glb", "Porthole_0", Vector3(side * (KERB - 0.02), wy, cz), 0.0)
+	else:
+		Props.box(root, Vector3(x, H * 0.5, cz), Vector3(0.6, H, w), panel, true)
+		if w > 3.0:
+			var rz := cz + rng.randf_range(-w * 0.2, w * 0.2)
+			Props.model(root, "station.glb", "Rack_0", Vector3(side * (KERB - 0.25), 0, rz), 0.0 if side > 0.0 else PI)
+			_seg["occupied"].append([side * (KERB - 0.5), rz, 1.6])
+	# Chamfered corners where the walls meet deck and ceiling.
+	for y in [1.1, H - 1.1]:
+		var ch := Props.box(root, Vector3(side * (KERB - 1.0), y, cz), Vector3(0.3, 3.1, w), panel, false)
+		ch.rotation.z = side * (0.785 if y < 2.0 else -0.785)
+	Props.box(root, Vector3(side * (KERB - 0.12), 1.6, cz), Vector3(0.05, 0.05, w), Mat.flat(Color(0.95, 0.75, 0.1), 0.5, 0.2), false)
+
+
+## Ceiling, ring frames every 6 m, light bars, emergency lights and cargo
+## bags drifting in the middle of the module.
+func _station_interior(z_start: float, z_end: float) -> void:
+	_station_ceiling(Vector3(0, 0, (z_start + z_end) * 0.5), Vector2(width + 1.2, z_start - z_end))
+	var z := z_start - 3.0
+	var k := 0
+	while z > z_end + 1.0:
+		Props.model(root, "station.glb", "Frame_0", Vector3(0, 0, z), 0.0)
+		if k % 2 == 0:
+			_station_light(Vector3(0, STATION_H - 0.3, z - 3.0))
+		z -= 6.0
+		k += 1
+	for i in int((z_start - z_end) / 9.0):
+		var bag := Props.model(root, "station.glb", "Bag_0", Vector3(rng.randf_range(-6.0, 6.0), rng.randf_range(2.2, 6.0), rng.randf_range(z_end + 3.0, z_start - 3.0)), rng.randf() * TAU)
+		if bag:
+			bag.rotation = Vector3(rng.randf() * TAU, rng.randf() * TAU, 0)
+			bag.add_to_group("drift")
+
+
+func _station_ceiling(center: Vector3, size: Vector2) -> void:
+	Props.box(root, Vector3(center.x, STATION_H + 0.25, center.z), Vector3(size.x, 0.5, size.y), _facade_mat(), true)
+
+
+## A ceiling light bar with a cold white light under it; one in five is a
+## red emergency lamp instead (the core modules lost main power).
+func _station_light(pos: Vector3) -> void:
+	Props.model(root, "station.glb", "Light_0", pos, 0.0)
+	var l := OmniLight3D.new()
+	var emergency := rng.randf() < 0.22
+	l.light_color = Color(1.0, 0.18, 0.12) if emergency else Color(0.85, 0.92, 1.0)
+	l.light_energy = 2.6 if emergency else 2.0
+	l.omni_range = 13.0
+	l.shadow_enabled = false
+	l.position = pos + Vector3(0, -0.6, 0)
+	root.add_child(l)
+	if emergency:
+		l.add_to_group("flicker")
+
+
+# ---------------------------------------------------------------- Mars (Tharsis Deep)
+
+## One plot beside the path: a pressurised hab on legs, a greenhouse dome, a
+## solar array farm or a rock outcrop, with the basalt cliff wall behind.
+func _mars_plot(side: float, z_start: float, w: float) -> void:
+	var cz := z_start - w * 0.5
+	var h := _building_height()
+	Props.box(root, Vector3(side * (KERB + 16.0), h * 0.5, cz), Vector3(8.0, h, w + 0.5), _facade_mat(), true)
+	var r := rng.randf()
+	if r < 0.35 and w >= 11.5:
+		Props.model(root, "mars.glb", "Hab_0", Vector3(side * (KERB + 4.5), 0, cz), 0.0, 1.0, Vector3(4.2, 4.3, 11.0))
+		info["roof_points"].append(_g(Vector3(side * (KERB + 3.0), 4.4, cz)))
+	elif r < 0.6 and w >= 10.0:
+		Props.model(root, "mars.glb", "Dome_0", Vector3(side * (KERB + 6.0), 0, cz), rng.randf() * TAU, 1.0, Vector3(4.6, 4.6, 0), true)
+		var l := OmniLight3D.new()
+		l.light_color = Color(0.55, 1.0, 0.6) # grow lights still on inside
+		l.light_energy = 1.5
+		l.omni_range = 9.0
+		l.position = Vector3(side * (KERB + 6.0), 2.0, cz)
+		root.add_child(l)
+	elif r < 0.8:
+		for k in 3:
+			Props.model(root, "mars.glb", "Solar_0", Vector3(side * (KERB + 3.0 + k * 3.0), 0, cz + rng.randf_range(-2, 2)), 0.0 if side > 0 else PI, 1.0, Vector3(0.3, 2.4, 0.3), true)
+	else:
+		for k in 3:
+			Props.model(root, "mars.glb", "MarsRock_%d" % k, Vector3(side * (KERB + rng.randf_range(2.0, 8.0)), 0, cz + rng.randf_range(-w * 0.35, w * 0.35)), rng.randf() * TAU, rng.randf_range(1.0, 2.2), Vector3(1.6, 1.0, 1.6), true)
+
+
+## In the path: abandoned rovers, scattered rocks, a comms mast now and then.
+func _mars_props(length: float) -> void:
+	for i in int(chapter.get("cars", 3)):
+		var x := rng.randf_range(-5.0, 5.0)
+		var z := rng.randf_range(-length + 10.0, -10.0)
+		if _is_free(x, z, 3.0):
+			Props.model(root, "mars.glb", "Rover_0", Vector3(x, 0, z), rng.randf() * TAU, 1.0, Vector3(3.2, 2.2, 4.8))
+			_seg["occupied"].append([x, z, 3.0])
+	for i in 6:
+		var x := rng.randf_range(-KERB + 1.0, KERB - 1.0)
+		var z := rng.randf_range(-length + 4.0, -4.0)
+		if _is_free(x, z, 1.2):
+			Props.model(root, "mars.glb", "MarsRock_%d" % (i % 3), Vector3(x, 0, z), rng.randf() * TAU, rng.randf_range(0.3, 0.7), Vector3(0.8, 0.5, 0.8), true)
+			_seg["occupied"].append([x, z, 1.2])
+	if rng.randf() < 0.6:
+		var side := -1.0 if rng.randf() < 0.5 else 1.0
+		Props.model(root, "mars.glb", "Mast_0", Vector3(side * (KERB - 1.0), 0, -length * 0.5), 0.0, 1.0, Vector3(0.4, 9.0, 0.4), true)

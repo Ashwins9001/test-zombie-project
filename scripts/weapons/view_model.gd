@@ -222,7 +222,7 @@ const SWINGS := [
 		[0.72, Vector3(-0.36, -0.32, -0.18), Vector3(-0.95, 1.25, 1.15)],
 		[1.0, Vector3.ZERO, Vector3.ZERO]],
 ]
-const SWING_TIME := [0.5, 0.5, 0.55, 0.7] # seconds per swing
+const SWING_TIME := [0.78, 0.78, 0.85, 1.05] # seconds per swing (heavy, deliberate)
 
 
 ## Quick melee (G): a combat knife combo - a backhand slash, then an

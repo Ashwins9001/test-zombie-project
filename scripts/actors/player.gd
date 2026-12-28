@@ -420,7 +420,14 @@ func _remote_physics(delta: float) -> void:
 
 func _local_physics(delta: float) -> void:
 	if not is_on_floor():
-		velocity.y -= GRAVITY * delta
+		var g: float = level.gravity_scale if level else 1.0
+		velocity.y -= GRAVITY * g * delta
+		if g < 0.3 and not downed and not dead:
+			# Micro-gravity: suit thrusters. Hold jump to rise, crouch to sink.
+			if Input.is_action_pressed("jump"):
+				velocity.y = minf(velocity.y + 9.0 * delta, 2.6)
+			elif Input.is_action_pressed("crouch"):
+				velocity.y = maxf(velocity.y - 9.0 * delta, -4.0)
 	fire_cooldown -= delta
 	shove_cooldown -= delta
 	melee_cooldown -= delta
@@ -431,7 +438,7 @@ func _local_physics(delta: float) -> void:
 	_momentum_t -= delta
 	_sprint_block -= delta
 	adrenaline -= delta
-	shake = move_toward(shake, 0.0, delta * 3.0)
+	shake = move_toward(shake, 0.0, delta * 5.0)
 	gas_time -= delta
 	damage_flash = move_toward(damage_flash, 0.0, delta * 2.0)
 	scare_flash = move_toward(scare_flash, 0.0, delta * 1.5)
@@ -661,8 +668,9 @@ func _local_physics(delta: float) -> void:
 	if sliding:
 		roll = 0.07
 	camera.rotation.z = lerpf(camera.rotation.z, roll, minf(delta * 8.0, 1.0))
-	camera.h_offset = randf_range(-shake, shake) * 0.05
-	camera.v_offset = randf_range(-shake, shake) * 0.05
+	var sk := minf(shake, 2.0) * 0.022 # toned down: a nudge, not an earthquake
+	camera.h_offset = randf_range(-sk, sk)
+	camera.v_offset = randf_range(-sk, sk)
 	_sync_out()
 
 

@@ -99,6 +99,8 @@ var _fire_fx: Node3D
 var _bob_t := 0.0
 var _combo := 0 # berserker flurry counter
 var _fast := false # spawned by a swarm: runs 40% faster
+var floater := false # drifting weightless (zero-g chapters)
+var _float_phase := 0.0
 var _vis_pos := Vector3.ZERO # last drawn position (spots a phaser's blink)
 var lod_far := false # far from the camera: drawn by the level's CrowdLOD MultiMesh instead
 var _lod_t := 0.0
@@ -262,6 +264,14 @@ func _build_body() -> void:
 			cfg["long_sleeves"] = false
 			cfg.erase("hair")
 			growths = 22
+	var astro: bool = level != null and String(level.chapter.get("zombie_kit", "")) == "astro" and not is_boss
+	if astro:
+		# Tharsis crew: what's left of their pressure suits, grimy and torn.
+		var suit_col: Color = [Color(0.85, 0.84, 0.8), Color(0.9, 0.5, 0.2), Color(0.75, 0.76, 0.78)][rng.randi() % 3]
+		cfg["shirt"] = Mat.organic(suit_col, 0.5, blood * 0.7, 0.9, 0.0, 700 + v)
+		cfg["pants"] = cfg["shirt"]
+		cfg["long_sleeves"] = true
+		cfg.erase("hair")
 	cfg["veins"] = Mat.emissive(BLOOM.darkened(0.2), 0.8)
 	cfg["rng_seed"] = look_seed
 	cfg["model"] = "res://assets/models/%s.glb" % zombie_type # drop a Blender export here to replace the placeholder
@@ -274,6 +284,24 @@ func _build_body() -> void:
 	hb.scale = Vector3.ONE * scale_f
 	add_child(hb)
 	body = hb
+	if astro:
+		var k := Humanoid.kit("res://assets/models/astro_kit.glb")
+		var map := {"Suit": cfg["shirt"]}
+		hb._kit_part(hb.head, k, "AstroHelmet_0", map)
+		hb._kit_part(hb.spine, k, "AstroPack_0", map)
+		hb._kit_part(hb.spine, k, "AstroSuit_0", map)
+		hb._kit_part(hb.r_elbow, k, "AstroCuff_0", map)
+		hb._kit_part(hb.l_elbow, k, "AstroCuff_0", map, Vector3(-1, 1, 1))
+		hb._kit_part(hb.r_knee, k, "AstroBoot_0", map)
+		hb._kit_part(hb.l_knee, k, "AstroBoot_0", map, Vector3(-1, 1, 1))
+	# Zero-g (Kestrel Station): some of the infected drift weightless,
+	# tumbling slowly with their arms out. Decided from the look seed, so
+	# every peer agrees without syncing anything.
+	var share := float(level.chapter.get("floaters", 0.0)) if level else 0.0
+	floater = share > 0.0 and not is_boss and zombie_type in ["husk", "stalker", "phaser", "screamer"] and rng.randf() < share
+	if floater:
+		_float_phase = rng.randf() * TAU
+		hb.arms_forward = true
 	if hb.external == null:
 		_add_growths(rng, growths)
 	if zombie_type == "needler":
@@ -464,7 +492,10 @@ func _visual_tick(delta: float) -> void:
 			_seen_hit = hit_tick
 			body.flinch = 0.6
 		body.pose = anim_pose
-		body.animate(delta, anim_speed)
+		body.animate(delta, anim_speed if not floater else 0.0)
+		if floater and state != State.DEAD:
+			var ft := Time.get_ticks_msec() * 0.001 + _float_phase
+			body.rotation = Vector3(sin(ft * 0.6) * 0.35, 0.0, cos(ft * 0.45) * 0.3)
 	# Groans (cosmetic, local only). The moment one starts running at you it
 	# often lets out a shriek first.
 	var running := anim_speed > 3.0
@@ -510,8 +541,15 @@ func _server_tick(delta: float) -> void:
 		anim_speed = 0.0
 		_sync_out()
 		return
-	if not flying and not is_on_floor():
-		velocity.y -= GRAVITY * delta
+	if floater:
+		# Hold a drifting height: high up the module while it closes in,
+		# down at your level once it's on you.
+		var t := Time.get_ticks_msec() * 0.001
+		var near := target != null and is_instance_valid(target) and global_position.distance_to(target.global_position) < 4.0
+		var want := (0.5 if near else 1.6 + 1.3 * sin(t * 0.5 + _float_phase))
+		velocity.y = clampf((want - global_position.y) * 1.6, -2.5, 2.5)
+	elif not flying and not is_on_floor():
+		velocity.y -= GRAVITY * delta * level.gravity_scale
 	attack_cd -= delta
 	proj_cd -= delta
 	special_cd -= delta
@@ -536,7 +574,7 @@ func _server_tick(delta: float) -> void:
 			stagger_t -= delta
 			velocity.x = knockback.x
 			velocity.z = knockback.z
-			if stagger_t <= 0.0 and (is_on_floor() or flying):
+			if stagger_t <= 0.0 and (is_on_floor() or flying or floater):
 				state = State.CHASE
 		State.WINDUP:
 			velocity.x = 0.0

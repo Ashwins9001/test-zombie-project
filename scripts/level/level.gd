@@ -42,6 +42,7 @@ const BarricadeScript = preload("res://scripts/level/barricade.gd")
 const LAYER_WORLD := 1
 
 var chapter: Dictionary
+var gravity_scale := 1.0 # chapter "gravity": 0.22 in orbit, 0.38 on Mars
 var info: Dictionary
 var builder
 var path: Array = []
@@ -275,6 +276,7 @@ func _container(n: String) -> Node3D:
 # ---------------------------------------------------------------- environment
 
 func _build_environment() -> void:
+	gravity_scale = float(chapter.get("gravity", 1.0))
 	daylight = chapter.get("daylight", false)
 	env = Environment.new()
 	var sky_mat := PanoramaSkyMaterial.new()
@@ -325,6 +327,30 @@ func _build_environment() -> void:
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.1 if not daylight else 1.06
 	env.adjustment_saturation = 0.78 if not daylight else 0.95
+	if chapter.get("space", false):
+		# Orbit: black sky (the stars, planet and sun are in the backdrop),
+		# no haze, a hard white sun through the portholes.
+		env.background_mode = Environment.BG_COLOR
+		env.background_color = Color(0.0, 0.0, 0.004)
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		env.ambient_light_energy = 0.9
+		_ambient = 0.9
+		env.fog_density = 0.0015
+		_fog_base = 0.0015
+		env.volumetric_fog_density = 0.002
+		_vfog_base = 0.002
+		env.volumetric_fog_emission = Color.BLACK
+		env.fog_sky_affect = 0.0
+	elif chapter.get("mars", false):
+		# Mars: a butterscotch sky, blue only right around the sun.
+		var ps := ProceduralSkyMaterial.new()
+		ps.sky_top_color = Color(0.42, 0.28, 0.2)
+		ps.sky_horizon_color = Color(0.86, 0.6, 0.42)
+		ps.ground_horizon_color = Color(0.7, 0.45, 0.3)
+		ps.ground_bottom_color = Color(0.3, 0.17, 0.1)
+		ps.sun_angle_max = 8.0
+		ps.energy_multiplier = 1.4
+		env.sky.sky_material = ps
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -688,7 +714,10 @@ func _tick_glimpse(delta: float, cam: Camera3D) -> void:
 
 func _add_ambience() -> void:
 	_add_motes()
-	add_child(Sfx.make_loop_player("wind", -16.0 if chapter.get("style") != "desert" else -9.0))
+	if chapter.get("space", false):
+		add_child(Sfx.make_loop_player("drone", -14.0)) # life support hum, no wind in orbit
+	else:
+		add_child(Sfx.make_loop_player("wind", -16.0 if chapter.get("style") not in ["desert", "mars"] else -9.0))
 	if not daylight:
 		add_child(Sfx.make_loop_player("drone", -20.0))
 		add_child(Sfx.make_loop_player("dread_loop", -21.0))
@@ -836,10 +865,9 @@ func _boss_intro(event_index: int, pos: Vector3) -> void:
 			"look": pos + Vector3.UP * h * 1.1, "time": 2.4},
 	]
 	Sfx.play_3d("boss_roar", pos + Vector3.UP * 2.0, 12.0, 0.0, 200.0)
-	# The title card holds the frame first, so the reveal shots run a little longer.
-	shots[0]["time"] = float(shots[0]["time"]) + 1.8
-	cutscene.play(shots, [[String(stats["name"]).to_upper(), stats.get("desc", "")]], "", "")
-	cutscene.warning_card(String(stats["name"]), Game.chapter_index + 1)
+	# No cutscene: it just arrives. A name on screen and the roar.
+	shots.clear()
+	hud.show_center(String(stats["name"]).to_upper(), 3.0)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -2431,6 +2459,64 @@ func _stat_kill(special: bool, reward: int = 0, headshot: bool = false) -> void:
 	hud.on_kill(reward, headshot, special)
 
 
+## Everyone: a gunship missile left the rail. The pilot hears it go (not
+## positional, so it's loud in the cockpit) and sees a bright streak race out
+## along the aim line ahead of the real missile's smoke.
+@rpc("authority", "call_local", "reliable")
+func missile_away(pilot: int, origin: Vector3, aim: Vector3) -> void:
+	if local_player == null or not is_instance_valid(local_player) or local_player.peer_id != pilot:
+		return
+	Sfx.play_ui("rocket_fire", 2.0, 0.05)
+	Sfx.play_ui("missile", -2.0, 0.08)
+	var streak := MeshInstance3D.new()
+	var cap := CapsuleMesh.new()
+	cap.radius = 0.25
+	cap.height = 6.0
+	streak.mesh = cap
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(4.0, 2.6, 1.2)
+	streak.material_override = m
+	fx_root.add_child(streak)
+	streak.global_position = origin
+	streak.look_at(origin + aim, Vector3.UP if absf(aim.y) < 0.95 else Vector3.RIGHT)
+	streak.rotate_object_local(Vector3.RIGHT, PI / 2.0)
+	var tw := streak.create_tween()
+	tw.tween_property(streak, "global_position", origin + aim * 90.0, 1.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_callback(streak.queue_free)
+
+
+## Everyone: where a gunship missile landed and what it did. The pilot gets a
+## loud impact (not positional), a hit marker, a kill count and a red ring
+## on the ground at the impact point so you can see what you hit from the air.
+@rpc("authority", "call_local", "reliable")
+func _missile_report(pos: Vector3, hits: int, kills: int) -> void:
+	if local_player == null or not is_instance_valid(local_player) or not local_player.piloting:
+		return
+	Sfx.play_ui("explosion", 0.0, 0.05)
+	if hits > 0:
+		hud.show_hit(kills > 0)
+		hud.show_center("MISSILE HIT  -  %d KILLED" % kills if kills > 0 else "MISSILE HIT", 1.6)
+	else:
+		hud.show_center("MISSED", 1.0)
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 9.0
+	tm.outer_radius = 10.0
+	ring.mesh = tm
+	var rm := StandardMaterial3D.new()
+	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rm.albedo_color = Color(1.0, 0.2, 0.1, 0.9) if hits > 0 else Color(1.0, 0.8, 0.3, 0.7)
+	rm.no_depth_test = true
+	ring.material_override = rm
+	fx_root.add_child(ring)
+	ring.global_position = pos + Vector3.UP * 0.3
+	var tw := ring.create_tween()
+	tw.tween_property(rm, "albedo_color:a", 0.0, 2.0)
+	tw.tween_callback(ring.queue_free)
+
+
 ## Everyone: a burst of grey smoke and sparks at a missile rail as it fires.
 @rpc("authority", "call_local", "unreliable")
 func launch_puff(pos: Vector3) -> void:
@@ -2567,12 +2653,19 @@ func server_detonate(kind: String, id: int, pos: Vector3) -> void:
 		elif kind == "missile": # gunship missile: clears a rooftop
 			radius = 10.0
 			top = 1200.0
+		var hits := 0
+		var kills := 0
 		for z in get_tree().get_nodes_in_group("zombies"):
 			if z.is_dead():
 				continue
 			var d: float = z.global_position.distance_to(pos)
 			if d < radius:
 				z.server_damage(lerpf(top, 60.0, d / radius))
+				hits += 1
+				if z.is_dead():
+					kills += 1
+		if kind == "missile":
+			_missile_report.rpc(pos, hits, kills)
 	else:
 		_molotov_zones.append([pos, 8.0, 0.0])
 	report_noise(pos)
@@ -2733,6 +2826,7 @@ func _shockwave_fx(pos: Vector3, radius: float) -> void:
 
 func _process(delta: float) -> void:
 	_tick_lightning(delta)
+	_tick_station(delta)
 	_tick_thermal(delta)
 	_tick_creep(delta)
 	_tick_survivors(delta)
@@ -2812,3 +2906,19 @@ func _update_spectator() -> void:
 	var back: Vector3 = target.global_transform.basis.z * 3.0 + Vector3.UP * 2.2
 	spectate_cam.global_position = spectate_cam.global_position.lerp(target.global_position + back, 0.15)
 	spectate_cam.look_at(target.global_position + Vector3.UP * 1.4)
+
+
+## Kestrel Station: loose cargo drifts and tumbles, emergency lamps stutter.
+var _station_t := 0.0
+func _tick_station(delta: float) -> void:
+	if not chapter.get("space", false):
+		return
+	_station_t += delta
+	for n in get_tree().get_nodes_in_group("drift"):
+		var nd := n as Node3D
+		nd.rotate_object_local(Vector3(0.3, 1.0, 0.2).normalized(), delta * 0.25)
+		nd.position.y += sin(_station_t * 0.7 + nd.position.z) * delta * 0.15
+	for l in get_tree().get_nodes_in_group("flicker"):
+		var light := l as OmniLight3D
+		var on := fmod(_station_t * 1.3 + light.position.z * 0.37, 2.2) < 1.5 or randf() < 0.03
+		light.light_energy = 2.6 if on else 0.15

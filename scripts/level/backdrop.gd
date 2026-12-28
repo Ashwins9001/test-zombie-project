@@ -19,6 +19,10 @@ extends Node3D
 ##   "dunes"    - rolling dunes and flat-topped mesas ringing the desert
 ##   "carrier"  - the crashed evacuation carrier, broken in two on the dunes (Blender model)
 ##   "cathedral"- a gothic cathedral with twin spires and lit windows (Blender model)
+##   "space"    - orbit: a starfield, the planet Tethys below (oceans, cloud bands,
+##                Bloom-teal glow on the night side), the sun and a small moon
+##   "mars"     - the Tharsis horizon: a vast shield volcano, red mesas and
+##                dunes, and Phobos and Deimos in the butterscotch sky
 ##
 ## By day (chapter "daylight") the skyline uses pale concrete and glass
 ## instead of dark towers, and the windows aren't lit.
@@ -70,6 +74,10 @@ func build(chapter: Dictionary, bounds: AABB) -> void:
 				Fx.fire(self, p + Vector3(8, 6, 0), 3.0).scale = Vector3.ONE * 4.0
 			"cathedral":
 				_model("cathedral.glb", p, -a + PI * 0.5, 1.0)
+			"space":
+				_space(chapter, center)
+			"mars":
+				_mars(center, radius, rng)
 
 
 func _process(delta: float) -> void:
@@ -371,3 +379,164 @@ func _dunes(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
 	cyl.height = 1.0
 	cyl.radial_segments = 9
 	_mm(mesas, cyl, stone)
+
+
+# ---------------------------------------------------------------- orbit
+
+const PLANET_SHADER := """
+shader_type spatial;
+render_mode unshaded, cull_back, fog_disabled;
+uniform vec3 sun_dir = vec3(0.6, 0.5, 0.6);
+float h(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+float n3(vec3 p) {
+	vec3 i = floor(p), f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(mix(h(i), h(i + vec3(1,0,0)), f.x), mix(h(i + vec3(0,1,0)), h(i + vec3(1,1,0)), f.x), f.y),
+		mix(mix(h(i + vec3(0,0,1)), h(i + vec3(1,0,1)), f.x), mix(h(i + vec3(0,1,1)), h(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float fbm(vec3 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * n3(p); p *= 2.03; a *= 0.5; } return s; }
+varying vec3 obj_n;
+void vertex() { obj_n = normalize(VERTEX); }
+void fragment() {
+	vec3 n = obj_n;
+	float land = smoothstep(0.52, 0.56, fbm(n * 14.0));
+	vec3 col = mix(vec3(0.02, 0.09, 0.22), vec3(0.28, 0.25, 0.18), land);
+	float cloud = smoothstep(0.55, 0.75, fbm(n * 30.0 + vec3(TIME * 0.002, 0.0, 0.0)) + 0.15 * sin(n.y * 60.0));
+	col = mix(col, vec3(0.95), cloud * 0.85);
+	vec3 wn = normalize((MODEL_MATRIX * vec4(n, 0.0)).xyz);
+	float lit = clamp(dot(wn, normalize(sun_dir)) * 1.2 + 0.1, 0.0, 1.0);
+	float bloom = smoothstep(0.6, 0.66, fbm(n * 40.0 + 3.0)) * land * (1.0 - lit); // the Bloom glows on the night side
+	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	ALBEDO = col * lit + vec3(0.1, 0.9, 0.75) * bloom * 0.6 + vec3(0.35, 0.6, 1.0) * rim * (0.3 + lit);
+}
+"""
+
+
+## Orbit: stars all round, Tethys filling the view below, the sun (a hot
+## disc with a glow, where the level's directional light comes from) and a
+## small grey moon. Placed far outside the station so the portholes frame them.
+func _space(chapter: Dictionary, center: Vector3) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var stars: Array = []
+	for i in 1800:
+		var d := Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)).normalized()
+		var sz := rng.randf_range(0.6, 2.4) * (3.0 if rng.randf() < 0.03 else 1.0)
+		stars.append(Transform3D(Basis().scaled(Vector3.ONE * sz), center + d * 1500.0))
+	var q := QuadMesh.new()
+	q.size = Vector2.ONE
+	var sm := StandardMaterial3D.new()
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	sm.albedo_color = Color(1.4, 1.4, 1.5)
+	sm.disable_fog = true
+	_mm(stars, q, sm)
+	# The sun sits opposite the direction the level's sunlight travels.
+	var light_dir := Basis.from_euler(Vector3(deg_to_rad(-38.0), deg_to_rad(35.0), 0.0)) * Vector3.FORWARD
+	var sun_pos := center - light_dir * 1400.0
+	var sun := MeshInstance3D.new()
+	var ss := SphereMesh.new()
+	ss.radius = 38.0
+	ss.height = 76.0
+	sun.mesh = ss
+	var sun_m := StandardMaterial3D.new()
+	sun_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sun_m.albedo_color = Color(4.0, 3.7, 3.2)
+	sun_m.disable_fog = true
+	sun.material_override = sun_m
+	add_child(sun)
+	sun.global_position = sun_pos
+	var glow := MeshInstance3D.new()
+	var gq := QuadMesh.new()
+	gq.size = Vector2(420, 420)
+	glow.mesh = gq
+	var gm := StandardMaterial3D.new()
+	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	gm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	gm.albedo_texture = Mat.radial_texture(1.0)
+	gm.albedo_color = Color(1.0, 0.85, 0.6, 0.8)
+	gm.disable_fog = true
+	glow.material_override = gm
+	add_child(glow)
+	glow.global_position = sun_pos
+	# Tethys: a huge sphere below and to one side, lit from the sun.
+	var planet := MeshInstance3D.new()
+	var ps := SphereMesh.new()
+	ps.radius = 6000.0
+	ps.height = 12000.0
+	ps.radial_segments = 160
+	ps.rings = 80
+	planet.mesh = ps
+	var pm := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = PLANET_SHADER
+	pm.shader = sh
+	pm.set_shader_parameter("sun_dir", -light_dir)
+	planet.material_override = pm
+	add_child(planet)
+	planet.global_position = center + Vector3(0.0, -6150.0, 0.0) # 150 m below the deck: the horizon dips ~13 degrees all round
+	_spin.append([planet, 0.0015])
+	var moon := MeshInstance3D.new()
+	var ms := SphereMesh.new()
+	ms.radius = 30.0
+	ms.height = 60.0
+	moon.mesh = ms
+	moon.material_override = Mat.flat(Color(0.55, 0.53, 0.5), 0.95, 0.0)
+	add_child(moon)
+	moon.global_position = center + Vector3(700.0, 260.0, 600.0)
+
+
+# ---------------------------------------------------------------- Mars
+
+func _mars(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
+	var sand := Mat.surface("sand_01", 30.0, Color(0.78, 0.42, 0.26))
+	var rock := Mat.surface("sand_01", 20.0, Color(0.5, 0.26, 0.16))
+	var dunes: Array = []
+	for i in 40:
+		var a := TAU * i / 40.0 + rng.randf_range(-0.05, 0.05)
+		var d := radius + rng.randf_range(15.0, 90.0)
+		var w := rng.randf_range(40.0, 90.0)
+		dunes.append(Transform3D(Basis(Vector3.UP, -a).scaled(Vector3(w, rng.randf_range(6.0, 18.0), w * 0.5)), center + Vector3(cos(a) * d, -3.0, sin(a) * d)))
+	var sph := SphereMesh.new()
+	sph.radial_segments = 24
+	sph.rings = 10
+	_mm(dunes, sph, sand)
+	var mesas: Array = []
+	for i in 10:
+		var a := rng.randf() * TAU
+		var d := radius + rng.randf_range(160.0, 320.0)
+		var w := rng.randf_range(50.0, 120.0)
+		var hh := rng.randf_range(25.0, 60.0)
+		mesas.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(w, hh, w * 0.7)), center + Vector3(cos(a) * d, hh * 0.5 - 1.0, sin(a) * d)))
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.38
+	cyl.bottom_radius = 0.5
+	cyl.height = 1.0
+	cyl.radial_segments = 9
+	_mm(mesas, cyl, rock)
+	# A shield volcano so wide it fills a quarter of the horizon.
+	var volcano := MeshInstance3D.new()
+	var vc := CylinderMesh.new()
+	vc.top_radius = 120.0
+	vc.bottom_radius = 900.0
+	vc.height = 220.0
+	vc.radial_segments = 48
+	volcano.mesh = vc
+	volcano.material_override = rock
+	add_child(volcano)
+	volcano.global_position = center + Vector3(-1100.0, 90.0, -900.0)
+	# Phobos (lumpy, close) and Deimos (a bright dot).
+	for m in [[Vector3(400, 520, -700), 28.0], [Vector3(-600, 700, 500), 9.0]]:
+		var mi := MeshInstance3D.new()
+		var s2 := SphereMesh.new()
+		s2.radius = m[1]
+		s2.height = m[1] * 1.6
+		mi.mesh = s2
+		var mm := StandardMaterial3D.new()
+		mm.albedo_color = Color(0.45, 0.4, 0.36)
+		mm.disable_fog = true
+		mi.material_override = mm
+		add_child(mi)
+		mi.global_position = center + (m[0] as Vector3)

@@ -718,6 +718,7 @@ func _launch_missile(aim: Vector3) -> void:
 	level.request_throw("missile", origin, aim * MISSILE_SPEED + _vel)
 	level.play_sound_at.rpc("missile", origin, 6.0)
 	level.launch_puff.rpc(origin)
+	level.missile_away.rpc(pilot_id, origin, aim)
 
 
 ## Everyone: the pilot changed (pilot_id replicated). The local player starts
