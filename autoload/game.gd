@@ -53,6 +53,8 @@ var _snapshot := {} # money/loadout at chapter start, restored if the team wipes
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_title("Dark Matter")
 	_parse_args()
 	_setup_input()
 	load_settings()

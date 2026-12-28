@@ -268,6 +268,13 @@ func _load_files() -> void:
 				found[sound] = []
 			found[sound].append(stream)
 	for sound in found:
+		if sound.ends_with("_loop") or sound.ends_with("_idle"):
+			for st in found[sound]:
+				var wav := st as AudioStreamWAV
+				if wav:
+					wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+					wav.loop_begin = 0
+					wav.loop_end = int(wav.get_length() * wav.mix_rate)
 		streams[sound] = found[sound]
 
 

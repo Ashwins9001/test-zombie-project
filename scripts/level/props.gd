@@ -69,7 +69,18 @@ static func cylinder(parent: Node3D, pos: Vector3, radius: float, height: float,
 
 
 ## An abandoned car. Front faces -Z before rotation.
-static func car(parent: Node3D, pos: Vector3, rot_y: float, color: Color, burned: bool) -> Node3D:
+##
+## The Blender cars (tools/blender/cars.py -> cars.glb) get stepped collision:
+## a low body box (top 0.78 m, which a jump clears) and a cabin box on top, so
+## you can jump onto the hood or trunk and up onto the roof. Intact cars join
+## the "cars" group: shoot one enough and it starts burning, then explodes
+## (level.gd: damage_car / _car_boom). Burned cars are already spent.
+static func car(parent: Node3D, pos: Vector3, rot_y: float, color: Color, burned: bool, variant: int = -1) -> Node3D:
+	if variant < 0:
+		variant = absi(int(pos.x * 7.0) + int(pos.z * 13.0)) % 3
+	var mesh := model_mesh("cars.glb", "Car_%d" % variant)
+	if mesh:
+		return _model_car(parent, pos, rot_y, color, burned, variant, mesh)
 	var root := box(parent, pos + Vector3(0, 0.75, 0), Vector3(1.8, 1.5, 4.3), null, true, rot_y)
 	root.get_child(1).queue_free() # we build our own visuals below instead of one box
 	var paint: Material = Mat.surface("rusty_metal_02", 1.5, Color(0.25, 0.22, 0.2), 0.8, 0.6) if burned else Mat.paint(color)
@@ -97,6 +108,64 @@ static func car(parent: Node3D, pos: Vector3, rot_y: float, color: Color, burned
 	if burned:
 		Fx.fire(v, root.global_position + Vector3(0, 0.9, -0.6).rotated(Vector3.UP, rot_y), 0.7)
 	return root
+
+
+static func _model_car(parent: Node3D, pos: Vector3, rot_y: float, color: Color, burned: bool, variant: int, mesh: Mesh) -> Node3D:
+	var body := StaticBody3D.new()
+	body.collision_layer = LAYER_WORLD
+	body.collision_mask = 0
+	body.position = pos
+	body.rotation.y = rot_y
+	var tall := 0.1 if variant == 2 else 0.0 # the pickup sits higher
+	for c in [[Vector3(1.8, 0.78 + tall, 4.3), Vector3(0, (0.78 + tall) * 0.5, 0.0)],
+			[Vector3(1.55, 0.67, 2.0 if variant != 2 else 1.2), Vector3(0, 0.78 + tall + 0.335, 0.25 if variant != 2 else -0.3)]]:
+		var cs := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = c[0]
+		cs.shape = shape
+		cs.position = c[1]
+		body.add_child(cs)
+	var vis := Node3D.new()
+	vis.name = "Visual"
+	body.add_child(vis)
+	var mi := MeshInstance3D.new()
+	mi.name = "Body"
+	mi.mesh = mesh
+	vis.add_child(mi)
+	var hood_mesh := model_mesh("cars.glb", "Car_%d_Hood" % variant)
+	if hood_mesh:
+		var hood := MeshInstance3D.new()
+		hood.name = "Hood"
+		hood.mesh = hood_mesh
+		vis.add_child(hood)
+		hood.position = _model_offsets.get("Car_%d_Hood" % variant, Vector3.ZERO)
+	body.set_meta("paint", color)
+	parent.add_child(body)
+	paint_car(body, burned)
+	if burned:
+		Fx.fire(vis, body.global_position + Vector3(0, 0.9, -0.6).rotated(Vector3.UP, rot_y), 0.7)
+	else:
+		body.add_to_group("cars")
+	return body
+
+
+## Colour a modelled car: its own paint, or charred and blackened once burned.
+static func paint_car(body: Node3D, burned: bool) -> void:
+	var map := {}
+	if burned:
+		map = {"Paint": Mat.surface("rusty_metal_02", 1.5, Color(0.22, 0.19, 0.17), 0.85, 0.6),
+			"Glass": Mat.flat(Color(0.02, 0.02, 0.02), 0.9), "Lamp": Mat.flat(Color(0.05, 0.05, 0.05), 0.8),
+			"Tail": Mat.flat(Color(0.06, 0.03, 0.03), 0.8), "Chrome": Mat.flat(Color(0.12, 0.11, 0.1), 0.8, 0.5),
+			"Rubber": Mat.flat(Color(0.02, 0.02, 0.02), 1.0)}
+	else:
+		map = {"Paint": Mat.paint(body.get_meta("paint", Color(0.4, 0.4, 0.42))), "Glass": Mat.glass()}
+	for n in ["Visual/Body", "Visual/Hood"]:
+		var mi := body.get_node_or_null(n) as MeshInstance3D
+		if mi == null:
+			continue
+		for i in mi.mesh.get_surface_count():
+			var m := mi.mesh.surface_get_material(i)
+			mi.set_surface_override_material(i, map.get(m.resource_name, null) if m else null)
 
 
 static func dumpster(parent: Node3D, pos: Vector3, rot_y: float) -> void:
@@ -279,6 +348,7 @@ static var _model_meshes := {} # file -> {variant: Mesh}
 
 
 ## The mesh of one variant in a props glb, or null if the file is missing.
+static var _model_offsets := {}
 static func model_mesh(file: String, variant: String) -> Mesh:
 	if not _model_meshes.has(file):
 		var d := {}
@@ -287,6 +357,7 @@ static func model_mesh(file: String, variant: String) -> Mesh:
 			var inst: Node = (load(path) as PackedScene).instantiate()
 			for mi in inst.find_children("*", "MeshInstance3D", true, false):
 				d[String(mi.name)] = (mi as MeshInstance3D).mesh
+				_model_offsets[String(mi.name)] = (mi as Node3D).position # pivots, e.g. a car hood's hinge
 			inst.free()
 		_model_meshes[file] = d
 	return _model_meshes[file].get(variant, null)

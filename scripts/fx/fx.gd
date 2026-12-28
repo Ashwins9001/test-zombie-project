@@ -93,6 +93,66 @@ static func blood(parent: Node, pos: Vector3, dir: Vector3) -> void:
 	p.scale_amount_max = 1.8
 
 
+## A chainsaw / greatsword hit: a heavy spray of blood, flesh chunks that
+## tumble and fall, and a splat on the ground.
+static func gore(parent: Node, pos: Vector3, dir: Vector3) -> void:
+	_init_mats()
+	var p := _particles(parent, pos, 40, 0.9, _blood_mat, 0.09)
+	p.direction = dir
+	p.spread = 55.0
+	p.initial_velocity_min = 3.0
+	p.initial_velocity_max = 8.0
+	p.gravity = Vector3(0, -12.0, 0)
+	var c := CPUParticles3D.new()
+	c.one_shot = true
+	c.explosiveness = 0.95
+	c.amount = 10
+	c.lifetime = 1.4
+	c.local_coords = false
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.07, 0.05, 0.06)
+	bm.material = Mat.flat(Color(0.25, 0.02, 0.02), 0.3, 0.0)
+	c.mesh = bm
+	c.direction = dir + Vector3.UP * 0.6
+	c.spread = 50.0
+	c.initial_velocity_min = 2.5
+	c.initial_velocity_max = 6.0
+	c.angular_velocity_min = -600.0
+	c.angular_velocity_max = 600.0
+	c.gravity = Vector3(0, -14.0, 0)
+	parent.add_child(c)
+	c.global_position = pos
+	c.emitting = true
+	c.finished.connect(c.queue_free)
+	if randf() < 0.5:
+		blood_decal(parent, Vector3(pos.x, 0.02, pos.z) + Vector3(dir.x, 0, dir.z) * 0.8, randf_range(0.8, 1.6))
+
+
+## Blood pumping out of a wound (a severed neck) for a couple of seconds.
+## Attached to `node`, so it follows the falling body.
+static func blood_fountain(node: Node3D, duration: float = 2.0) -> void:
+	_init_mats()
+	var p := CPUParticles3D.new()
+	p.amount = 60
+	p.lifetime = 0.8
+	p.local_coords = false
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.08, 0.08)
+	quad.material = _blood_mat
+	p.mesh = quad
+	p.direction = Vector3.UP
+	p.spread = 22.0
+	p.initial_velocity_min = 2.0
+	p.initial_velocity_max = 4.5
+	p.gravity = Vector3(0, -10.0, 0)
+	node.add_child(p)
+	p.emitting = true
+	node.get_tree().create_timer(duration).timeout.connect(func():
+		if is_instance_valid(p):
+			p.emitting = false
+			node.get_tree().create_timer(1.0).timeout.connect(p.queue_free))
+
+
 ## Sparks and dust where a bullet hits a wall.
 static func impact(parent: Node, pos: Vector3, normal: Vector3) -> void:
 	_init_mats()

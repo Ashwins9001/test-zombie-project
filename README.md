@@ -1,4 +1,4 @@
-# Harrow Bay
+# Dark Matter
 
 A gritty sci-fi co-op shooter made with [Godot 4.8](https://godotengine.org/) and GDScript. Up to four players fight through a quarantined colony city, its sunlit beach district and the desert beyond across eight story chapters. Between chapters you buy weapons and supplies.
 

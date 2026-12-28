@@ -12,6 +12,7 @@ const Crosshair = preload("res://scripts/ui/crosshair.gd")
 const SettingsPanel = preload("res://scripts/ui/settings_panel.gd")
 const HeliHud = preload("res://scripts/ui/heli_hud.gd")
 const Waymarker = preload("res://scripts/ui/waymarker.gd")
+const Mat = preload("res://scripts/fx/materials.gd")
 
 var level = null
 
@@ -275,6 +276,26 @@ func show_line(speaker: String, text: String) -> void:
 
 func show_hit(headshot: bool) -> void:
 	crosshair.show_hit(headshot)
+
+
+## Blood thrown onto your visor (chainsword kills): a few dark red blots that
+## run down a little and fade. strength 0..1.
+func blood_splat(strength: float) -> void:
+	var vs := get_viewport().get_visible_rect().size
+	for i in int(2 + strength * 6):
+		var blot := TextureRect.new()
+		blot.texture = Mat.radial_texture(0.35)
+		blot.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		var sz := randf_range(60.0, 220.0) * (0.6 + strength)
+		blot.size = Vector2(sz, sz * randf_range(0.7, 1.3))
+		blot.position = Vector2(randf_range(0.0, vs.x - sz), randf_range(0.0, vs.y - sz))
+		blot.modulate = Color(0.35, 0.0, 0.0, randf_range(0.55, 0.85))
+		blot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hud_root.add_child(blot)
+		var tw := blot.create_tween()
+		tw.tween_property(blot, "position:y", blot.position.y + randf_range(20.0, 80.0), 2.2)
+		tw.parallel().tween_property(blot, "modulate:a", 0.0, 2.2).set_delay(0.6)
+		tw.tween_callback(blot.queue_free)
 
 
 ## A kill: floating "+points" text and the combo counter.

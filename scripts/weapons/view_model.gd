@@ -60,6 +60,10 @@ var _ads := 0.0
 var _charge := 0.0
 var _sawing := false
 var _swing := 0.0
+var _grinding := false # chain biting into something: violent shake, pushed in
+var _gore := 0.0 # 0..1 how much blood is on the blade
+var _gore_mats: Array = [] # [material, clean colour] that blood darkens
+var _hitstop := 0.0 # a heavy hit freezes the swing for a moment
 
 # Modelled moving parts and the keyframed animations that drive them
 var parts := {} # part name ("slide", "mag", ...) -> MeshInstance3D
@@ -106,6 +110,8 @@ func set_weapon(id: String) -> void:
 	flame_particles = null
 	parts = {}
 	_rest = {}
+	_gore_mats = []
+	_gore = 0.0
 	_lh = null
 	_held = {}
 	_spent = false
@@ -200,6 +206,27 @@ func set_sawing(on: bool) -> void:
 	_sawing = on
 
 
+func set_grinding(on: bool) -> void:
+	_grinding = on
+
+
+## Blood on the blade (chainsword): builds up with every hit, dries off slowly.
+func add_gore(amount: float) -> void:
+	_gore = minf(1.0, _gore + amount)
+	_apply_gore()
+
+
+func hitstop(seconds: float) -> void:
+	_hitstop = seconds
+
+
+func _apply_gore() -> void:
+	for e in _gore_mats:
+		var m: StandardMaterial3D = e[0]
+		m.albedo_color = (e[1] as Color).lerp(Color(0.28, 0.015, 0.01), _gore * 0.85)
+		m.roughness = lerpf(0.4, 0.12, _gore) # wet
+
+
 func set_flame(on: bool) -> void:
 	if flame_particles:
 		flame_particles.emitting = on
@@ -219,7 +246,14 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 		return
 	_kick = move_toward(_kick, 0.0, delta * 7.0)
 	_shove = move_toward(_shove, 0.0, delta * 3.5)
-	_swing = move_toward(_swing, 0.0, delta * 3.2)
+	if _hitstop > 0.0:
+		_hitstop -= delta # the blade sticks in for a beat
+	else:
+		_swing = move_toward(_swing, 0.0, delta * 3.2)
+	if _gore > 0.0 and not _gore_mats.is_empty():
+		_gore = maxf(0.0, _gore - delta * 0.008)
+		if Engine.get_process_frames() % 30 == 0:
+			_apply_gore()
 	_melee = move_toward(_melee, 0.0, delta / 0.42)
 	_blowback = move_toward(_blowback, 0.0, delta * 14.0)
 	_switch = move_toward(_switch, 0.0, delta * 3.0)
@@ -320,7 +354,8 @@ func _animate_specials(delta: float) -> void:
 			_chain["offset"] = fmod(float(_chain["offset"]) + spd * delta, float(_chain["length"]))
 			_place_chain()
 		if _sawing:
-			gun.position = Vector3(randf_range(-0.003, 0.003), randf_range(-0.003, 0.003), 0)
+			var j := 0.014 if _grinding else 0.003
+			gun.position = Vector3(randf_range(-j, j), randf_range(-j, j), -0.05 if _grinding else 0.0)
 		else:
 			gun.position = Vector3.ZERO
 
@@ -458,7 +493,8 @@ func _build(id: String) -> void:
 		"chainsword":
 			# Two-handed greatsword: a long toothed bar with a chain running round it.
 			length = 1.25
-			var bar := Mat.flat(Color(0.35, 0.36, 0.38), 0.3, 1.0)
+			var bar: StandardMaterial3D = Mat.flat(Color(0.35, 0.36, 0.38), 0.3, 1.0).duplicate()
+			_gore_mats.append([bar, bar.albedo_color])
 			var trim := Mat.surface("rusty_metal_02", 0.6, Color(0.6, 0.45, 0.15), 0.5, 0.8)
 			var red := Mat.flat(Color(0.35, 0.03, 0.02), 0.5, 0.2)
 			_part(Vector3(0.025, 0.13, 1.0), Vector3(0, 0.03, -0.62), bar) # blade body
@@ -562,8 +598,10 @@ func _build_chain(z0: float, z1: float, y0: float, y1: float, count: int) -> voi
 	var straight := absf(z1 - z0)
 	_chain = {"node": node, "teeth": [], "z0": z0, "z1": z1, "y0": y0, "y1": y1, "r": r,
 		"straight": straight, "length": 2.0 * straight + TAU * r, "offset": 0.0}
-	var dark := Mat.flat(Color(0.2, 0.2, 0.22), 0.35, 0.9)
-	var bright := Mat.flat(Color(0.6, 0.6, 0.62), 0.25, 1.0)
+	var dark: StandardMaterial3D = Mat.flat(Color(0.2, 0.2, 0.22), 0.35, 0.9).duplicate()
+	var bright: StandardMaterial3D = Mat.flat(Color(0.6, 0.6, 0.62), 0.25, 1.0).duplicate()
+	_gore_mats.append([dark, dark.albedo_color])
+	_gore_mats.append([bright, bright.albedo_color])
 	var body_node := gun
 	gun = node # _part() builds into `gun`
 	for i in count:

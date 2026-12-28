@@ -1,4 +1,4 @@
-"""Offline sound design for Harrow Bay -> assets/sfx/<name>_<n>.wav
+"""Offline sound design for Dark Matter -> assets/sfx/<name>_<n>.wav
 
 Everything here is synthesised from maths (noise, oscillators, filters and a
 generated impulse response), so the results are ours and free to use. The
@@ -205,6 +205,11 @@ def gunshot(p, seed):
     blast = sweep_bp(burst, p["blast_f0"], p["blast_f1"], p["blast_rate"], q=0.55) * 3.0
     blast += hp(burst, 2500) * p["air"] # high "pssh" of gas
     buf += blast
+    # Transient: a few ms of full-scale broadband noise - the "snap" that
+    # makes a shot hit hard - and the chest punch: 120-600 Hz noise body.
+    T = int(0.006 * SR)
+    buf[:T] += noise(T) * np.linspace(1.6, 0.2, T) * p.get("snap", 1.0)
+    buf += bp(noise(n), 120, 600) * env_ad(n, 0.0008, p.get("body_decay", 30)) * p.get("body", 2.0)
     # Boom: a damped falling sine plus its octave.
     f = p["boom_hz"] * (0.45 + 0.55 * np.exp(-t * 18))
     ph = 2 * np.pi * np.cumsum(f) / SR
@@ -223,36 +228,44 @@ def gunshot(p, seed):
     buf = np.tanh(buf / (np.max(np.abs(buf)) + 1e-9) * p["drive"])
     ir = urban_ir(p["tail"], p["size"], seed=seed + 11)
     out = space(buf, ir, p["wet"])
-    return finish(out)
+    # Final glue: a fast compressor (gain follows a smoothed envelope) so the
+    # first 100 ms stay loud and dense instead of a single spike.
+    env = np.maximum(signal.lfilter([1 - 0.995], [1, -0.995], np.abs(out)), 1e-4)
+    gain = np.minimum(1.0, (0.18 / env) ** 0.45)
+    hot = np.tanh(out * gain * 3.0)
+    tt = np.arange(len(out)) / SR
+    m = np.clip((0.26 - tt) / 0.14, 0, 1) # only the attack is squeezed; the echo decays naturally
+    out = hot * m + out * (1 - m) * 0.8
+    return finish(out, peak=0.98)
 
 
 BOLT = [(2300, 60, 1.0), (3700, 80, 0.7), (5200, 120, 0.5), (8100, 200, 0.3)]
 SLIDE = [(2900, 90, 1.0), (4600, 140, 0.6), (6900, 220, 0.35)]
 GUNS = {
-    # 9 mm handgun: sharp, bright, short, the slide clacks back.
-    "shot_pistol": dict(dur=0.25, blast_decay=55, blast_f0=6500, blast_f1=900, blast_rate=60, air=0.5,
-        boom_hz=120, boom_decay=40, boom=0.7, crack=0.0, mech=[(0.018, SLIDE, 0.25)],
-        tail=1.1, size=0.8, wet=0.55, drive=2.2, variants=4),
-    # .44 magnum: much bigger blast and boom, long roll-off.
-    "shot_magnum": dict(dur=0.4, blast_decay=28, blast_f0=5200, blast_f1=380, blast_rate=30, air=0.7,
-        boom_hz=85, boom_decay=16, boom=1.3, crack=0.6, mech=[],
-        tail=1.8, size=1.15, wet=0.65, drive=2.8, variants=3),
-    # PDW: light and snappy so it reads in fast bursts.
-    "shot_smg": dict(dur=0.16, blast_decay=80, blast_f0=6000, blast_f1=1200, blast_rate=80, air=0.45,
-        boom_hz=130, boom_decay=55, boom=0.5, crack=0.0, mech=[(0.012, BOLT, 0.15)],
-        tail=0.8, size=0.7, wet=0.45, drive=2.0, variants=5),
-    # Carbine: supersonic crack, mid boom, bolt carrier clank.
-    "shot_rifle": dict(dur=0.3, blast_decay=42, blast_f0=7000, blast_f1=650, blast_rate=45, air=0.6,
-        boom_hz=100, boom_decay=26, boom=0.9, crack=0.9, mech=[(0.025, BOLT, 0.18)],
-        tail=1.4, size=1.0, wet=0.55, drive=2.5, variants=5),
-    # 12 gauge: a huge low thump, no crack, long rolling echo.
-    "shot_shotgun": dict(dur=0.55, blast_decay=18, blast_f0=3800, blast_f1=180, blast_rate=20, air=0.8,
-        boom_hz=62, boom_decay=11, boom=1.8, crack=0.0, mech=[],
-        tail=2.2, size=1.3, wet=0.7, drive=3.0, variants=3),
+    # 9 mm handgun: sharp and bright, the slide clacks back.
+    "shot_pistol": dict(dur=0.32, blast_decay=34, blast_f0=6500, blast_f1=800, blast_rate=40, air=0.6,
+        boom_hz=120, boom_decay=26, boom=1.0, body=1.8, body_decay=32, crack=0.3, mech=[(0.02, SLIDE, 0.3)],
+        tail=1.2, size=0.85, wet=0.5, drive=4.5, variants=4),
+    # .44 magnum: a huge blast and boom, long roll-off.
+    "shot_magnum": dict(dur=0.5, blast_decay=18, blast_f0=5500, blast_f1=320, blast_rate=22, air=0.9,
+        boom_hz=82, boom_decay=15, boom=1.8, body=2.6, body_decay=18, crack=0.9, mech=[],
+        tail=1.9, size=1.15, wet=0.55, drive=6.0, variants=3),
+    # PDW: tight and snappy so it reads in fast bursts.
+    "shot_smg": dict(dur=0.2, blast_decay=50, blast_f0=6200, blast_f1=1000, blast_rate=60, air=0.5,
+        boom_hz=130, boom_decay=40, boom=0.8, body=1.6, body_decay=45, crack=0.2, mech=[(0.014, BOLT, 0.2)],
+        tail=0.9, size=0.7, wet=0.4, drive=4.0, variants=5),
+    # 5.56 carbine: whip-crack of the round, hard blast, chest thump, bolt clank.
+    "shot_rifle": dict(dur=0.38, blast_decay=26, blast_f0=7500, blast_f1=520, blast_rate=32, air=0.8,
+        boom_hz=95, boom_decay=17, boom=1.5, body=2.4, body_decay=24, crack=1.5, snap=1.4, mech=[(0.028, BOLT, 0.22)],
+        tail=1.6, size=1.05, wet=0.5, drive=6.0, variants=5),
+    # 12 gauge: an enormous low thump, long rolling echo.
+    "shot_shotgun": dict(dur=0.6, blast_decay=13, blast_f0=4200, blast_f1=160, blast_rate=16, air=1.0,
+        boom_hz=60, boom_decay=15, boom=2.0, body=3.2, body_decay=14, crack=0.0, snap=1.3, mech=[],
+        tail=2.3, size=1.3, wet=0.6, drive=7.0, variants=3),
     # Rail rifle: savage crack, deep boom, very long echo down the street.
-    "shot_sniper": dict(dur=0.7, blast_decay=20, blast_f0=8000, blast_f1=300, blast_rate=25, air=0.9,
-        boom_hz=70, boom_decay=9, boom=1.6, crack=1.4, mech=[],
-        tail=2.8, size=1.5, wet=0.75, drive=3.2, variants=3),
+    "shot_sniper": dict(dur=0.75, blast_decay=14, blast_f0=8500, blast_f1=280, blast_rate=18, air=1.1,
+        boom_hz=68, boom_decay=12, boom=2.0, body=3.0, body_decay=13, crack=2.0, snap=1.6, mech=[],
+        tail=2.9, size=1.5, wet=0.65, drive=7.0, variants=3),
 }
 
 
@@ -566,6 +579,74 @@ def roar(seed):
     return finish(space(v, urban_ir(2.4, 1.6, seed=seed), 0.55))
 
 
+# ---------------------------------------------------------------- chainsaw
+def engine(freq, dur, rattle_amt=1.0, misfire=0.0):
+    """Two-stroke engine: one firing pulse per revolution (freq may be an
+    array), each a thump plus a burst of exhaust noise, through a muffler
+    resonance; chain rattle on top (noise gated at the tooth rate)."""
+    n = int(dur * SR)
+    freq = np.broadcast_to(freq, (n,)) if np.ndim(freq) == 0 else np.interp(np.arange(n), np.linspace(0, n, len(freq)), freq)
+    out = np.zeros(n)
+    i = 0
+    while i < n:
+        f = freq[min(i, n - 1)] * (1 + rng.normal(0, 0.03))
+        per = int(SR / max(f, 10))
+        if rng.random() > misfire:
+            L = min(per * 2, n - i)
+            tt = np.arange(L) / SR
+            pulse = np.exp(-tt * 260) * (np.sin(2 * np.pi * 95 * tt) * 0.8 + rng.standard_normal(L) * 0.6)
+            out[i:i + L] += pulse * rng.uniform(0.75, 1.1)
+        i += per
+    exhaust = resonator(out, 520, 220) * 1.2 + resonator(out, 1400, 500) * 0.5 + lp(out, 300) * 0.8
+    ph = 2 * np.pi * np.cumsum(freq * 6.0) / SR # chain teeth pass ~6x per revolution
+    chain = bp(noise(n), 2200, 7000) * (0.5 + 0.5 * np.sign(np.sin(ph))) * 0.25 * rattle_amt
+    whine = np.sin(2 * np.pi * np.cumsum(freq * 2.0) / SR) * 0.06
+    return exhaust + chain + whine
+
+
+def loopify(x, fade=0.15):
+    """Crossfade the tail into the head so the sound loops without a click."""
+    n = int(fade * SR)
+    head, body, tail = x[:n], x[n:-n], x[-n:]
+    w = np.linspace(0, 1, n)
+    return np.concatenate([body, tail * (1 - w) + head * w])
+
+
+def saw_sound(kind, seed):
+    global rng
+    rng = np.random.default_rng(seed)
+    if kind == "saw_loop": # revving hard
+        t = t_axis(2.3)
+        x = engine(150 + 6 * np.sin(2 * np.pi * 1.3 * t), 2.3)
+        return finish(loopify(shape(norm(x) * 1.2, 1.4, 0.1)), peak=0.85, fade=0)
+    if kind == "saw_idle": # lumpy idle with the odd misfire
+        x = engine(46.0, 2.3, rattle_amt=0.15, misfire=0.08)
+        return finish(loopify(norm(x)), peak=0.6, fade=0)
+    if kind == "saw_grind": # biting into flesh and bone: the engine bogs, wet crunch
+        dur = 0.75
+        t = t_axis(dur)
+        f = 150 - 45 * np.sin(np.pi * np.clip(t / 0.5, 0, 1)) ** 2
+        x = norm(engine(f, dur, rattle_amt=1.6)) * 0.8
+        for k in range(7):
+            L = int(rng.uniform(0.03, 0.08) * SR)
+            sq = lp(noise(L), rng.uniform(500, 1200)) * np.exp(-np.arange(L) / SR * 40) * 1.4
+            place(x, sq, rng.uniform(0, dur - 0.1))
+        for k in range(4):
+            place(x, modal(0.05, [(rng.uniform(900, 1800), 90, 1.0), (rng.uniform(2500, 3500), 140, 0.5)], 0.6), rng.uniform(0.05, 0.6))
+        x *= np.clip(t / 0.01, 0, 1) * np.clip((dur - t) / 0.12, 0, 1)
+        return finish(space(shape(x, 1.5, 0.15), urban_ir(0.5, 0.4, seed=seed), 0.15), peak=0.9)
+    if kind == "chainsword_swing": # whoosh plus a rev burst
+        dur = 0.6
+        t = t_axis(dur)
+        x = norm(engine(80 + 90 * np.clip(t / 0.3, 0, 1), dur)) * 0.7
+        whoosh = bp(noise(len(t)), 300, 2500) * np.sin(np.pi * np.clip(t / 0.35, 0, 1)) ** 2 * 0.9
+        x = (x + whoosh) * np.clip((dur - t) / 0.2, 0, 1)
+        return finish(x, peak=0.85)
+
+
+SAWS = {"saw_loop": 1, "saw_idle": 1, "saw_grind": 3, "chainsword_swing": 3}
+
+
 VOICES = {
     "growl": (8, lambda s: growl(s)),
     "growl_big": (3, lambda s: growl(s, big=True)),
@@ -590,6 +671,9 @@ def main():
     for name, count in FOLEY.items():
         for i in range(count):
             jobs.append((name, i, lambda s, name=name: foley(name, s)))
+    for name, count in SAWS.items():
+        for i in range(count):
+            jobs.append((name, i, lambda s, name=name: saw_sound(name, s)))
     for name, (count, fn) in VOICES.items():
         for i in range(count):
             jobs.append((name, i, fn))

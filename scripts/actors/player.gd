@@ -81,6 +81,7 @@ var move_speed := 0.0
 var crouched := false
 var sliding := false
 var fx_state := 0 # 0 none, 1 laser beam, 2 flamethrower, 3 chainsaw
+var _grind_sound_t := 0.0
 var flashlight_on := true
 
 # ---- Set at spawn
@@ -840,7 +841,7 @@ func _fire() -> void:
 	fire_cooldown = w["rate"]
 	_sprint_block = 0.3
 	view_model.on_fire()
-	Sfx.play_ui(w["sound"], -3.0, 0.04)
+	Sfx.play_ui(w["sound"], 1.0, 0.04)
 	if weapon_id == "shotgun":
 		get_tree().create_timer(0.35).timeout.connect(func(): Sfx.play_ui("pump", -8.0))
 	var ads: float = view_model.ads_amount()
@@ -926,6 +927,8 @@ func _fire_ray(w: Dictionary, spread: float) -> Array:
 				break
 		else:
 			Fx.impact(level.fx_root, end, hit["normal"])
+			if collider != null and collider.is_in_group("cars"):
+				level.damage_car.rpc_id(1, int(collider.get_meta("car_id", -1)), float(w["damage"]))
 			break
 	return [end, flesh, headshot]
 
@@ -933,7 +936,7 @@ func _fire_ray(w: Dictionary, spread: float) -> Array:
 @rpc("authority", "call_remote", "unreliable")
 func _remote_shot(from: Vector3, ends: Array, wid: String) -> void:
 	var w := Catalog.weapon(wid)
-	Sfx.play_3d(w["sound"], from, 2.0, 0.06, 140.0)
+	Sfx.play_3d(w["sound"], from, 5.0, 0.06, 160.0)
 	_remote_flash = 0.06
 	for e in ends:
 		Fx.tracer(level.fx_root, from, e[0])
@@ -1156,6 +1159,8 @@ func _update_loop_sound() -> void:
 		1: want = "laser_loop"
 		2: want = "flame_loop"
 		3: want = "saw_loop"
+	if want == "" and weapon_id == "chainsword" and not dead:
+		want = "saw_idle" # the engine ticks over while you hold it
 	if want == "":
 		if _loop.playing:
 			_loop.stop()
@@ -1446,12 +1451,15 @@ func _melee() -> void:
 
 
 ## Revenant Chainsword: click = heavy cleave, hold right click = rev the chain.
+## Revving into something holds it on the teeth: the engine bogs and grinds,
+## blood sprays back over you and the blade, and a kill takes it apart.
 func _chainsword_tick(delta: float, w: Dictionary, revving: bool) -> void:
 	var forward := -global_transform.basis.z
 	if revving:
 		fx_state = 3
 		shake = maxf(shake, 0.3)
 		_special_tick -= delta
+		_grind_sound_t -= delta
 		if _special_tick <= 0.0:
 			_special_tick = 0.1
 			var hit := false
@@ -1461,18 +1469,27 @@ func _chainsword_tick(delta: float, w: Dictionary, revving: bool) -> void:
 				var to: Vector3 = z.global_position - global_position
 				to.y = 0.0
 				if to.length() < float(w["range"]) * (1.3 if z.is_boss else 1.0) and forward.dot(to.normalized()) > 0.45:
-					z.server_hit.rpc_id(1, float(w["saw_damage"]) * 0.1, false, forward, peer_id)
-					Fx.blood(level.fx_root, z.global_position + Vector3.UP * 1.1, forward)
+					z.server_saw.rpc_id(1, float(w["saw_damage"]) * 0.1, forward, peer_id)
+					var contact: Vector3 = z.global_position + Vector3.UP * 1.15 * z.size_scale() - to.normalized() * 0.35
+					Fx.gore(level.fx_root, contact, -forward + Vector3.UP * 0.4)
 					hit = true
+			view_model.set_grinding(hit)
 			if hit:
 				level.hud.show_hit(false)
-				shake = maxf(shake, 0.9)
+				shake = maxf(shake, 1.8)
+				view_model.add_gore(0.04)
+				if randf() < 0.35:
+					level.hud.blood_splat(0.3)
+				if _grind_sound_t <= 0.0:
+					_grind_sound_t = 0.32
+					Sfx.play_ui("saw_grind", -1.0, 0.05)
 			_make_noise()
 		return
+	view_model.set_grinding(false)
 	if Input.is_action_pressed("shoot") and fire_cooldown <= 0.0:
 		fire_cooldown = float(w["rate"])
 		view_model.on_swing()
-		Sfx.play_ui("sword_heavy", -2.0, 0.08)
+		Sfx.play_ui("chainsword_swing", -1.0, 0.06)
 		var hits := 0
 		for z in get_tree().get_nodes_in_group("zombies"):
 			if z.is_dead():
@@ -1481,12 +1498,16 @@ func _chainsword_tick(delta: float, w: Dictionary, revving: bool) -> void:
 			to.y = 0.0
 			if to.length() < float(w["range"]) * (1.3 if z.is_boss else 1.0) and forward.dot(to.normalized()) > 0.2:
 				z.server_knock.rpc_id(1, (to.normalized() + forward).normalized(), float(w["force"]), float(w["damage"]), peer_id)
-				Fx.blood(level.fx_root, z.global_position + Vector3.UP * 1.2, forward)
+				Fx.gore(level.fx_root, z.global_position + Vector3.UP * 1.2 * z.size_scale(), -forward + Vector3.UP * 0.5)
 				hits += 1
 		if hits > 0:
 			level.hud.show_hit(false)
-			Sfx.play_ui("hit_flesh", -3.0)
-			shake = maxf(shake, 1.5)
+			Sfx.play_ui("hit_flesh", -1.0)
+			Sfx.play_ui("saw_grind", -4.0, 0.08)
+			shake = maxf(shake, 2.2)
+			view_model.add_gore(0.12)
+			view_model.hitstop(0.07)
+			level.hud.blood_splat(0.25 + 0.1 * hits)
 		_make_noise()
 
 

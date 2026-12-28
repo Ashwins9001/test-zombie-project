@@ -27,7 +27,7 @@ extends RefCounted
 ## the radio, and the recovered research logs of Dr. Ilse Maren from the Saint
 ## Veyra, which tell what the Bloom is a piece at a time.
 
-const TITLE := "HARROW BAY"
+const TITLE := "DARK MATTER"
 const TAGLINE := "Tethys Colony. Day nine of the Bloom. Keep moving."
 
 const CHAPTERS := [

@@ -1,6 +1,6 @@
 extends Node3D
-## Main menu (scenes/menu.tscn): a slow camera drift down a rainy street behind
-## the title, with Solo / Host / Join buttons, a co-op lobby, and settings.
+## Main menu (scenes/menu.tscn): a slow camera drift down a rainy street. The
+## title screen has only PLAY; PLAY opens setup (solo / co-op lobby / settings).
 ##
 ## Testing shortcuts (command line, after "--"):
 ##   --solo [--chapter=N]         start the campaign immediately
@@ -41,9 +41,18 @@ func _ready() -> void:
 	if Game.menu_message != "":
 		message.text = Game.menu_message
 		Game.menu_message = ""
-	add_child(Sfx.make_loop_player("rain", -14.0))
-	add_child(Sfx.make_loop_player("drone", -16.0))
+	add_child(Sfx.make_loop_player("rain", -16.0))
+	add_child(Sfx.make_loop_player("drone", -20.0))
+	add_child(Sfx.make_loop_player("score_piano_loop", -6.0))
 	_handle_command_line.call_deferred()
+	if Game.cmd.has("menu_shot"): # dev: --menu_shot=C:/dir saves title.png and setup.png, then quits
+		var dir := String(Game.cmd["menu_shot"])
+		await get_tree().create_timer(4.0).timeout
+		get_viewport().get_texture().get_image().save_png(dir + "/title.png")
+		_go_setup(false)
+		await get_tree().create_timer(1.0).timeout
+		get_viewport().get_texture().get_image().save_png(dir + "/setup.png")
+		get_tree().quit()
 
 
 func _handle_command_line() -> void:
@@ -69,6 +78,7 @@ func _process(delta: float) -> void:
 	camera.rotation = Vector3(-0.03, sin(_t * 0.05) * 0.15, 0)
 	for z in _zombies:
 		z.animate(delta, 0.0)
+	_animate_title(delta)
 	var target := int(Game.cmd.get("autostart", 0))
 	if target > 0 and Net.is_host() and Net.is_online and Net.players.size() >= target:
 		Game.cmd.erase("autostart")
@@ -134,6 +144,27 @@ func _build_backdrop() -> void:
 
 
 # ---------------------------------------------------------------- UI
+#
+# Two screens. The title: nothing but DARK MATTER flickering like a dying
+# tube, a slow heartbeat, a line of text that sometimes isn't what it was,
+# and one button - PLAY. PLAY tears through static to the setup screen
+# (name, chapter, solo / co-op, settings).
+
+const BLOOD := Color(0.62, 0.06, 0.05)
+const BONE := Color(0.86, 0.84, 0.78)
+const WHISPERS := ["it is still dark down there", "they remember you", "do not let the lights go out",
+	"something answered the signal", "nobody came back from the deep", "you were never alone in here"]
+
+var title_screen: Control
+var setup_screen: Control
+var title_label: Label
+var title_ghost: Label
+var whisper: Label
+var static_rect: ColorRect
+var _flicker_t := 0.0
+var _whisper_t := 4.0
+var _beat_t := 0.0
+
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
@@ -144,60 +175,173 @@ func _build_ui() -> void:
 	ui.theme = UI.get_theme()
 	layer.add_child(ui)
 
-	var shade := ColorRect.new()
-	shade.color = Color(0, 0, 0, 0.45)
-	shade.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
-	shade.offset_right = 520
-	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ui.add_child(shade)
+	var dark := ColorRect.new()
+	dark.color = Color(0, 0, 0, 0.55)
+	dark.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(dark)
+	_build_title()
+	_build_setup()
+	# TV static used for the cut between screens.
+	static_rect = ColorRect.new()
+	static_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	static_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sm := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = """shader_type canvas_item;
+uniform float amount = 0.0;
+float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+void fragment() {
+	vec2 cell = floor(UV * vec2(320.0, 180.0));
+	float n = h(cell + floor(TIME * 40.0));
+	float band = step(0.97, fract(UV.y * 3.0 - TIME * 1.7));
+	COLOR = vec4(vec3(n * 0.8 + band * 0.2), amount * (0.75 + 0.25 * n));
+}"""
+	sm.shader = sh
+	static_rect.material = sm
+	ui.add_child(static_rect)
+	if Game.menu_message != "" or Game.cmd.has("host") or Game.cmd.has("join"):
+		_go_setup(false)
+
+
+func _build_title() -> void:
+	title_screen = Control.new()
+	title_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ui.add_child(title_screen)
+	var box := VBoxContainer.new()
+	title_screen.add_child(box)
+	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	box.offset_left = -600
+	box.offset_right = 600
+	box.offset_top = -230
+	box.offset_bottom = 260
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_theme_constant_override("separation", 14)
+	var holder := Control.new()
+	holder.custom_minimum_size = Vector2(1200, 130)
+	box.add_child(holder)
+	# A red "ghost" copy of the title jitters behind the real one.
+	title_ghost = UI.label(Campaign.TITLE, 118, Color(BLOOD, 0.55))
+	title_label = UI.label(Campaign.TITLE, 118, BONE)
+	for l in [title_ghost, title_label]:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		l.add_theme_constant_override("outline_size", 0)
+		holder.add_child(l)
+	var tag := UI.label(Campaign.TAGLINE.to_upper(), 17, Color(0.6, 0.58, 0.55))
+	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(tag)
+	box.add_child(_spacer(70))
+	var play := Button.new()
+	play.text = "PLAY"
+	play.flat = true
+	play.custom_minimum_size = Vector2(260, 70)
+	play.add_theme_font_size_override("font_size", 40)
+	play.add_theme_color_override("font_color", Color(0.75, 0.72, 0.68))
+	play.add_theme_color_override("font_hover_color", Color(1.0, 0.2, 0.15))
+	play.add_theme_color_override("font_focus_color", Color(1.0, 0.2, 0.15))
+	play.mouse_entered.connect(func(): Sfx.play_ui("helmet_click", -12.0, 0.1))
+	play.pressed.connect(func():
+		Sfx.play_ui("distant_scream", -8.0, 0.0)
+		_go_setup(true))
+	var row := CenterContainer.new()
+	row.add_child(play)
+	box.add_child(row)
+	whisper = UI.label("", 16, Color(0.55, 0.1, 0.08, 0.0))
+	whisper.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(whisper)
+	message = UI.label("", 18, Color(1.0, 0.5, 0.4))
+	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+func _go_setup(with_static: bool) -> void:
+	if with_static:
+		var tw := create_tween()
+		tw.tween_property(static_rect.material, "shader_parameter/amount", 1.0, 0.08)
+		tw.tween_callback(func():
+			title_screen.visible = false
+			setup_screen.visible = true)
+		tw.tween_interval(0.25)
+		tw.tween_property(static_rect.material, "shader_parameter/amount", 0.0, 0.5)
+	else:
+		title_screen.visible = false
+		setup_screen.visible = true
+
+
+func _go_title() -> void:
+	setup_screen.visible = false
+	title_screen.visible = true
+
+
+func _build_setup() -> void:
+	setup_screen = Control.new()
+	setup_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	setup_screen.visible = false
+	ui.add_child(setup_screen)
+	var strip := ColorRect.new()
+	strip.color = Color(0.0, 0.0, 0.0, 0.6)
+	strip.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	strip.offset_right = 500
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	setup_screen.add_child(strip)
+	var edge := ColorRect.new()
+	edge.color = BLOOD
+	edge.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	edge.offset_left = 500
+	edge.offset_right = 503
+	edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	setup_screen.add_child(edge)
 
 	var col := VBoxContainer.new()
-	ui.add_child(col)
+	setup_screen.add_child(col)
 	col.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
 	col.offset_left = 60
-	col.offset_right = 480
-	col.offset_top = 70
-	col.offset_bottom = -40
-	col.add_theme_constant_override("separation", 10)
-
-	col.add_child(UI.label(Campaign.TITLE, 76, Color(0.92, 0.9, 0.85)))
-	var tag := UI.label(Campaign.TAGLINE, 18, Color(0.85, 0.3, 0.22))
-	tag.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	col.add_child(tag)
-	col.add_child(_spacer(20))
+	col.offset_right = 460
+	col.offset_top = 36
+	col.offset_bottom = -20
+	col.add_theme_constant_override("separation", 8)
+	col.add_child(UI.label(Campaign.TITLE, 40, BONE))
 
 	main_panel = VBoxContainer.new()
-	main_panel.add_theme_constant_override("separation", 10)
+	main_panel.add_theme_constant_override("separation", 8)
 	col.add_child(main_panel)
-	main_panel.add_child(UI.label("YOUR NAME", 15, Color(0.6, 0.6, 0.58)))
+	main_panel.add_child(UI.label("CALLSIGN", 14, Color(0.6, 0.3, 0.26)))
 	name_edit = LineEdit.new()
 	name_edit.text = Game.settings["name"]
 	name_edit.max_length = 16
 	name_edit.custom_minimum_size = Vector2(300, 40)
 	main_panel.add_child(name_edit)
-	main_panel.add_child(UI.label("START AT", 15, Color(0.6, 0.6, 0.58)))
+	main_panel.add_child(UI.label("CHAPTER", 14, Color(0.6, 0.3, 0.26)))
 	chapter_pick = OptionButton.new()
 	for i in Campaign.CHAPTERS.size():
 		var ch: Dictionary = Campaign.CHAPTERS[i]
 		chapter_pick.add_item("%s: %s" % [ch["subtitle"], ch["title"]], i)
 	main_panel.add_child(chapter_pick)
-	main_panel.add_child(_spacer(6))
-	main_panel.add_child(UI.button("Solo Campaign", _on_solo))
-	main_panel.add_child(UI.button("Playtest: Gunship", _on_heli_playtest))
-	main_panel.add_child(UI.button("Host Co-op Game", _on_host))
+	main_panel.add_child(UI.button("Go In Alone", _on_solo, 400))
+	main_panel.add_child(UI.button("Host Co-op", _on_host, 400))
 	var join_row := HBoxContainer.new()
 	ip_edit = LineEdit.new()
 	ip_edit.text = "127.0.0.1"
 	ip_edit.placeholder_text = "Host IP address"
 	ip_edit.custom_minimum_size = Vector2(170, 46)
 	join_row.add_child(ip_edit)
-	join_row.add_child(UI.button("Join Co-op", _on_join, 150))
+	join_row.add_child(UI.button("Join Co-op", _on_join, 226))
 	main_panel.add_child(join_row)
 	var settings_panel := SettingsPanel.new()
 	settings_panel.visible = false
-	main_panel.add_child(UI.button("Settings & Graphics", func(): settings_panel.visible = true))
 	ui.add_child.call_deferred(settings_panel)
-	main_panel.add_child(UI.button("Quit", func(): get_tree().quit()))
+	var help := PanelContainer.new()
+	help.visible = false
+	var row1 := HBoxContainer.new()
+	row1.add_child(UI.button("Settings", func(): settings_panel.visible = true, 198))
+	row1.add_child(UI.button("Controls", func(): help.visible = not help.visible, 198))
+	main_panel.add_child(row1)
+	main_panel.add_child(UI.button("Playtest: Gunship", _on_heli_playtest, 400))
+	var row2 := HBoxContainer.new()
+	row2.add_child(UI.button("Back", _go_title, 198))
+	row2.add_child(UI.button("Quit", func(): get_tree().quit(), 198))
+	main_panel.add_child(row2)
 
 	lobby_panel = VBoxContainer.new()
 	lobby_panel.add_theme_constant_override("separation", 10)
@@ -214,13 +358,9 @@ func _build_ui() -> void:
 		Net.leave()
 		_show_main("")))
 	lobby_panel.visible = false
-
-	message = UI.label("", 18, Color(1.0, 0.5, 0.4))
-	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(message)
 
-	var help := PanelContainer.new()
-	ui.add_child(help)
+	setup_screen.add_child(help)
 	help.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	help.offset_left = -470
 	help.offset_top = -330
@@ -228,6 +368,37 @@ func _build_ui() -> void:
 	help.offset_bottom = -40
 	var help_text := UI.label("CONTROLS\n\nWASD move   SHIFT sprint (uses stamina)   SPACE jump\nC / CTRL crouch  -  while running: SLIDE\n(jump during a slide to slide-cancel with a speed boost)\nLEFT CLICK shoot   RIGHT CLICK aim down sights\nG melee   R reload   Z / MMB shove   V inspect   E use / revive\nT first / third person   L flashlight   Y infrared sight   B build barricade\nHELICOPTER: mouse steer  W/S A/D  SPACE/C up/down  SHIFT boost  LMB nose gun  RMB missiles\n1 / 2 / 3 / wheel switch weapons (3 = special)\nH trauma kit   Q combat stim   X grenade   F firebomb\nESC menu   F11 fullscreen\n\nStick together. Reach the next shelter.", 17, Color(0.8, 0.78, 0.74))
 	help.add_child(help_text)
+
+
+## Title screen life: the title flickers like a failing tube (sometimes going
+## out for a few frames), the red ghost slides off-register, a heartbeat
+## thumps, and now and then a whisper line surfaces and sinks.
+func _animate_title(delta: float) -> void:
+	if not title_screen.visible:
+		return
+	_flicker_t -= delta
+	if _flicker_t <= 0.0:
+		_flicker_t = randf_range(0.04, 0.12) if randf() < 0.25 else randf_range(0.8, 3.5)
+		title_label.modulate.a = 0.15 if randf() < 0.5 else 1.0
+	else:
+		title_label.modulate.a = move_toward(title_label.modulate.a, 1.0, delta * 3.0)
+	var jit := 0.0 if randf() > 0.08 else randf_range(-14.0, 14.0)
+	title_ghost.position = Vector2(4.0 + jit + sin(_t * 0.9) * 3.0, 2.0 + cos(_t * 1.3) * 2.0)
+	title_ghost.modulate.a = 0.45 + 0.35 * absf(sin(_t * 0.6))
+	_beat_t -= delta
+	if _beat_t <= 0.0:
+		_beat_t = 1.6
+		Sfx.play_ui("heartbeat", -14.0, 0.0)
+	_whisper_t -= delta
+	if _whisper_t <= 0.0:
+		_whisper_t = randf_range(7.0, 12.0)
+		whisper.text = WHISPERS[randi() % WHISPERS.size()]
+		var tw := create_tween()
+		tw.tween_property(whisper, "modulate:a", 0.0, 0.01)
+		tw.tween_property(whisper, "theme_override_colors/font_color:a", 0.8, 1.5)
+		tw.tween_interval(2.5)
+		tw.tween_property(whisper, "theme_override_colors/font_color:a", 0.0, 2.0)
+		whisper.modulate.a = 1.0
 
 
 func _spacer(h: float) -> Control:
@@ -304,6 +475,7 @@ func _refresh_lobby() -> void:
 
 
 func _show_main(msg: String) -> void:
+	_go_setup(false)
 	main_panel.visible = true
 	lobby_panel.visible = false
 	message.text = msg

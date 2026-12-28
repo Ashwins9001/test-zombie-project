@@ -91,6 +91,7 @@ var phase2 := false
 var body # Humanoid (or a plain Node3D for the wisp)
 var growl_t := 0.0
 var _was_running := false
+var _gib_next := false # host: the hit being applied dismembers on a kill
 var _seen_attack := 0
 var _seen_hit := 0
 var _died := false
@@ -1079,6 +1080,22 @@ func server_hit(damage: float, headshot: bool, dir: Vector3, shooter: int) -> vo
 	_take(damage, headshot, dir, shooter)
 
 
+## Host: carved by a chainsaw edge: it's held in place while the chain
+## bites, and a kill this way dismembers it.
+@rpc("any_peer", "call_local", "reliable")
+func server_saw(damage: float, dir: Vector3, shooter: int) -> void:
+	if not multiplayer.is_server() or state == State.DEAD:
+		return
+	if not is_boss:
+		knockback = Vector3.ZERO
+		state = State.STAGGER
+		stagger_t = maxf(stagger_t, 0.25)
+	aggro(level.get_player(shooter))
+	_gib_next = true
+	_take(damage, false, dir, shooter)
+	_gib_next = false
+
+
 ## Host: set on fire by the Furnace (or a firebomb).
 @rpc("any_peer", "call_local", "reliable")
 func server_burn(damage: float, duration: float, shooter: int) -> void:
@@ -1105,7 +1122,9 @@ func server_knock(dir: Vector3, force: float, damage: float, shooter: int) -> vo
 		stagger_t = 0.5 + force * 0.04
 	hit_tick += 1
 	aggro(level.get_player(shooter))
+	_gib_next = damage >= 100.0 # a greatsword cleave takes them apart
 	_take(damage, false, dir, shooter)
+	_gib_next = false
 
 
 @rpc("any_peer", "call_local", "reliable")
@@ -1147,12 +1166,12 @@ func _die(dir: Vector3, headshot: bool, killer: int) -> void:
 	level.on_zombie_killed(self, killer, headshot)
 	if zombie_type == "sporer":
 		level.server_gas(global_position, false)
-	_on_death.rpc(dir, headshot)
+	_on_death.rpc(dir, headshot, _gib_next)
 	get_tree().create_timer(10.0).timeout.connect(queue_free)
 
 
 @rpc("authority", "call_local", "reliable")
-func _on_death(dir: Vector3, headshot: bool) -> void:
+func _on_death(dir: Vector3, headshot: bool, gib: bool = false) -> void:
 	_died = true
 	var chest := global_position + Vector3.UP * (1.5 if headshot else 1.1) * scale_f
 	if flying:
@@ -1164,6 +1183,8 @@ func _on_death(dir: Vector3, headshot: bool) -> void:
 	body.pose_dead()
 	if not is_boss:
 		_local_sound("zombie_death", -3.0)
+	if gib and not is_boss:
+		_dismember(dir)
 	var local_dir := global_transform.basis.inverse() * dir
 	var fall := PI / 2.0 if local_dir.z > 0.0 else -PI / 2.0
 	var tween := create_tween()
@@ -1182,3 +1203,41 @@ func _on_death(dir: Vector3, headshot: bool) -> void:
 @rpc("authority", "call_local", "reliable")
 func _play_sound(sound: String, volume: float) -> void:
 	Sfx.play_3d(sound, global_position + Vector3.UP * 1.5, volume, 0.1, 80.0 if is_boss else 60.0)
+
+
+## Client: a chainsaw / greatsword kill. The head (and sometimes an arm) comes
+## off as a tumbling physics piece, the neck pumps blood as the body drops,
+## and flesh sprays everywhere.
+func _dismember(dir: Vector3) -> void:
+	if body == null or body.head == null or not body.visible:
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam and cam.global_position.distance_to(global_position) > 35.0:
+		return
+	var pieces: Array = [body.head]
+	if randf() < 0.5 and body.r_elbow:
+		pieces.append(body.r_elbow)
+	for piece: Node3D in pieces:
+		var gt := piece.global_transform
+		var rb := RigidBody3D.new()
+		rb.collision_layer = 0
+		rb.collision_mask = 1
+		rb.mass = 3.0
+		var cs := CollisionShape3D.new()
+		var sh := SphereShape3D.new()
+		sh.radius = 0.1
+		cs.shape = sh
+		rb.add_child(cs)
+		level.fx_root.add_child(rb)
+		rb.global_transform = gt
+		piece.get_parent().remove_child(piece)
+		rb.add_child(piece)
+		piece.transform = Transform3D.IDENTITY
+		var fling := (dir if dir != Vector3.ZERO else -global_transform.basis.z) * randf_range(2.0, 4.0)
+		rb.linear_velocity = fling + Vector3.UP * randf_range(3.5, 5.5)
+		rb.angular_velocity = Vector3(randf_range(-12, 12), randf_range(-12, 12), randf_range(-12, 12))
+		Fx.blood_fountain(rb, 1.2)
+		get_tree().create_timer(9.0).timeout.connect(rb.queue_free)
+	if body.neck:
+		Fx.blood_fountain(body.neck, 2.2)
+	Fx.gore(level.fx_root, global_position + Vector3.UP * 1.5 * scale_f, Vector3.UP + dir * 0.5)

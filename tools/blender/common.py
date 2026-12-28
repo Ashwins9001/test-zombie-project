@@ -1,4 +1,4 @@
-"""Shared helpers for the Harrow Bay Blender asset scripts.
+"""Shared helpers for the Dark Matter Blender asset scripts.
 
 Run an asset script inside Blender (live through the MCP add-on, or headless:
 blender --background --python tools/blender/gunship.py). Each script execs

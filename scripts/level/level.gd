@@ -30,6 +30,7 @@ const NetUtil = preload("res://scripts/net/net_util.gd")
 const Catalog = preload("res://data/catalog.gd")
 const Campaign = preload("res://data/campaign.gd")
 const Fx = preload("res://scripts/fx/fx.gd")
+const Props = preload("res://scripts/level/props.gd")
 const Mat = preload("res://scripts/fx/materials.gd")
 const TruckScript = preload("res://scripts/level/truck.gd")
 const CrowdLod = preload("res://scripts/level/crowd_lod.gd")
@@ -141,6 +142,12 @@ func _ready() -> void:
 	builder = Builder.new()
 	info = builder.build(nav_region, chapter)
 	path = info["path"]
+	# Explodable cars: every peer builds the same map, so numbering them in
+	# tree order gives the same ids everywhere.
+	for c in get_tree().get_nodes_in_group("cars"):
+		c.set_meta("car_id", _cars.size())
+		_cars.append(c)
+		_car_hp.append(CAR_HP)
 	for p in info["spawn_points"]:
 		_spawn_progress.append(Builder.progress_of(path, p))
 
@@ -687,6 +694,10 @@ func _add_ambience() -> void:
 		add_child(Sfx.make_loop_player("dread_loop", -21.0))
 	if chapter.get("surf", false):
 		add_child(Sfx.make_loop_player("surf_loop", -10.0))
+	# The score: the out-of-tune piano (tools/gen_music.py), low under it all.
+	var score := Sfx.make_loop_player("score_piano_loop", float(chapter.get("score_db", -15.0)))
+	score.name = "Score"
+	add_child(score)
 	if chapter["rain"]:
 		add_child(Sfx.make_loop_player("rain", -11.0))
 
@@ -2447,9 +2458,106 @@ func _spawn_throwable(kind: String, id: int, origin: Vector3, vel: Vector3) -> v
 	throw_root.add_child(t)
 
 
+# ---------------------------------------------------------------- explodable cars
+
+const CAR_HP := 320.0
+var _cars: Array = []
+var _car_hp: Array = [] # host: hit points per car id (<= 0 = gone up)
+
+
+## Host: damage a car. Below a third it catches fire and blows a few seconds
+## later; at zero it blows at once. Explosions nearby set off chain reactions.
+@rpc("any_peer", "call_local", "reliable")
+func damage_car(id: int, amount: float) -> void:
+	if not multiplayer.is_server() or id < 0 or id >= _cars.size():
+		return
+	var hp: float = _car_hp[id]
+	if hp <= 0.0:
+		return
+	var was := hp
+	hp -= amount
+	_car_hp[id] = hp
+	if hp <= 0.0:
+		_explode_car(id)
+	elif was > CAR_HP / 3.0 and hp <= CAR_HP / 3.0:
+		_car_burning.rpc(id)
+		get_tree().create_timer(randf_range(2.5, 4.0)).timeout.connect(func():
+			if _car_hp[id] > 0.0:
+				_car_hp[id] = 0.0
+				_explode_car(id))
+
+
+func _explode_car(id: int) -> void:
+	_car_hp[id] = 0.0
+	var car: Node3D = _cars[id]
+	var pos := car.global_position + Vector3.UP * 0.8
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z.is_dead():
+			continue
+		var d: float = z.global_position.distance_to(pos)
+		if d < 8.0:
+			z.server_damage(lerpf(900.0, 80.0, d / 8.0))
+	for p in get_tree().get_nodes_in_group("players"):
+		var d: float = p.global_position.distance_to(pos)
+		if d < 5.0:
+			p.receive_damage.rpc_id(p.peer_id, lerpf(45.0, 8.0, d / 5.0))
+	report_noise(pos)
+	_car_boom.rpc(id)
+	# Chain reaction: neighbouring cars take a beating.
+	for j in _cars.size():
+		if j != id and _car_hp[j] > 0.0 and (_cars[j] as Node3D).global_position.distance_to(pos) < 7.0:
+			get_tree().create_timer(randf_range(0.15, 0.5)).timeout.connect(damage_car.bind(j, CAR_HP * 0.8))
+
+
+## Everyone: smoke and flames pour out from under the hood.
+@rpc("authority", "call_local", "reliable")
+func _car_burning(id: int) -> void:
+	var car: Node3D = _cars[id]
+	var vis: Node3D = car.get_node_or_null("Visual")
+	Fx.fire(vis if vis else car, car.global_position + Vector3(0, 0.9, -1.3).rotated(Vector3.UP, car.rotation.y), 0.6)
+	var trail := Fx.smoke_trail(vis if vis else car, Vector3(0, 1.0, -1.3), true)
+	trail.amount = 60
+	Sfx.play_3d("fire", car.global_position, 2.0, 0.05, 40.0)
+
+
+## Everyone: the car goes up - fireball, the body jumps and lands charred,
+## the hood flies open, and it keeps burning.
+@rpc("authority", "call_local", "reliable")
+func _car_boom(id: int) -> void:
+	var car: Node3D = _cars[id]
+	car.remove_from_group("cars")
+	var pos := car.global_position + Vector3.UP * 0.8
+	Fx.big_blast(fx_root, pos)
+	Sfx.play_3d("explosion", pos, 14.0, 0.05, 220.0)
+	if local_player and is_instance_valid(local_player):
+		var d: float = local_player.global_position.distance_to(pos)
+		if d < 30.0:
+			local_player.shake = maxf(local_player.shake, lerpf(7.0, 1.5, d / 30.0))
+	if car.has_method("get_node_or_null") and car.get_node_or_null("Visual"):
+		Props.paint_car(car, true)
+		var vis: Node3D = car.get_node("Visual")
+		var tw := create_tween()
+		var tilt := Vector3(randf_range(-0.25, 0.25), 0.0, randf_range(-0.35, 0.35))
+		tw.tween_property(vis, "position:y", 1.3, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(vis, "rotation", tilt, 0.22)
+		tw.tween_property(vis, "position:y", 0.0, 0.3).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(vis, "rotation", tilt * 0.25, 0.3)
+		var hood: Node3D = vis.get_node_or_null("Hood")
+		if hood:
+			create_tween().tween_property(hood, "rotation:x", -1.9, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		Fx.fire(vis, pos + Vector3.UP * 0.2, 1.1)
+	else:
+		Fx.fire(car, pos, 1.1)
+
+
 ## Host: a throwable went off.
 func server_detonate(kind: String, id: int, pos: Vector3) -> void:
 	_detonated.rpc(kind, id, pos)
+	if kind in ["grenade", "shell", "rocket", "missile"]:
+		var blast_r := 6.0 if kind != "missile" else 11.0
+		for j in _cars.size():
+			if _car_hp[j] > 0.0 and (_cars[j] as Node3D).global_position.distance_to(pos) < blast_r:
+				damage_car(j, CAR_HP * (1.2 if kind in ["rocket", "missile"] else 0.7))
 	if kind in ["grenade", "shell", "rocket", "missile"]:
 		var radius := 7.5 if kind == "grenade" else 5.5
 		var top: float = 500.0 if kind == "grenade" else float(Catalog.weapon("ripsaw")["damage"])
