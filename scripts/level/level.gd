@@ -194,6 +194,8 @@ func _ready() -> void:
 	Game.graphics_changed.connect(_apply_graphics)
 	_apply_graphics()
 	_play_intro()
+	if Game.cmd.has("eva_test"): # dev: --eva_test=DIR runs the Kestrel EVA and warp, saving screenshots
+		_dev_eva.call_deferred(String(Game.cmd["eva_test"]))
 	if Game.cmd.has("shot"): # dev flag: --shot=C:/path.png [--shot_delay=S] saves a screenshot, --shot_tp uses third person
 		get_tree().create_timer(float(Game.cmd.get("shot_delay", 12.0))).timeout.connect(_dev_screenshot)
 
@@ -379,6 +381,10 @@ func _apply_graphics() -> void:
 	env.ssil_enabled = s.get("ssil", true)
 	_fog_base = (0.012 if s["volumetric_fog"] else 0.022) if not daylight else 0.0035 # plain fog keeps the mood when volumetrics are off
 	env.fog_density = _fog_base
+	if chapter.get("space", false): # vacuum: no haze for the flashlight to light up
+		env.volumetric_fog_enabled = false
+		env.fog_enabled = false
+		_fog_base = 0.0
 	if _smog:
 		_smog.visible = s["volumetric_fog"] and s.get("smog", true)
 	if _ink:
@@ -904,6 +910,9 @@ func _play_ending() -> void:
 ## over; every peer plays the same length, so they finish together.
 @rpc("authority", "call_local", "reliable")
 func _play_outro() -> void:
+	if chapter.get("warp", false):
+		_play_warp()
+		return
 	var lines: Array = chapter.get("outro", [])
 	var headless := DisplayServer.get_name() == "headless" and not Game.cmd.has("forcecutscene") # --forcecutscene: run it headless too (tests)
 	var skip: bool = lines.is_empty() or Game.cmd.has("skipcutscene") or headless
@@ -2217,6 +2226,29 @@ func request_interact(node_name: String) -> void:
 				get_tree().create_timer(2.0).timeout.connect(func(): _play_outro.rpc())
 			else:
 				_tell.rpc_id(sender, "Everyone still alive has to be inside first.")
+		"eva_harness":
+			if eva_state == 0:
+				_eva_begin.rpc()
+				var out: Vector3 = info["eva"]["outside"]
+				var k := 0
+				for p in get_players():
+					if not p.dead:
+						p.teleport_to.rpc_id(p.peer_id, out + Vector3((k % 3 - 1) * 1.5, 0, (k / 3) * 1.5))
+						k += 1
+				director.paused = true
+		"eva_weld":
+			_eva_welded.rpc(int(it.data["index"]))
+			if _welds_done >= info["eva"]["welds"].size():
+				get_tree().create_timer(2.5).timeout.connect(func():
+					_eva_end.rpc()
+					var back: Vector3 = info["eva"]["inside"]
+					var k := 0
+					for p in get_players():
+						if not p.dead:
+							p.teleport_to.rpc_id(p.peer_id, back + Vector3(0, 0, k * 1.2))
+							k += 1
+					director.paused = false
+					get_tree().create_timer(3.5).timeout.connect(_bake_navigation))
 		"heli_pilot":
 			if heli:
 				heli.request_pilot(sender)
@@ -2828,6 +2860,7 @@ func _shockwave_fx(pos: Vector3, radius: float) -> void:
 func _process(delta: float) -> void:
 	_tick_lightning(delta)
 	_tick_station(delta)
+	_process_eva()
 	_tick_thermal(delta)
 	_tick_creep(delta)
 	_tick_survivors(delta)
@@ -2933,3 +2966,168 @@ func _sting() -> void:
 		return
 	_sting_ms = now
 	Sfx.play_ui("scare_sting", -9.0)
+
+
+# ---------------------------------------------------------------- Kestrel EVA
+
+var eva_state := 0 # 0 not started, 1 outside welding, 2 done
+var _welds_done := 0
+var _tether: MeshInstance3D
+
+
+@rpc("authority", "call_local", "reliable")
+func _eva_begin() -> void:
+	eva_state = 1
+	var e: Dictionary = info["eva"]
+	e["harness"].enabled = false
+	Sfx.play_ui("door", 0.0)
+	Sfx.play_ui("rocket_fire", -10.0)
+	hud.show_center("EVA\nTethered to the hull. Weld the three breaches.", 4.0)
+	set_objective_text("Weld the hull breaches shut (0/%d)" % e["welds"].size())
+	hud.show_line("VESPER", "Clip in. You're on a line, you won't drift off. Find the venting panels and torch them shut.")
+	# A tether from your harness back to the airlock.
+	_tether = MeshInstance3D.new()
+	_tether.mesh = ImmediateMesh.new()
+	var tm := StandardMaterial3D.new()
+	tm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tm.albedo_color = Color(1.0, 0.6, 0.15)
+	_tether.material_override = tm
+	fx_root.add_child(_tether)
+
+
+@rpc("authority", "call_local", "reliable")
+func _eva_welded(index: int) -> void:
+	var w: Dictionary = info["eva"]["welds"][index]
+	if not w["node"].enabled:
+		return
+	w["node"].enabled = false
+	w["fx"].emitting = false
+	(w["light"] as OmniLight3D).light_energy = 0.0
+	w["crack"].material_override = Mat.flat(Color(0.35, 0.36, 0.4), 0.3, 0.8) # a fresh weld seam
+	_welds_done += 1
+	Sfx.play_ui("beacon", -6.0)
+	var total: int = info["eva"]["welds"].size()
+	set_objective_text("Weld the hull breaches shut (%d/%d)" % [_welds_done, total])
+	if _welds_done >= total:
+		hud.show_line("VESPER", "Pressure's holding! Get back in, the command deck is past that door.")
+		hud.show_center("HULL SEALED", 2.5)
+
+
+@rpc("authority", "call_local", "reliable")
+func _eva_end() -> void:
+	eva_state = 2
+	if _tether:
+		_tether.queue_free()
+		_tether = null
+	var e: Dictionary = info["eva"]
+	_blockades_open[float(e["blockade"])] = true
+	for bl in info["blockades"]:
+		if float(bl["at"]) == float(e["blockade"]) and is_instance_valid(bl["node"]):
+			var node: Node3D = bl["node"]
+			var tw := create_tween()
+			tw.tween_property(node, "position:y", node.position.y + 6.5, 3.0).set_trans(Tween.TRANS_SINE)
+			tw.tween_callback(node.queue_free)
+	Sfx.play_ui("door", 0.0)
+	set_objective_text("Reach the command deck and engage the warp drive")
+
+
+func _process_eva() -> void:
+	if _tether == null or local_player == null or not is_instance_valid(local_player):
+		return
+	var im := _tether.mesh as ImmediateMesh
+	im.clear_surfaces()
+	im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	var a: Vector3 = info["eva"]["anchor"]
+	var b: Vector3 = local_player.global_position + Vector3.UP * 1.0
+	for i in 17: # a slack curve
+		var t := i / 16.0
+		im.surface_add_vertex(a.lerp(b, t) + Vector3.UP * sin(t * PI) * 0.8)
+	im.surface_end()
+
+
+# ---------------------------------------------------------------- warp jump
+
+## Kestrel's ending: the survivors on the command deck, the drive spools,
+## the stars stretch into lines and the ship drops into warp towards Mars.
+func _play_warp() -> void:
+	var lines: Array = chapter.get("outro", [])
+	var layer := CanvasLayer.new()
+	layer.layer = 50
+	add_child(layer)
+	var rect := ColorRect.new()
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sm := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = WARP_SHADER
+	sm.shader = sh
+	rect.material = sm
+	layer.add_child(rect)
+	var set_amt := func(v: float): sm.set_shader_parameter("amount", v)
+	set_amt.call(0.0)
+	Sfx.play_ui("drone", 0.0)
+	if lines.size() > 0:
+		hud.show_line(String(lines[0][0]), String(lines[0][1]))
+	var tw := create_tween()
+	tw.tween_interval(1.5)
+	tw.tween_callback(func(): Sfx.play_ui("rocket_fire", 4.0))
+	tw.tween_method(set_amt, 0.0, 0.6, 3.0).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_callback(func():
+		Sfx.play_ui("big_blast" if Sfx.streams.has("big_blast") else "explosion", 0.0)
+		if lines.size() > 1:
+			hud.show_line(String(lines[1][0]), String(lines[1][1])))
+	tw.tween_method(set_amt, 0.6, 1.0, 2.5)
+	tw.tween_interval(2.5)
+	tw.tween_callback(func():
+		if multiplayer.is_server():
+			_complete())
+
+
+const WARP_SHADER := """
+shader_type canvas_item;
+uniform float amount = 0.0;
+float h(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+void fragment() {
+	vec2 p = UV - 0.5;
+	p.x *= 1.777;
+	float r = length(p);
+	float a = atan(p.y, p.x);
+	// Streaks: each angle bucket is a star stretched outward, longer as we speed up.
+	float bucket = floor(a * 120.0);
+	float off = h(bucket);
+	float speed = amount * amount * 3.0;
+	float pos = fract(off + TIME * (0.3 + speed));
+	float len = 0.02 + speed * 0.25;
+	float streak = smoothstep(len, 0.0, abs(r - pos * 0.9)) * step(0.6, h(bucket + 7.0));
+	vec3 col = mix(vec3(0.6, 0.8, 1.0), vec3(0.8, 0.5, 1.0), off) * streak * 2.0;
+	// A white tunnel bloom at the end.
+	float flash = smoothstep(0.75, 1.0, amount);
+	col += vec3(0.7, 0.85, 1.0) * smoothstep(0.5, 0.0, r) * amount * 0.6;
+	COLOR = vec4(mix(col, vec3(1.0), flash), clamp(amount * 1.5, 0.0, 1.0) * max(streak, max(flash, amount * 0.5)));
+}
+"""
+
+
+func _dev_eva(dir: String) -> void:
+	await get_tree().create_timer(6.0).timeout
+	request_interact("EvaHarness")
+	await get_tree().create_timer(3.0).timeout
+	var me = local_player
+	var w0: Node3D = info["eva"]["welds"][0]["node"]
+	me.look_at(Vector3(w0.global_position.x, me.global_position.y, w0.global_position.z), Vector3.UP)
+	me.head.rotation.x = -0.25
+	await get_tree().create_timer(1.0).timeout
+	get_viewport().get_texture().get_image().save_png(dir + "/eva1.png")
+	me.head.rotation.x = 0.1
+	me.rotate_y(PI * 0.8)
+	await get_tree().create_timer(0.5).timeout
+	get_viewport().get_texture().get_image().save_png(dir + "/eva2.png")
+	for i in 3:
+		request_interact("EvaWeld%d" % i)
+	await get_tree().create_timer(5.0).timeout
+	print("[EvaTest] state=%d welds=%d pos=%s" % [eva_state, _welds_done, me.global_position])
+	get_viewport().get_texture().get_image().save_png(dir + "/eva3.png")
+	_play_warp()
+	await get_tree().create_timer(4.5).timeout
+	get_viewport().get_texture().get_image().save_png(dir + "/warp.png")
+	get_tree().quit()

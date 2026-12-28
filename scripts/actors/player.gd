@@ -131,7 +131,8 @@ var scare_flash := 0.0
 var aiming := false
 var scoped := false
 var bolt_t := 0.0
-var _boost_cd := 0.0 # bolt-action cycle time left after a shot
+var _boost_cd := 0.0
+var _weld_fx_t := 0.0 # bolt-action cycle time left after a shot
 var scope_kind := 0 # 0 sniper scope, 1 ACOG
 var _regen_wait := 0.0
 var _slide_t := 0.0
@@ -263,7 +264,7 @@ func _setup_local() -> void:
 	camera = Camera3D.new()
 	camera.fov = _base_fov()
 	camera.near = 0.02
-	camera.far = 400.0
+	camera.far = 9000.0 if level and level.chapter.get("space", false) else 400.0 # orbit: the planets are kilometres away
 	camera.current = not (level and level.cinematic) # a cutscene keeps its own camera
 	head.add_child(camera)
 	flashlight.light_energy = 9.0
@@ -709,6 +710,17 @@ func _local_physics(delta: float) -> void:
 	camera.h_offset = sin(st * 31.0) * sin(st * 7.3) * sk
 	camera.v_offset = cos(st * 27.0) * sin(st * 5.1) * sk
 	_sync_out()
+
+
+## Host -> owner: move this survivor (EVA airlock in and out).
+@rpc("any_peer", "call_local", "reliable")
+func teleport_to(pos: Vector3) -> void:
+	if not is_local:
+		return
+	global_position = pos
+	velocity = Vector3.ZERO
+	_prev_pos = pos
+	_cur_pos = pos
 
 
 func _sync_out() -> void:
@@ -1347,6 +1359,14 @@ func _update_interaction(delta: float, can_act: bool) -> void:
 		return
 	if Input.is_action_pressed("interact"):
 		interact_progress += delta
+		if interact_target.get("action") == "eva_weld": # the welding torch: sparks and a hiss
+			_weld_fx_t -= delta
+			if _weld_fx_t <= 0.0:
+				_weld_fx_t = 0.07
+				var tp: Vector3 = interact_target.global_position + Vector3(randf_range(-0.3, 0.3), -0.35, randf_range(-0.3, 0.3))
+				Fx.impact(level.fx_root, tp, Vector3.UP)
+				if randf() < 0.3:
+					Sfx.play_3d("saw_grind", tp, -10.0, 0.2, 20.0)
 		if interact_progress >= hold:
 			interact_progress = 0.0
 			_complete_interaction()

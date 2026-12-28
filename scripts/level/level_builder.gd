@@ -944,7 +944,8 @@ func _end_room() -> void:
 	Props.cylinder(root, beacon_pos + Vector3(0, 0.6, 0), 0.08, 1.2, metal)
 	var head_mat := Mat.emissive(Color(1.0, 0.15, 0.08), 0.2).duplicate() as StandardMaterial3D
 	var head := Props.box(root, beacon_pos + Vector3(0, 1.3, 0), Vector3(0.35, 0.3, 0.35), head_mat, false)
-	var it := _interactable("Beacon", beacon_pos + Vector3(0, 1.0, 0), "beacon", "Light the beacon (everyone must be inside)", 1.5)
+	var it := _interactable("Beacon", beacon_pos + Vector3(0, 1.0, 0), "beacon",
+		"Engage the warp drive (everyone must be aboard)" if chapter.get("warp", false) else "Light the beacon (everyone must be inside)", 1.5)
 	var light := OmniLight3D.new()
 	light.light_color = Color(1.0, 0.2, 0.1)
 	light.light_energy = 0.0
@@ -1026,6 +1027,9 @@ func _pier() -> void:
 
 func _place_blockades() -> void:
 	for e in chapter["events"]:
+		if e["type"] == "eva":
+			_build_eva(e)
+			continue
 		if e["type"] == "holdout" and e.has("blockade"):
 			var rh := _seg_at(float(e["blockade"]))
 			if not rh.is_empty():
@@ -1049,6 +1053,90 @@ func _place_blockades() -> void:
 			var z: float = r[1]
 			_seg["blocked"].append([z - 6.0, z + 6.0])
 			info["blockades"].append({"node": _blockade(z), "at": float(e["blockade"])})
+
+
+## Kestrel Station EVA: a pressure door seals the module (the hull beyond
+## is breached), a harness rack by it, and outside, high above the station,
+## a stretch of white hull with three ruptured panels to weld shut.
+func _build_eva(e: Dictionary) -> void:
+	var r := _seg_at(float(e["blockade"]))
+	if r.is_empty():
+		push_warning("eva blockade in an intersection")
+		return
+	_begin(r[0])
+	var z: float = r[1]
+	_seg["blocked"].append([z - 6.0, z + 6.0])
+	var door := _shutter(z)
+	info["blockades"].append({"node": door, "at": float(e["blockade"]), "shutter": true})
+	# A red emergency strip on the door.
+	Props.box(door, Vector3(0, 1.5, -0.85), Vector3(half_width * 1.6, 0.12, 0.05), Mat.emissive(Color(1.0, 0.1, 0.05), 3.0), false)
+	var inside := _g(Vector3(KERB - 2.5, 0.2, z + 5.0))
+	var harness := _interactable("EvaHarness", _g(Vector3(KERB - 1.2, 1.2, z + 4.0)) - root.position + root.position, "eva_harness", "Put on the EVA harness and go outside", 1.5)
+	harness.reparent(base)
+	harness.global_position = _g(Vector3(KERB - 1.2, 1.2, z + 4.0))
+	var rack := Props.box(base, harness.global_position + Vector3(0, -0.2, 0), Vector3(0.6, 1.8, 0.8), Mat.flat(Color(0.95, 0.5, 0.1), 0.4, 0.3), false)
+	rack.name = "HarnessRack"
+	# The hull outside: 45 m up, a broad white deck with ribs and antennae.
+	var out := Node3D.new()
+	out.name = "Exterior"
+	base.add_child(out)
+	var c := _g(Vector3(0, 0, z))
+	var dirv := (_g(Vector3(0, 0, z - 1.0)) - c).normalized()
+	out.global_position = c + Vector3.UP * 45.0
+	out.look_at(out.global_position + dirv, Vector3.UP)
+	var hull := Mat.flat(Color(0.9, 0.91, 0.93), 0.25, 0.1)
+	var dark := Mat.flat(Color(0.1, 0.1, 0.12), 0.4, 0.6)
+	Props.box(out, Vector3(0, -0.5, 0), Vector3(16.0, 1.0, 46.0), hull, true)
+	for k in 8:
+		Props.box(out, Vector3(0, 0.15, -21.0 + k * 6.0), Vector3(16.2, 0.3, 0.5), dark, true)
+	for sx in [-1.0, 1.0]:
+		Props.box(out, Vector3(sx * 7.6, 0.6, 0), Vector3(0.12, 1.2, 46.0), Mat.flat(Color(0.95, 0.6, 0.1), 0.5, 0.3), true) # handrails
+		Props.box(out, Vector3(sx * 7.6, 0.1, 0), Vector3(0.6, 0.2, 46.0), dark, true)
+	for k in 3: # antennae and a dish
+		var ax := -5.0 + k * 5.0
+		Props.box(out, Vector3(ax, 3.0, -19.0 + k * 2.0), Vector3(0.12, 6.0, 0.12), dark, false)
+		Props.box(out, Vector3(ax, 6.0, -19.0 + k * 2.0), Vector3(0.25, 0.25, 0.25), Mat.emissive(Color(1, 0.2, 0.1), 4.0), false)
+	var hatch_pos := Vector3(0, 0.05, 20.0)
+	Props.model(out, "station.glb", "Hatch_0", hatch_pos, PI)
+	var welds: Array = []
+	var spots := [Vector3(-4.5, 0.05, 8.0), Vector3(4.0, 0.05, -4.0), Vector3(-2.0, 0.05, -15.0)]
+	for i in spots.size():
+		var holder := Node3D.new()
+		out.add_child(holder)
+		holder.position = spots[i]
+		Props.box(holder, Vector3(0, 0.08, 0), Vector3(2.2, 0.16, 2.2), dark, false)
+		var crack := Props.box(holder, Vector3(0, 0.18, 0), Vector3(1.4, 0.04, 0.18), Mat.emissive(Color(1.0, 0.45, 0.1), 5.0), false)
+		crack.rotation.y = 0.6 * i
+		var sp := CPUParticles3D.new() # venting atmosphere and sparks
+		sp.amount = 30
+		sp.lifetime = 1.0
+		sp.direction = Vector3.UP
+		sp.spread = 25.0
+		sp.initial_velocity_min = 1.5
+		sp.initial_velocity_max = 3.0
+		sp.gravity = Vector3.ZERO
+		var q := QuadMesh.new()
+		q.size = Vector2(0.06, 0.06)
+		var pm := StandardMaterial3D.new()
+		pm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		pm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		pm.albedo_color = Color(1.6, 0.9, 0.5)
+		q.material = pm
+		sp.mesh = q
+		sp.position = Vector3(0, 0.25, 0)
+		holder.add_child(sp)
+		var light := OmniLight3D.new()
+		light.light_color = Color(1.0, 0.5, 0.2)
+		light.light_energy = 2.0
+		light.omni_range = 4.0
+		light.position = Vector3(0, 0.6, 0)
+		holder.add_child(light)
+		var it := _interactable("EvaWeld%d" % i, Vector3.ZERO, "eva_weld", "Weld the breach shut", 3.5, false, {"index": i})
+		it.reparent(holder)
+		it.position = Vector3(0, 0.6, 0)
+		welds.append({"node": it, "fx": sp, "crack": crack, "light": light})
+	info["eva"] = {"harness": harness, "inside": inside, "outside": out.to_global(hatch_pos + Vector3(0, 0.3, -2.5)),
+		"anchor": out.to_global(hatch_pos + Vector3(0, 1.0, 0)), "welds": welds, "exterior": out, "at": float(e["at"]), "blockade": float(e["blockade"])}
 
 
 ## Holdout chapter: a steel security shutter across the street. It rolls up

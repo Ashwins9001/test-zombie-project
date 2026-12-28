@@ -488,6 +488,7 @@ func _space(chapter: Dictionary, center: Vector3) -> void:
 	moon.material_override = Mat.flat(Color(0.55, 0.53, 0.5), 0.95, 0.0)
 	add_child(moon)
 	moon.global_position = center + Vector3(700.0, 260.0, 600.0)
+	_space_extras(center, light_dir)
 
 
 # ---------------------------------------------------------------- Mars
@@ -565,9 +566,119 @@ void fragment() {
 	float stars = step(0.996, h(floor(UV * 900.0))) * disc;
 	float v = (arms * dust * 1.6 + core) * disc;
 	vec3 col = mix(tint, vec3(1.0, 0.85, 0.65), clamp(core, 0.0, 1.0)) * v + vec3(stars);
-	ALBEDO = col;
+	ALBEDO = col * 2.4;
 }
 """
+
+const GIANT_SHADER := """
+shader_type spatial;
+render_mode unshaded, fog_disabled;
+uniform vec3 sun_dir = vec3(0.5, 0.4, 0.7);
+varying vec3 obj_n;
+float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+void vertex() { obj_n = normalize(VERTEX); }
+void fragment() {
+	float lat = obj_n.y;
+	float lon = atan(obj_n.z, obj_n.x);
+	float turb = n2(vec2(lon * 6.0 + TIME * 0.01, lat * 30.0)) * 0.6 + n2(vec2(lon * 20.0, lat * 90.0)) * 0.3;
+	float band = sin(lat * 26.0 + turb * 2.5);
+	vec3 col = mix(vec3(0.85, 0.62, 0.42), vec3(0.98, 0.9, 0.78), band * 0.5 + 0.5);
+	col = mix(col, vec3(0.6, 0.3, 0.2), smoothstep(0.7, 0.95, n2(vec2(lon * 3.0, lat * 12.0))) * 0.6);
+	// A great storm.
+	float storm = smoothstep(0.12, 0.0, length(vec2((lon - 0.8) * 0.6, lat + 0.25)));
+	col = mix(col, vec3(0.75, 0.25, 0.15), storm);
+	vec3 wn = normalize((MODEL_MATRIX * vec4(obj_n, 0.0)).xyz);
+	float lit = clamp(dot(wn, normalize(sun_dir)) * 1.3 + 0.15, 0.03, 1.0);
+	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
+	ALBEDO = col * lit * 1.3 + vec3(1.0, 0.8, 0.6) * rim * lit * 0.6;
+}
+"""
+
+const RING_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, fog_disabled;
+void fragment() {
+	float r = length(UV * 2.0 - 1.0);
+	float bands = 0.5 + 0.5 * sin(r * 140.0) * sin(r * 37.0);
+	float ring = smoothstep(0.55, 0.6, r) * smoothstep(1.0, 0.92, r) * (1.0 - smoothstep(0.74, 0.76, r) * smoothstep(0.79, 0.77, r));
+	ALBEDO = vec3(0.9, 0.78, 0.62) * ring * (0.4 + bands * 0.6) * 0.8;
+}
+"""
+
+const ATMO_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_front, depth_draw_never, fog_disabled;
+void fragment() {
+	float rim = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 2.5);
+	ALBEDO = vec3(0.3, 0.6, 1.0) * rim * 1.6;
+}
+"""
+
+
+## A ringed gas giant high in the sky and a blue atmosphere limb on Tethys.
+func _space_extras(center: Vector3, light_dir: Vector3) -> void:
+	var giant := MeshInstance3D.new()
+	var gs := SphereMesh.new()
+	gs.radius = 260.0
+	gs.height = 520.0
+	gs.radial_segments = 96
+	gs.rings = 48
+	giant.mesh = gs
+	var gm := ShaderMaterial.new()
+	var gsh := Shader.new()
+	gsh.code = GIANT_SHADER
+	gm.shader = gsh
+	gm.set_shader_parameter("sun_dir", -light_dir)
+	giant.material_override = gm
+	add_child(giant)
+	giant.global_position = center + Vector3(-900.0, 420.0, -1300.0)
+	giant.rotation = Vector3(0.35, 0.0, 0.25)
+	var ring := MeshInstance3D.new()
+	var rq := QuadMesh.new()
+	rq.size = Vector2(1300, 1300)
+	rq.orientation = PlaneMesh.FACE_Y
+	ring.mesh = rq
+	var rmat := ShaderMaterial.new()
+	var rsh := Shader.new()
+	rsh.code = RING_SHADER
+	rmat.shader = rsh
+	ring.material_override = rmat
+	giant.add_child(ring)
+	# Tethys' atmosphere: a thin glowing limb all along the horizon.
+	var atmo := MeshInstance3D.new()
+	var asp := SphereMesh.new()
+	asp.radius = 6090.0
+	asp.height = 12180.0
+	asp.radial_segments = 160
+	asp.rings = 80
+	atmo.mesh = asp
+	var am := ShaderMaterial.new()
+	var ash := Shader.new()
+	ash.code = ATMO_SHADER
+	am.shader = ash
+	atmo.material_override = am
+	add_child(atmo)
+	atmo.global_position = center + Vector3(0.0, -6150.0, 0.0)
+	# Coloured star clusters.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 777
+	for c in 5:
+		var dir := Vector3(rng.randf_range(-1, 1), rng.randf_range(0.05, 0.8), rng.randf_range(-1, 1)).normalized()
+		var tint: Color = [Color(1.4, 0.8, 1.6), Color(0.8, 1.2, 1.8), Color(1.8, 1.3, 0.8)][c % 3]
+		var ts: Array = []
+		for i in 160:
+			var off := Vector3(rng.randfn(0, 1), rng.randfn(0, 1), rng.randfn(0, 1)) * 60.0
+			ts.append(Transform3D(Basis().scaled(Vector3.ONE * rng.randf_range(0.8, 2.6)), center + dir * 1450.0 + off))
+		var q := QuadMesh.new()
+		q.size = Vector2.ONE
+		var sm := StandardMaterial3D.new()
+		sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		sm.albedo_color = tint
+		sm.disable_fog = true
+		_mm(ts, q, sm)
 
 
 ## A spiral galaxy and two nebula clouds hanging in the black, seen through

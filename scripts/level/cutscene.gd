@@ -109,7 +109,7 @@ func _ready() -> void:
 
 	camera = Camera3D.new()
 	camera.fov = 60.0
-	camera.far = 400.0
+	camera.far = 9000.0
 	visible = false
 
 

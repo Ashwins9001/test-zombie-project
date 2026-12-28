@@ -409,11 +409,14 @@ const CHAPTERS := [
 			["VESPER", "There's a transfer ship on the far ring, the Long Night. Fuelled, pointed at Mars. Fight through the station and get aboard."],
 		],
 		"outro": [
+			["VESPER", "Warp drive's hot. Course locked for Tharsis Deep. Hold onto something."],
+			["COMMAND", "Long Night, you are clear. Punch it."],
 			["VESPER", "Hatch sealed. Undocking. Whatever's still banging on that door can have the station."],
 			["MAREN LOG", "\"The Saint Veyra wasn't a research ship. It was a sample return. It came from the Tharsis dig on Mars, and it brought the Bloom with it.\""],
 			["COMMAND", "Long Night, your course is locked for Tharsis Deep. If the Bloom started there, maybe the answer is there too. Six weeks. Try to sleep."],
 		],
 		"objective": "Float through the station modules and reach the transfer ship on the far ring",
+		"warp": true, # the ending is a warp jump from the command deck (level._play_warp)
 		"seed": 9901,
 		"route": [
 			{"len": 70.0, "turn": "left", "side": "supplies"},
@@ -447,8 +450,8 @@ const CHAPTERS := [
 			{"type": "line", "at": 60.0, "speaker": "ROOK", "text": "Look out the window. That's home down there. That's what it looks like from up here."},
 			{"type": "swarm", "at": 95.0, "count": 18, "drops": 6, "speaker": "COMMAND", "text": "Movement in the lab module! They're coming out of the racks!"},
 			{"type": "line", "at": 130.0, "speaker": "GRAFFITI", "text": "\"IT GROWS IN THE AIR FILTERS. DON'T BREATHE.\""},
-			{"type": "boss", "at": 160.0, "boss": "matriarch", "blockade": 200.0, "drop": "lance",
-				"after": "Reach the Long Night's airlock and seal it"},
+			{"type": "line", "at": 165.0, "speaker": "VESPER", "text": "Hull breach ahead. The pressure door won't open until the hull's sealed. There's an EVA harness by the door. Someone's going outside."},
+			{"type": "eva", "at": 185.0, "blockade": 200.0},
 			{"type": "swarm", "at": 210.0, "count": 20, "drops": 6},
 			{"type": "line", "at": 225.0, "speaker": "VESPER", "text": "Airlock's green. Get in and light the docking beacon, I'll do the rest."},
 		],
