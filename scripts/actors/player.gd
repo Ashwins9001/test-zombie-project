@@ -130,7 +130,8 @@ var damage_flash := 0.0
 var scare_flash := 0.0
 var aiming := false
 var scoped := false
-var bolt_t := 0.0 # bolt-action cycle time left after a shot
+var bolt_t := 0.0
+var _boost_cd := 0.0 # bolt-action cycle time left after a shot
 var scope_kind := 0 # 0 sniper scope, 1 ACOG
 var _regen_wait := 0.0
 var _slide_t := 0.0
@@ -422,6 +423,13 @@ func _local_physics(delta: float) -> void:
 	if not is_on_floor():
 		var g: float = level.gravity_scale if level else 1.0
 		velocity.y -= GRAVITY * g * delta
+		if g < 0.3 and not downed and not dead and Input.is_action_just_pressed("sprint") and _boost_cd <= 0.0:
+			# Rocket blasters: a burst along where you're looking.
+			_boost_cd = 0.9
+			velocity += -camera.global_transform.basis.z * 9.0
+			velocity = velocity.limit_length(13.0)
+			Sfx.play_ui("rocket_fire", -6.0, 0.1)
+			level.launch_puff(global_position + Vector3.UP * 0.6)
 		if g < 0.3 and not downed and not dead:
 			# Micro-gravity: suit thrusters. Hold jump to rise, crouch to sink.
 			if Input.is_action_pressed("jump"):
@@ -435,6 +443,7 @@ func _local_physics(delta: float) -> void:
 	throw_cooldown -= delta
 	noise_cooldown -= delta
 	_slide_cd -= delta
+	_boost_cd -= delta
 	_momentum_t -= delta
 	_sprint_block -= delta
 	adrenaline -= delta

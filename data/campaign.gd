@@ -424,10 +424,12 @@ const CHAPTERS := [
 		"space": true,
 		"gravity": 0.22, # micro-gravity: long floating jumps, hold SPACE to thrust upward
 		"ground": "concrete_wall_008",
-		"ground_tint": Color(0.62, 0.64, 0.68),
-		"backdrop": ["space"],
+		"ground_tint": Color(0.92, 0.93, 0.95),
+		"ground_gloss": true,
+		"backdrop": ["space", "galaxy"],
 		"specials": {"wisp": 3, "phaser": 2, "stalker": 2, "screamer": 1},
 		"floaters": 0.45, # share of the infected drifting weightless
+		"zombie_kit": "astro", # the crew, still in their suits
 		"daylight": false,
 		"ambient_color": Color(0.5, 0.55, 0.62),
 		"moon_color": Color(1.0, 0.97, 0.9),

@@ -76,6 +76,8 @@ func build(chapter: Dictionary, bounds: AABB) -> void:
 				_model("cathedral.glb", p, -a + PI * 0.5, 1.0)
 			"space":
 				_space(chapter, center)
+			"galaxy":
+				_galaxy(center)
 			"mars":
 				_mars(center, radius, rng)
 
@@ -540,3 +542,55 @@ func _mars(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
 		mi.material_override = mm
 		add_child(mi)
 		mi.global_position = center + (m[0] as Vector3)
+
+
+const GALAXY_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, fog_disabled, depth_draw_never;
+uniform vec3 tint = vec3(0.6, 0.7, 1.0);
+uniform float seed = 1.0;
+float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + seed) * 43758.5453); }
+float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 6; i++) { s += a * n2(p); p *= 2.1; a *= 0.5; } return s; }
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p);
+	float ang = atan(p.y, p.x);
+	// Two logarithmic spiral arms, a bright core, dust lanes and scattered stars.
+	float arms = pow(0.5 + 0.5 * cos(2.0 * ang - log(r + 0.02) * 5.5), 3.0);
+	float dust = fbm(p * 6.0);
+	float core = exp(-r * 9.0) * 2.5;
+	float disc = smoothstep(1.0, 0.1, r);
+	float stars = step(0.996, h(floor(UV * 900.0))) * disc;
+	float v = (arms * dust * 1.6 + core) * disc;
+	vec3 col = mix(tint, vec3(1.0, 0.85, 0.65), clamp(core, 0.0, 1.0)) * v + vec3(stars);
+	ALBEDO = col;
+}
+"""
+
+
+## A spiral galaxy and two nebula clouds hanging in the black, seen through
+## the station's big windows.
+func _galaxy(center: Vector3) -> void:
+	var specs := [
+		[Vector3(900, 350, -1100), 900.0, Color(0.55, 0.65, 1.0), 1.0],
+		[Vector3(-1200, 500, 400), 1300.0, Color(1.0, 0.35, 0.55), 7.0], # a magenta nebula
+		[Vector3(600, 150, 1200), 1100.0, Color(0.3, 0.9, 0.8), 13.0], # teal
+	]
+	for g in specs:
+		var mi := MeshInstance3D.new()
+		var q := QuadMesh.new()
+		q.size = Vector2(g[1], g[1])
+		mi.mesh = q
+		var m := ShaderMaterial.new()
+		var sh := Shader.new()
+		sh.code = GALAXY_SHADER
+		m.shader = sh
+		m.set_shader_parameter("tint", g[2])
+		m.set_shader_parameter("seed", g[3])
+		mi.material_override = m
+		add_child(mi)
+		mi.global_position = center + (g[0] as Vector3)
+		mi.look_at(center, Vector3.UP)
+		mi.rotate_object_local(Vector3.FORWARD, float(g[3]))

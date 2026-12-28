@@ -333,8 +333,9 @@ func _build_environment() -> void:
 		env.background_mode = Environment.BG_COLOR
 		env.background_color = Color(0.0, 0.0, 0.004)
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-		env.ambient_light_energy = 0.9
-		_ambient = 0.9
+		env.ambient_light_energy = 0.4
+		_ambient = 0.4
+		env.ambient_light_color = Color(0.8, 0.85, 1.0)
 		env.fog_density = 0.0015
 		_fog_base = 0.0015
 		env.volumetric_fog_density = 0.002

@@ -241,7 +241,10 @@ func _ground() -> void:
 	Props.blocker(base, Vector3(c.x, -0.5, c.z), Vector3(b.size.x, 1.0, b.size.z))
 	var ground_tex: String = chapter.get("ground", "asphalt_02")
 	var ground_tint: Color = chapter.get("ground_tint", Color(0.7, 0.7, 0.7))
-	Props.box(base, Vector3(c.x, -0.04, c.z), Vector3(b.size.x, 0.1, b.size.z), Mat.surface(ground_tex, 4.0, ground_tint, 0.45 if wet else 1.0), false)
+	var ground_mat: Material = Mat.surface(ground_tex, 4.0, ground_tint, 0.45 if wet else 1.0)
+	if chapter.get("ground_gloss", false):
+		ground_mat = Mat.flat(ground_tint, 0.12, 0.1) # polished deck
+	Props.box(base, Vector3(c.x, -0.04, c.z), Vector3(b.size.x, 0.1, b.size.z), ground_mat, false)
 
 
 func _sidewalks(length: float, z0: float) -> void:
@@ -351,8 +354,8 @@ func _facade_mat() -> Material:
 		"glass": # downtown curtain-wall towers
 			var tints := [Color(0.45, 0.6, 0.72), Color(0.55, 0.5, 0.42), Color(0.4, 0.62, 0.6), Color(0.6, 0.64, 0.68)]
 			return Mat.curtain_wall(tints[rng.randi() % tints.size()])
-		"station": # padded white module panels
-			return Mat.surface("plastered_wall_04", 3.0, Color(0.9, 0.9, 0.86))
+		"station": # glossy white starship panels
+			return Mat.flat(Color(0.93, 0.94, 0.96), 0.18, 0.05)
 		"mars": # rust-red basalt cliffs
 			return Mat.surface("sand_01", 6.0, Color(0.6, 0.32, 0.2).darkened(rng.randf() * 0.2))
 		"desert": # sandstone blocks, some lime-washed in ochre
@@ -1711,12 +1714,24 @@ func _mm(transforms: Array, mesh: Mesh, mat: Material) -> void:
 ## One wall section of a station module: padded panels from deck to ceiling,
 ## a porthole (an actual hole with glass, so you see space) or a rack of
 ## drawers and strapped-down cargo, chamfered corners and a yellow handrail.
+## Clear viewport glass: you see the stars and the planet through it.
+var _sg: StandardMaterial3D
+func _space_glass() -> StandardMaterial3D:
+	if _sg == null:
+		_sg = StandardMaterial3D.new()
+		_sg.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_sg.albedo_color = Color(0.6, 0.75, 0.9, 0.08)
+		_sg.metallic = 0.3
+		_sg.roughness = 0.02
+	return _sg
+
+
 func _station_wall(side: float, z_start: float, w: float) -> void:
 	var panel := _facade_mat()
 	var cz := z_start - w * 0.5
 	var x := side * (KERB + 0.3)
 	var H := STATION_H
-	if w > 8.0 and rng.randf() < 0.3:
+	if w > 5.0 and rng.randf() < 0.7:
 		# Observation viewport: most of the wall is window.
 		var y0 := 1.4
 		var y1 := 5.8
@@ -1724,7 +1739,7 @@ func _station_wall(side: float, z_start: float, w: float) -> void:
 		Props.box(root, Vector3(x, (y1 + H) * 0.5, cz), Vector3(0.6, H - y1, w), panel, true)
 		for e in [z_start - 0.5, z_start - w + 0.5]:
 			Props.box(root, Vector3(x, (y0 + y1) * 0.5, e), Vector3(0.6, y1 - y0, 1.0), panel, true)
-		Props.box(root, Vector3(x, (y0 + y1) * 0.5, cz), Vector3(0.05, y1 - y0, w - 2.0), Mat.glass(), true)
+		Props.box(root, Vector3(x, (y0 + y1) * 0.5, cz), Vector3(0.05, y1 - y0, w - 2.0), _space_glass(), true)
 		var metal := Mat.flat(Color(0.5, 0.52, 0.55), 0.35, 0.85)
 		var mz := z_start - 1.0
 		while mz > z_start - w + 1.0:
@@ -1740,7 +1755,7 @@ func _station_wall(side: float, z_start: float, w: float) -> void:
 		Props.box(root, Vector3(x, wy, z_start - a * 0.5), Vector3(0.6, hs * 2.0, a), panel, true)
 		var b := (cz - hs) - (z_start - w)
 		Props.box(root, Vector3(x, wy, z_start - w + b * 0.5), Vector3(0.6, hs * 2.0, b), panel, true)
-		Props.box(root, Vector3(x, wy, cz), Vector3(0.04, hs * 2.0, hs * 2.0), Mat.glass(), true)
+		Props.box(root, Vector3(x, wy, cz), Vector3(0.04, hs * 2.0, hs * 2.0), _space_glass(), true)
 		Props.model(root, "station.glb", "Porthole_0", Vector3(side * (KERB - 0.02), wy, cz), 0.0)
 	else:
 		Props.box(root, Vector3(x, H * 0.5, cz), Vector3(0.6, H, w), panel, true)
@@ -1752,7 +1767,11 @@ func _station_wall(side: float, z_start: float, w: float) -> void:
 	for y in [1.1, H - 1.1]:
 		var ch := Props.box(root, Vector3(side * (KERB - 1.0), y, cz), Vector3(0.3, 3.1, w), panel, false)
 		ch.rotation.z = side * (0.785 if y < 2.0 else -0.785)
-	Props.box(root, Vector3(side * (KERB - 0.12), 1.6, cz), Vector3(0.05, 0.05, w), Mat.flat(Color(0.95, 0.75, 0.1), 0.5, 0.2), false)
+	# Black trim bands and a glowing strip where wall meets deck.
+	var black := Mat.flat(Color(0.03, 0.03, 0.035), 0.25, 0.3)
+	Props.box(root, Vector3(side * (KERB - 0.03), 6.3, cz), Vector3(0.06, 0.25, w), black, false)
+	Props.box(root, Vector3(side * (KERB - 2.05), 0.03, cz), Vector3(0.12, 0.04, w), Mat.emissive(Color(0.75, 0.88, 1.0), 2.5), false)
+	Props.box(root, Vector3(side * (KERB - 2.25), 0.025, cz), Vector3(0.25, 0.03, w), black, false)
 
 
 ## Ceiling, ring frames every 6 m, light bars, emergency lights and cargo
