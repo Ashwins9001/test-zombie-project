@@ -188,6 +188,8 @@ func _ready() -> void:
 	_add_ambience()
 	if chapter["rain"]:
 		_add_rain()
+	if chapter.has("weather"):
+		_add_weather(String(chapter["weather"]))
 	objective = chapter["objective"]
 	hud.set_objective(objective)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -589,7 +591,7 @@ func _tick_creep(delta: float) -> void:
 	_static_player.set_meta("k", k)
 	_static_player.volume_db = lerpf(-60.0, -15.0, k) if k > 0.01 else -80.0
 	if post_material:
-		post_material.set_shader_parameter("interference", k * (0.55 if Game.settings["film_fx"] else 0.0))
+		post_material.set_shader_parameter("interference", k * (0.15 if Game.settings["film_fx"] else 0.0))
 	if _motes:
 		_motes.global_position = cam.global_position
 	_tick_glimpse(delta, cam)
@@ -764,6 +766,87 @@ func _add_rain() -> void:
 	rain.draw_pass_1 = quad
 	rain.local_coords = false
 	add_child(rain)
+
+
+## Chapter weather other than rain, so every chapter feels different:
+##   spores - glowing teal Bloom motes drifting up and around
+##   embers - hot sparks and grey ash falling from the burning towers
+##   acid   - slanting sickly-green rain
+##   snow   - a driving blizzard
+var weather: GPUParticles3D
+func _add_weather(kind: String) -> void:
+	weather = GPUParticles3D.new()
+	weather.visibility_aabb = AABB(Vector3(-30, -30, -30), Vector3(60, 60, 60))
+	weather.local_coords = false
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(22, 6, 22)
+	var quad := QuadMesh.new()
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	m.vertex_color_use_as_albedo = true
+	match kind:
+		"spores":
+			weather.amount = 900
+			weather.lifetime = 7.0
+			pm.direction = Vector3(0, 1, 0)
+			pm.spread = 60.0
+			pm.initial_velocity_min = 0.1
+			pm.initial_velocity_max = 0.5
+			pm.gravity = Vector3(0, 0.05, 0)
+			pm.turbulence_enabled = true
+			pm.turbulence_noise_strength = 1.5
+			quad.size = Vector2(0.05, 0.05)
+			m.albedo_color = Color(0.4, 2.2, 1.7, 0.85)
+			m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		"embers":
+			weather.amount = 1400
+			weather.lifetime = 5.0
+			pm.direction = Vector3(0.2, -1, 0)
+			pm.spread = 40.0
+			pm.initial_velocity_min = 0.5
+			pm.initial_velocity_max = 1.5
+			pm.gravity = Vector3(0.3, -0.4, 0)
+			pm.turbulence_enabled = true
+			pm.turbulence_noise_strength = 0.8
+			quad.size = Vector2(0.045, 0.045)
+			var g := Gradient.new()
+			g.set_color(0, Color(2.5, 0.9, 0.2, 1.0))
+			g.set_color(1, Color(0.35, 0.33, 0.32, 0.8)) # glowing ember cooling to ash
+			var gt := GradientTexture1D.new()
+			gt.gradient = g
+			pm.color_initial_ramp = gt
+		"acid":
+			weather.amount = 4000
+			weather.lifetime = 1.1
+			pm.emission_box_extents = Vector3(22, 0.5, 22)
+			pm.direction = Vector3(0.35, -1, 0.1)
+			pm.spread = 4.0
+			pm.initial_velocity_min = 18.0
+			pm.initial_velocity_max = 24.0
+			pm.gravity = Vector3(0, -12, 0)
+			quad.size = Vector2(0.014, 0.5)
+			m.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+			m.albedo_color = Color(0.55, 0.9, 0.3, 0.3)
+		"snow":
+			weather.amount = 5000
+			weather.lifetime = 4.0
+			pm.direction = Vector3(1, -0.4, 0.2)
+			pm.spread = 20.0
+			pm.initial_velocity_min = 5.0
+			pm.initial_velocity_max = 9.0
+			pm.gravity = Vector3(0, -1.5, 0)
+			pm.turbulence_enabled = true
+			pm.turbulence_noise_strength = 2.0
+			pm.emission_box_extents = Vector3(26, 8, 26)
+			quad.size = Vector2(0.05, 0.05)
+			m.albedo_color = Color(0.95, 0.97, 1.0, 0.9)
+	weather.process_material = pm
+	quad.material = m
+	weather.draw_pass_1 = quad
+	add_child(weather)
 
 
 func _bake_navigation() -> void:
@@ -2900,6 +2983,8 @@ func _process(delta: float) -> void:
 			if truck:
 				print("[Debug] truck state=%d dist=%.0f hp=%.0f stops=%s pos=%s" % [truck.state, truck.net_dist, truck.hp, str(truck.stops), truck.global_position.snapped(Vector3.ONE)])
 	var cam := get_viewport().get_camera_3d()
+	if weather and cam:
+		weather.global_position = cam.global_position + Vector3(0, 4, 0)
 	if rain and cam:
 		rain.global_position = cam.global_position + Vector3(0, 12, 0)
 		rain.emitting = not info["start_zone"].has_point(cam.global_position) and not info["end_zone"].has_point(cam.global_position)
