@@ -13,6 +13,7 @@ extends CharacterBody3D
 ## sprinting). During a slide, jump or crouch/sprint again to "slide cancel":
 ## you pop out of the slide keeping your speed, so chained slides are fast.
 
+const Armory = preload("res://data/armory.gd")
 const Catalog = preload("res://data/catalog.gd")
 const Humanoid = preload("res://scripts/actors/humanoid.gd")
 const ViewModel = preload("res://scripts/weapons/view_model.gd")
@@ -88,6 +89,7 @@ var flashlight_on := true
 var peer_id := 1
 var display_name := "Survivor"
 var look_index := 0
+var armor_loadout: Dictionary = {}
 var level = null # the Level node
 
 # ---- Local (owner only)
@@ -169,6 +171,7 @@ func setup(data: Dictionary, lvl) -> void:
 	name = str(peer_id)
 	display_name = data["name"]
 	look_index = int(data["look"]) % LOOKS.size()
+	armor_loadout = Armory.sanitize(data.get("armor", {}))
 	position = data["pos"]
 	rotation.y = data.get("yaw", 0.0)
 	net_position = position
@@ -205,7 +208,7 @@ func _ready() -> void:
 
 	var look: Dictionary = LOOKS[look_index]
 	body = Humanoid.new()
-	body.build({
+	var cfg := {
 		"zombie": false,
 		"skin": Mat.organic(look["skin"], 0.15, 0.0, 0.6, 0.0, 10 + look_index),
 		"shirt": Mat.organic(look["jacket"], 0.4, 0.05, 0.9, 0.0, 20 + look_index),
@@ -216,7 +219,9 @@ func _ready() -> void:
 		"armor": Mat.surface("rusty_metal_02", 0.8, (look["jacket"] as Color).lightened(0.35), 0.45, 0.65),
 		"visor": Mat.emissive(VISORS[look_index], 3.0),
 		"model": "res://assets/models/survivor.glb", # drop a Blender export here to replace the placeholder
-	})
+	}
+	cfg.merge(Armory.body_config(armor_loadout), true) # the Armory screen's set and paint
+	body.build(cfg)
 	add_child(body)
 
 	flashlight = SpotLight3D.new()
@@ -263,7 +268,7 @@ func _setup_local() -> void:
 	flashlight.position = Vector3(0.25, -0.2, 0.0)
 	body.set_shadow_only(true) # you see your shadow but not your own body
 	view_model = ViewModel.new()
-	view_model.sleeve_mat = Mat.organic(LOOKS[look_index]["jacket"], 0.4, 0.05, 0.9, 0.0, 20 + look_index)
+	view_model.sleeve_mat = Armory.paint_material(int(Armory.sanitize(armor_loadout)["paint"]))
 	camera.add_child(view_model)
 	_load_loadout()
 	barricade_kits = int(level.chapter.get("barricades", 2))

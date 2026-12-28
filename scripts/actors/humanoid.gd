@@ -35,6 +35,8 @@ static var _mesh_cache := {}
 static var _kits := {} # kit path -> {part name: Mesh}
 const ZOMBIE_KIT := "res://assets/models/zombie_kit.glb"
 const ARMOR_KIT := "res://assets/models/armor_kit.glb"
+const ARMOR_SETS := "res://assets/models/armor_sets.glb"
+var _hair_mi: MeshInstance3D
 
 var hips: Node3D
 var spine: Node3D
@@ -108,7 +110,7 @@ func build(cfg: Dictionary) -> void:
 	_mesh(head, _sphere(0.03), Vector3(-0.105, 0.09, 0.0), Vector3(0.4, 1.0, 0.8), skin) # ears
 	_mesh(head, _sphere(0.03), Vector3(0.105, 0.09, 0.0), Vector3(0.4, 1.0, 0.8), skin)
 	if hair:
-		_mesh(head, _sphere(0.122), Vector3(0, 0.145, 0.02), Vector3(0.95, 0.72, 1.04), hair)
+		_hair_mi = _mesh(head, _sphere(0.122), Vector3(0, 0.145, 0.02), Vector3(0.95, 0.72, 1.04), hair)
 	var eye_mat: Material = cfg.get("eyes", null)
 	if eye_mat and is_zombie:
 		_build_scary_face(eye_mat)
@@ -149,7 +151,9 @@ func build(cfg: Dictionary) -> void:
 
 	if is_zombie and cfg.get("kit", true):
 		_apply_zombie_kit(int(cfg.get("rng_seed", 0)))
-	if cfg.has("armor"):
+	if cfg.has("armor") and String(cfg.get("armor_set", "ranger")) != "ranger" and not kit(ARMOR_SETS).is_empty():
+		_build_armor_set(String(cfg["armor_set"]), cfg["armor"], cfg.get("trim", null), cfg.get("visor", null), bool(cfg.get("hide_hair", false)))
+	elif cfg.has("armor"):
 		_build_armor(cfg["armor"], cfg.get("visor", null), pants)
 	if cfg.has("veins"):
 		_build_rot(cfg["veins"], skin, cfg.get("rng_seed", 0))
@@ -163,6 +167,28 @@ func build(cfg: Dictionary) -> void:
 	var model_path: String = cfg.get("model", "")
 	if model_path != "" and ResourceLoader.exists(model_path):
 		_use_external(model_path)
+
+
+## One of the Armory sets (tools/blender/armor_sets.py): every part the set
+## has goes on its joint; the left side is the right part mirrored.
+func _build_armor_set(id: String, armor: Material, trim: Material, visor: Material, hide_hair: bool) -> void:
+	var k := kit(ARMOR_SETS)
+	var map := {"Armor": armor, "Trim": trim if trim else armor, "Visor": visor if visor else Mat_emissive(Color(1, 0.7, 0.2), 3.0)}
+	var helm := _kit_part(head, k, id + "_Helmet", map)
+	_kit_part(head, k, id + "_Visor", map)
+	if hide_hair and _hair_mi and helm:
+		_hair_mi.visible = false
+	_kit_part(spine, k, id + "_Chest", map, Vector3(bulk, 1.0, bulk))
+	_kit_part(spine, k, id + "_Pack", map, Vector3(1.0, 1.0, bulk))
+	_kit_part(spine, k, id + "_Cape", map, Vector3(bulk, 1.0, 1.0))
+	_kit_part(r_shoulder, k, id + "_Pauldron", map)
+	_kit_part(l_shoulder, k, id + "_Pauldron", map, Vector3(-1, 1, 1))
+	_kit_part(r_elbow, k, id + "_Gauntlet", map)
+	_kit_part(l_elbow, k, id + "_Gauntlet", map, Vector3(-1, 1, 1))
+	_kit_part(r_knee, k, id + "_KneePad", map)
+	_kit_part(l_knee, k, id + "_KneePad", map, Vector3(-1, 1, 1))
+	_kit_part(r_hip, k, id + "_Thigh", map)
+	_kit_part(l_hip, k, id + "_Thigh", map, Vector3(-1, 1, 1))
 
 
 ## Sci-fi armour kit for survivors: helmet + glowing visor, chest plate,

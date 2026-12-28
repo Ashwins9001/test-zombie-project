@@ -957,7 +957,7 @@ func _try_spawn_players(force: bool = false) -> void:
 			yaw = heli.current_yaw()
 		if Game.cmd.has("debug"):
 			print("[Debug] spawn %d at %s" % [id, pos])
-		player_spawner.spawn({"peer": id, "name": Net.player_name(id), "look": int(Net.players[id]["index"]),
+		player_spawner.spawn({"peer": id, "name": Net.player_name(id), "look": int(Net.players[id]["index"]), "armor": Net.players[id].get("armor", {}),
 			"pos": pos, "yaw": yaw})
 	_place_screamers()
 	if heli and Game.cmd.has("heliplay") and multiplayer.is_server():

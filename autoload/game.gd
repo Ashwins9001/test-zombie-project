@@ -35,7 +35,7 @@ var settings := {"mouse_sensitivity": 1.0, "volume": 0.8, "fullscreen": false, "
 	"fov": 95.0, "vsync": true, "render_scale": 1.0, "preset": 2,
 	"shadows": true, "volumetric_fog": true, "reflections": true, "ssao": true, "bloom": true,
 	"film_fx": true, "msaa": false, "aniso": true, "brightness": 1.0, "ssil": true,
-	"ink": true, "lofi": true, "smog": true}
+	"ink": true, "lofi": true, "smog": true, "armor": {"set": "ranger", "paint": 0, "trim": 0, "visor": 1}}
 
 ## Graphics presets: [shadows, volumetric_fog, reflections, ssao, bloom, film_fx, msaa, aniso, render_scale]
 const PRESETS := [
@@ -242,6 +242,7 @@ func load_settings() -> void:
 	if cmd.has("name"):
 		settings["name"] = cmd["name"]
 	Net.local_name = Platform.get_player_name(settings["name"])
+	Net.local_armor = settings["armor"] if settings["armor"] is Dictionary else {}
 	apply_settings()
 
 

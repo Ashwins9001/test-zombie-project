@@ -29,6 +29,7 @@ const MAX_PLAYERS := 4
 ## peer_id -> {"name": String, "index": int}  (index picks the survivor's look)
 var players := {}
 var local_name := "Survivor"
+var local_armor: Dictionary = {} # Armory loadout (data/armory.gd), sent to the host on join
 var is_online := false
 
 
@@ -43,7 +44,7 @@ func _ready() -> void:
 func start_solo() -> void:
 	_reset_peer()
 	is_online = false
-	players = {1: {"name": local_name, "index": 0}}
+	players = {1: {"name": local_name, "index": 0, "armor": local_armor}}
 	players_changed.emit()
 
 
@@ -55,7 +56,7 @@ func host(port: int = DEFAULT_PORT) -> Error:
 		return err
 	multiplayer.multiplayer_peer = peer
 	is_online = true
-	players = {1: {"name": local_name, "index": 0}}
+	players = {1: {"name": local_name, "index": 0, "armor": local_armor}}
 	players_changed.emit()
 	print("[Net] Hosting on port ", port)
 	return OK
@@ -109,7 +110,7 @@ func sender_id() -> int:
 # ---------------------------------------------------------------- connection events
 
 func _on_connected_to_server() -> void:
-	_register.rpc_id(1, local_name)
+	_register.rpc_id(1, local_name, local_armor)
 	connected_to_host.emit()
 
 
@@ -135,7 +136,7 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 @rpc("any_peer", "reliable")
-func _register(player_name_in: String) -> void:
+func _register(player_name_in: String, armor: Dictionary = {}) -> void:
 	if not multiplayer.is_server():
 		return
 	var id := multiplayer.get_remote_sender_id()
@@ -150,7 +151,7 @@ func _register(player_name_in: String) -> void:
 	var index := 0
 	while index in used:
 		index += 1
-	players[id] = {"name": player_name_in.substr(0, 16), "index": index}
+	players[id] = {"name": player_name_in.substr(0, 16), "index": index, "armor": armor}
 	_sync_players.rpc(players)
 
 

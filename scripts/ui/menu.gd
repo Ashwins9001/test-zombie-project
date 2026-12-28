@@ -14,6 +14,7 @@ const Builder = preload("res://scripts/level/level_builder.gd")
 const Humanoid = preload("res://scripts/actors/humanoid.gd")
 const Mat = preload("res://scripts/fx/materials.gd")
 const UI = preload("res://scripts/ui/ui_theme.gd")
+const Armory = preload("res://data/armory.gd")
 
 var camera: Camera3D
 var ui: Control
@@ -52,6 +53,15 @@ func _ready() -> void:
 		_go_setup(false)
 		await get_tree().create_timer(1.0).timeout
 		get_viewport().get_texture().get_image().save_png(dir + "/setup.png")
+		_open_armory()
+		for set_id in Armory.SET_ORDER:
+			_loadout["set"] = set_id
+			_loadout["paint"] = {"ranger": 0, "vanguard": 3, "wolf": 1, "shade": 1, "synchro": 7}[set_id]
+			_loadout["trim"] = {"ranger": 0, "vanguard": 2, "wolf": 1, "shade": 0, "synchro": 4}[set_id]
+			_loadout["visor"] = {"ranger": 1, "vanguard": 0, "wolf": 2, "shade": 4, "synchro": 3}[set_id]
+			_loadout_changed()
+			await get_tree().create_timer(1.2).timeout
+			get_viewport().get_texture().get_image().save_png(dir + "/armory_%s.png" % set_id)
 		get_tree().quit()
 
 
@@ -78,6 +88,11 @@ func _process(delta: float) -> void:
 	camera.rotation = Vector3(-0.03, sin(_t * 0.05) * 0.15, 0)
 	for z in _zombies:
 		z.animate(delta, 0.0)
+	if armory_screen and armory_screen.visible and _preview_body:
+		if not _dragging:
+			_preview_yaw += delta * 0.35
+		_preview_pivot.rotation.y = _preview_yaw
+		_preview_body.animate(delta, 0.0)
 	_animate_title(delta)
 	var target := int(Game.cmd.get("autostart", 0))
 	if target > 0 and Net.is_host() and Net.is_online and Net.players.size() >= target:
@@ -182,6 +197,7 @@ func _build_ui() -> void:
 	ui.add_child(dark)
 	_build_title()
 	_build_setup()
+	_build_armory()
 	# TV static used for the cut between screens.
 	static_rect = ColorRect.new()
 	static_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -257,13 +273,15 @@ func _build_title() -> void:
 
 func _go_setup(with_static: bool) -> void:
 	if with_static:
+		var sm := static_rect.material as ShaderMaterial
+		var set_amount := func(v: float): sm.set_shader_parameter("amount", v)
 		var tw := create_tween()
-		tw.tween_property(static_rect.material, "shader_parameter/amount", 1.0, 0.08)
+		tw.tween_method(set_amount, 0.0, 1.0, 0.08)
 		tw.tween_callback(func():
 			title_screen.visible = false
 			setup_screen.visible = true)
 		tw.tween_interval(0.25)
-		tw.tween_property(static_rect.material, "shader_parameter/amount", 0.0, 0.5)
+		tw.tween_method(set_amount, 1.0, 0.0, 0.5)
 	else:
 		title_screen.visible = false
 		setup_screen.visible = true
@@ -333,6 +351,7 @@ func _build_setup() -> void:
 	ui.add_child.call_deferred(settings_panel)
 	var help := PanelContainer.new()
 	help.visible = false
+	main_panel.add_child(UI.button("Armory: Customise Your Survivor", _open_armory, 400))
 	var row1 := HBoxContainer.new()
 	row1.add_child(UI.button("Settings", func(): settings_panel.visible = true, 198))
 	row1.add_child(UI.button("Controls", func(): help.visible = not help.visible, 198))
@@ -479,3 +498,170 @@ func _show_main(msg: String) -> void:
 	main_panel.visible = true
 	lobby_panel.visible = false
 	message.text = msg
+
+
+# ---------------------------------------------------------------- Armory
+
+var armory_screen: Control
+var _loadout: Dictionary
+var _preview_pivot: Node3D
+var _preview_body: Node3D
+var _preview_yaw := 0.4
+var _dragging := false
+var _armory_labels := {}
+var _set_desc: Label
+
+
+## Full-screen survivor customisation: armour set, paint job, trim and visor,
+## with a turntable preview you can drag round. Saved straight to settings.
+func _build_armory() -> void:
+	_loadout = Armory.sanitize(Game.settings.get("armor", {}))
+	armory_screen = Control.new()
+	armory_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	armory_screen.visible = false
+	ui.add_child(armory_screen)
+	var bg := ColorRect.new()
+	bg.color = Color(0.01, 0.01, 0.015, 0.92)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	armory_screen.add_child(bg)
+	# Turntable preview in its own little world.
+	var svc := SubViewportContainer.new()
+	svc.stretch = true
+	svc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	svc.offset_left = 520
+	armory_screen.add_child(svc)
+	svc.gui_input.connect(func(e: InputEvent):
+		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+			_dragging = e.pressed
+		elif e is InputEventMouseMotion and _dragging:
+			_preview_yaw += e.relative.x * 0.01)
+	var vp := SubViewport.new()
+	vp.own_world_3d = true
+	vp.msaa_3d = Viewport.MSAA_4X
+	svc.add_child(vp)
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.02, 0.02, 0.03)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.35, 0.35, 0.42)
+	env.ambient_light_energy = 1.1
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.glow_enabled = true
+	var we := WorldEnvironment.new()
+	we.environment = env
+	vp.add_child(we)
+	var key := DirectionalLight3D.new()
+	key.rotation = Vector3(-0.6, PI - 0.5, 0) # shine onto the front (the camera is on -z)
+	key.light_energy = 2.2
+	key.shadow_enabled = true
+	vp.add_child(key)
+	var rim := OmniLight3D.new()
+	rim.position = Vector3(-1.2, 2.2, 1.6)
+	rim.light_color = Color(1.0, 0.25, 0.2)
+	rim.light_energy = 3.0
+	rim.omni_range = 5.0
+	vp.add_child(rim)
+	var fill := OmniLight3D.new()
+	fill.position = Vector3(1.5, 1.2, -1.8)
+	fill.light_color = Color(0.5, 0.7, 1.0)
+	fill.light_energy = 1.5
+	fill.omni_range = 5.0
+	vp.add_child(fill)
+	var floor_mi := MeshInstance3D.new()
+	var disc := CylinderMesh.new()
+	disc.top_radius = 0.8
+	disc.bottom_radius = 0.85
+	disc.height = 0.06
+	floor_mi.mesh = disc
+	floor_mi.material_override = Mat.flat(Color(0.08, 0.08, 0.09), 0.4, 0.6)
+	floor_mi.position.y = -0.03
+	vp.add_child(floor_mi)
+	var cam := Camera3D.new()
+	cam.fov = 30.0
+	cam.position = Vector3(0, 1.05, -5.6)
+	vp.add_child(cam)
+	cam.look_at(Vector3(0, 0.95, 0))
+	_preview_pivot = Node3D.new()
+	vp.add_child(_preview_pivot)
+
+	var col := VBoxContainer.new()
+	armory_screen.add_child(col)
+	col.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	col.offset_left = 50
+	col.offset_right = 480
+	col.offset_top = 40
+	col.add_theme_constant_override("separation", 12)
+	col.add_child(UI.label("ARMORY", 44, BONE))
+	_set_desc = UI.label("", 16, Color(0.7, 0.68, 0.64))
+	_set_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_set_desc.custom_minimum_size = Vector2(420, 70)
+	for row in [["set", "ARMOUR"], ["paint", "PAINT JOB"], ["trim", "TRIM"], ["visor", "VISOR / GLOW"]]:
+		col.add_child(UI.label(row[1], 14, Color(0.6, 0.3, 0.26)))
+		var h := HBoxContainer.new()
+		h.add_child(UI.button("<", _cycle_loadout.bind(row[0], -1), 60))
+		var l := UI.label("", 24, BONE)
+		l.custom_minimum_size = Vector2(280, 46)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		h.add_child(l)
+		h.add_child(UI.button(">", _cycle_loadout.bind(row[0], 1), 60))
+		col.add_child(h)
+		_armory_labels[row[0]] = l
+		if row[0] == "set":
+			col.add_child(_set_desc)
+	col.add_child(UI.button("Randomise", func():
+		_loadout = {"set": Armory.SET_ORDER[randi() % Armory.SET_ORDER.size()], "paint": randi() % Armory.PAINTS.size(),
+			"trim": randi() % Armory.TRIMS.size(), "visor": randi() % Armory.VISORS.size()}
+		_loadout_changed(), 400))
+	col.add_child(UI.button("Done", func():
+		armory_screen.visible = false
+		setup_screen.visible = true, 400))
+	col.add_child(UI.label("Drag the survivor to turn them.", 14, Color(0.5, 0.5, 0.5)))
+
+
+func _open_armory() -> void:
+	setup_screen.visible = false
+	armory_screen.visible = true
+	_loadout_changed()
+
+
+func _cycle_loadout(key: String, dir: int) -> void:
+	match key:
+		"set":
+			var i := Armory.SET_ORDER.find(_loadout["set"])
+			_loadout["set"] = Armory.SET_ORDER[posmod(i + dir, Armory.SET_ORDER.size())]
+		"paint":
+			_loadout["paint"] = posmod(int(_loadout["paint"]) + dir, Armory.PAINTS.size())
+		"trim":
+			_loadout["trim"] = posmod(int(_loadout["trim"]) + dir, Armory.TRIMS.size())
+		"visor":
+			_loadout["visor"] = posmod(int(_loadout["visor"]) + dir, Armory.VISORS.size())
+	_loadout_changed()
+
+
+func _loadout_changed() -> void:
+	_loadout = Armory.sanitize(_loadout)
+	Game.settings["armor"] = _loadout.duplicate()
+	Game.save_settings()
+	Net.local_armor = _loadout.duplicate()
+	var s: Dictionary = Armory.SETS[_loadout["set"]]
+	_armory_labels["set"].text = s["name"]
+	_armory_labels["paint"].text = Armory.PAINTS[_loadout["paint"]][0]
+	_armory_labels["trim"].text = Armory.TRIMS[_loadout["trim"]][0]
+	_armory_labels["visor"].text = Armory.VISORS[_loadout["visor"]][0]
+	_set_desc.text = s["desc"]
+	if _preview_body:
+		_preview_body.queue_free()
+	var body := Humanoid.new()
+	var cfg := {"zombie": false,
+		"skin": Mat.organic(Color(0.72, 0.55, 0.44), 0.15, 0.0, 0.6, 0.0, 10),
+		"shirt": Mat.organic(Color(0.18, 0.2, 0.17), 0.4, 0.05, 0.9, 0.0, 20),
+		"pants": Mat.organic(Color(0.12, 0.13, 0.14), 0.35, 0.0, 0.95, 0.0, 30),
+		"shoes": Mat.flat(Color(0.06, 0.05, 0.05), 0.7),
+		"hair": Mat.organic(Color(0.1, 0.07, 0.05), 0.3, 0.0, 0.8, 0.0, 40),
+		"eyes": Mat.flat(Color(0.05, 0.05, 0.05), 0.2)}
+	cfg.merge(Armory.body_config(_loadout), true)
+	body.build(cfg)
+	body.arms_forward = false
+	_preview_pivot.add_child(body)
+	_preview_body = body
