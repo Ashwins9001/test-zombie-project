@@ -1,0 +1,409 @@
+extends Node
+## Sound effects, synthesised from code at startup (no audio files needed).
+## Autoloaded as "Sfx".
+##
+##   Sfx.play_3d("shot_rifle", position)   - positional sound in the world
+##   Sfx.play_ui("buy")                    - flat 2D sound (UI, your own gun)
+##   Sfx.make_loop_player("rain", -12.0)   - a looping ambience player
+##
+## Each sound is built sample-by-sample from noise, sine and saw waves with
+## envelopes and simple filters. To use real recordings later, load .wav/.ogg
+## files into `streams` under the same names and nothing else changes.
+
+const RATE := 22050
+const MAX_VOICES := 40
+
+var streams := {} # name -> Array[AudioStreamWAV] (several variants each)
+var _voices := 0
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	var t := Time.get_ticks_msec()
+	_generate_all()
+	print("[Sfx] synthesised %d sounds in %d ms" % [streams.size(), Time.get_ticks_msec() - t])
+
+
+func play_3d(sound: String, pos: Vector3, volume_db: float = 0.0, pitch_var: float = 0.08, max_distance: float = 70.0) -> void:
+	if not streams.has(sound) or _voices >= MAX_VOICES:
+		return
+	var scene := get_tree().current_scene
+	if scene == null or not scene is Node3D:
+		return
+	var p := AudioStreamPlayer3D.new()
+	p.stream = streams[sound].pick_random()
+	p.volume_db = volume_db
+	p.pitch_scale = 1.0 + randf_range(-pitch_var, pitch_var)
+	p.max_distance = max_distance
+	p.unit_size = 8.0
+	p.attenuation_filter_cutoff_hz = 6000.0
+	scene.add_child(p)
+	p.global_position = pos
+	p.play()
+	_voices += 1
+	p.finished.connect(func():
+		_voices -= 1
+		p.queue_free())
+
+
+func play_ui(sound: String, volume_db: float = 0.0, pitch_var: float = 0.05) -> void:
+	if not streams.has(sound):
+		return
+	var p := AudioStreamPlayer.new()
+	p.stream = streams[sound].pick_random()
+	p.volume_db = volume_db
+	p.pitch_scale = 1.0 + randf_range(-pitch_var, pitch_var)
+	add_child(p)
+	p.play()
+	p.finished.connect(p.queue_free)
+
+
+## A looping 2D player that the caller adds to its own scene (so it stops with it).
+func make_loop_player(sound: String, volume_db: float) -> AudioStreamPlayer:
+	var p := AudioStreamPlayer.new()
+	if streams.has(sound):
+		p.stream = streams[sound][0]
+	p.volume_db = volume_db
+	p.autoplay = true
+	return p
+
+
+# ---------------------------------------------------------------- synthesis
+
+func _generate_all() -> void:
+	seed(12345) # same sounds every run
+	_add("shot_pistol", 3, func(): return _gunshot(0.45, 22.0, 0.55, 0.06, 140.0, 0.5, 0.7))
+	_add("shot_magnum", 2, func(): return _gunshot(0.8, 9.0, 0.45, 0.04, 90.0, 0.9, 0.9))
+	_add("shot_smg", 3, func(): return _gunshot(0.28, 30.0, 0.6, 0.08, 160.0, 0.35, 0.55))
+	_add("shot_rifle", 3, func(): return _gunshot(0.5, 16.0, 0.6, 0.05, 110.0, 0.6, 0.75))
+	_add("shot_shotgun", 2, func(): return _gunshot(0.9, 8.0, 0.35, 0.03, 70.0, 1.0, 0.95))
+	_add("shot_sniper", 2, func(): return _gunshot(1.0, 7.0, 0.5, 0.03, 80.0, 1.0, 1.0))
+	_add("dry_fire", 1, func(): return _click(0.04, 0.5))
+	_add("reload", 1, _reload_sound)
+	_add("pump", 1, func(): return _two_clicks(0.18))
+	_add("hit_flesh", 3, func(): return _thud(0.12, 0.18, 90.0))
+	_add("headshot", 2, func(): return _thud(0.16, 0.3, 120.0))
+	_add("shove", 2, _whoosh)
+	_add("footstep", 4, func(): return _thud(0.06, 0.25, 70.0, 0.25))
+	_add("explosion", 2, _explosion)
+	_add("glass", 2, _glass)
+	_add("growl", 6, _growl)
+	_add("growl_big", 2, func(): return _growl(0.6))
+	_add("scream", 2, _scream)
+	_add("leaper_shriek", 2, func(): return _scream(1.8))
+	_add("bloater_pop", 1, func(): return _thud(0.6, 0.12, 50.0, 1.0))
+	_add("door", 1, _rumble)
+	_add("buy", 1, func(): return _ding([1200.0, 1600.0], 0.12))
+	_add("pickup", 1, func(): return _ding([900.0, 1350.0], 0.07))
+	_add("ui_click", 1, func(): return _click(0.02, 0.4))
+	_add("radio", 1, _radio_squelch)
+	_add("heartbeat", 1, _heartbeat)
+	_add("hurt", 2, func(): return _thud(0.15, 0.1, 60.0, 0.8))
+	_add_loop("rain", _rain_loop())
+	_add_loop("wind", _wind_loop())
+	_add_loop("drone", _drone_loop())
+	_add_loop("fire", _fire_loop())
+	_add_loop("alarm", _alarm_loop())
+	randomize()
+
+
+func _add(sound: String, variants: int, gen: Callable) -> void:
+	var list := []
+	for i in variants:
+		list.append(_to_stream(gen.call(), false))
+	streams[sound] = list
+
+
+func _add_loop(sound: String, samples: PackedFloat32Array) -> void:
+	streams[sound] = [_to_stream(samples, true)]
+
+
+func _to_stream(samples: PackedFloat32Array, loop: bool) -> AudioStreamWAV:
+	var data := PackedByteArray()
+	data.resize(samples.size() * 2)
+	for i in samples.size():
+		data.encode_s16(i * 2, int(clampf(samples[i], -1.0, 1.0) * 32000.0))
+	var s := AudioStreamWAV.new()
+	s.format = AudioStreamWAV.FORMAT_16_BITS
+	s.mix_rate = RATE
+	s.stereo = false
+	s.data = data
+	if loop:
+		s.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		s.loop_begin = 0
+		s.loop_end = samples.size()
+	return s
+
+
+func _buffer(seconds: float) -> PackedFloat32Array:
+	var b := PackedFloat32Array()
+	b.resize(int(seconds * RATE))
+	return b
+
+
+## Adds a quick echo, like a shot bouncing off buildings.
+func _echo(b: PackedFloat32Array, delay: float, feedback: float) -> void:
+	var d := int(delay * RATE)
+	for i in range(d, b.size()):
+		b[i] += b[i - d] * feedback
+
+
+## crack = sharp start, body = filtered noise, thump = low sine "punch".
+func _gunshot(dur: float, decay: float, lp_start: float, lp_end: float, thump_hz: float, thump_amt: float, gain: float) -> PackedFloat32Array:
+	var b := _buffer(dur)
+	var lp := 0.0
+	var crack_len := int(0.004 * RATE)
+	for i in b.size():
+		var t := float(i) / RATE
+		var noise := randf() * 2.0 - 1.0
+		lp += (noise - lp) * lerpf(lp_start, lp_end, minf(t * 6.0, 1.0))
+		var env := exp(-t * decay)
+		var thump := sin(TAU * thump_hz * t * (1.0 - t)) * exp(-t * 30.0) * thump_amt
+		var s := lp * 1.8 * env + thump
+		if i < crack_len:
+			s += noise * (1.0 - float(i) / crack_len)
+		b[i] = s * gain
+	_echo(b, 0.11, 0.3)
+	return b
+
+
+func _click(dur: float, gain: float) -> PackedFloat32Array:
+	var b := _buffer(dur)
+	for i in b.size():
+		var t := float(i) / RATE
+		b[i] = (randf() * 2.0 - 1.0) * exp(-t * 300.0) * gain + sin(TAU * 2500.0 * t) * exp(-t * 200.0) * gain * 0.5
+	return b
+
+
+func _two_clicks(gap: float) -> PackedFloat32Array:
+	var b := _buffer(gap + 0.1)
+	var c := _click(0.06, 0.7)
+	for i in c.size():
+		b[i] += c[i]
+		b[i + int(gap * RATE)] += c[i]
+	return b
+
+
+func _reload_sound() -> PackedFloat32Array:
+	var b := _buffer(0.6)
+	var c := _click(0.06, 0.6)
+	for start in [0.0, 0.32, 0.42]:
+		var o := int(start * RATE)
+		for i in c.size():
+			if o + i < b.size():
+				b[o + i] += c[i]
+	for i in range(int(0.32 * RATE), b.size()): # metallic ring of the magazine seating
+		var t := float(i) / RATE - 0.32
+		b[i] += sin(TAU * 1800.0 * t) * exp(-t * 40.0) * 0.15
+	return b
+
+
+func _thud(dur: float, lp_amt: float, freq: float, gain: float = 0.8) -> PackedFloat32Array:
+	var b := _buffer(dur)
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		lp += ((randf() * 2.0 - 1.0) - lp) * lp_amt
+		b[i] = (lp * 2.0 + sin(TAU * freq * t) * 0.6) * exp(-t * (8.0 / dur)) * gain
+	return b
+
+
+func _whoosh() -> PackedFloat32Array:
+	var b := _buffer(0.25)
+	var lp := 0.0
+	var lp2 := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var n := randf() * 2.0 - 1.0
+		lp += (n - lp) * (0.05 + t * 1.2)
+		lp2 += (lp - lp2) * 0.3
+		b[i] = (lp - lp2) * sin(PI * t / 0.25) * 1.6
+	return b
+
+
+func _explosion() -> PackedFloat32Array:
+	var b := _buffer(2.2)
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		lp += ((randf() * 2.0 - 1.0) - lp) * lerpf(0.6, 0.02, minf(t / 1.2, 1.0))
+		var rumble := sin(TAU * (45.0 - t * 10.0) * t) * exp(-t * 2.0) * 0.6
+		b[i] = (lp * 2.2 * exp(-t * 2.0) + rumble) * 0.9
+	_echo(b, 0.18, 0.35)
+	return b
+
+
+func _glass() -> PackedFloat32Array:
+	var b := _buffer(0.6)
+	for i in b.size():
+		var t := float(i) / RATE
+		var n := randf() * 2.0 - 1.0
+		b[i] = n * exp(-t * 12.0) * 0.5
+	for k in 8: # tinkles
+		var start := randi_range(0, int(0.4 * RATE))
+		var f := randf_range(3000.0, 6000.0)
+		for i in range(start, mini(start + 2000, b.size())):
+			var t := float(i - start) / RATE
+			b[i] += sin(TAU * f * t) * exp(-t * 60.0) * 0.2
+	return b
+
+
+## A gurgling zombie groan: saw-wave voice plus noise, wobbling in pitch and volume.
+func _growl(pitch_mul: float = 1.0) -> PackedFloat32Array:
+	var dur := randf_range(0.9, 1.6)
+	var b := _buffer(dur)
+	var base := randf_range(70.0, 110.0) * pitch_mul
+	var am := randf_range(14.0, 28.0)
+	var phase := 0.0
+	var lp := 0.0
+	var lp_noise := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var f := base * (1.0 + 0.15 * sin(TAU * 1.3 * t) + randf_range(-0.03, 0.03))
+		phase = fmod(phase + f / RATE, 1.0)
+		var saw := phase * 2.0 - 1.0
+		lp += (saw - lp) * 0.08
+		lp_noise += ((randf() * 2.0 - 1.0) - lp_noise) * 0.12
+		var gurgle := 0.55 + 0.45 * sin(TAU * am * t)
+		var env := sin(PI * t / dur)
+		b[i] = (lp * 1.2 + lp_noise * 0.9) * gurgle * env * 0.8
+	return b
+
+
+## A rising shriek (horde incoming / leaper).
+func _scream(dur: float = 1.6) -> PackedFloat32Array:
+	var b := _buffer(dur)
+	var phase := 0.0
+	var lp := 0.0
+	var start_f := randf_range(260.0, 320.0)
+	for i in b.size():
+		var t := float(i) / RATE
+		var shape := sin(PI * minf(t / dur * 1.3, 1.0))
+		var f := start_f + 380.0 * shape + 25.0 * sin(TAU * 7.0 * t)
+		phase = fmod(phase + f / RATE, 1.0)
+		var saw := phase * 2.0 - 1.0
+		var n := randf() * 2.0 - 1.0
+		lp += ((saw * 0.7 + n * 0.5) - lp) * 0.35
+		b[i] = lp * sin(PI * t / dur) * 0.75
+	_echo(b, 0.2, 0.35)
+	return b
+
+
+func _rumble() -> PackedFloat32Array:
+	var b := _buffer(1.6)
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		lp += ((randf() * 2.0 - 1.0) - lp) * 0.05
+		b[i] = (lp * 2.5 + sin(TAU * 55.0 * t) * 0.3 + sin(TAU * 1100.0 * t) * 0.03 * randf()) * sin(PI * t / 1.6) * 0.8
+	return b
+
+
+func _ding(freqs: Array, gap: float) -> PackedFloat32Array:
+	var b := _buffer(gap * freqs.size() + 0.4)
+	for k in freqs.size():
+		var o := int(k * gap * RATE)
+		for i in range(o, b.size()):
+			var t := float(i - o) / RATE
+			b[i] += sin(TAU * float(freqs[k]) * t) * exp(-t * 9.0) * 0.35
+	return b
+
+
+func _radio_squelch() -> PackedFloat32Array:
+	var b := _buffer(0.3)
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var n := randf() * 2.0 - 1.0
+		lp += (n - lp) * 0.5
+		b[i] = (n - lp) * 0.6 * (1.0 - t / 0.3)
+	return b
+
+
+func _heartbeat() -> PackedFloat32Array:
+	var b := _buffer(0.8)
+	for beat in [0.0, 0.22]:
+		var o := int(beat * RATE)
+		for i in range(o, mini(o + int(0.2 * RATE), b.size())):
+			var t := float(i - o) / RATE
+			b[i] += sin(TAU * 50.0 * t) * exp(-t * 25.0) * 0.9
+	return b
+
+
+## Makes a seamless loop by cross-fading the tail into the head.
+func _seamless(b: PackedFloat32Array, fade: float) -> PackedFloat32Array:
+	var f := int(fade * RATE)
+	var n := b.size() - f
+	var out := PackedFloat32Array()
+	out.resize(n)
+	for i in n:
+		out[i] = b[i]
+	for i in f:
+		var w := float(i) / f
+		out[i] = b[i] * w + b[n + i] * (1.0 - w)
+	return out
+
+
+func _rain_loop() -> PackedFloat32Array:
+	var b := _buffer(4.5)
+	var lp := 0.0
+	var lp2 := 0.0
+	for i in b.size():
+		var n := randf() * 2.0 - 1.0
+		lp += (n - lp) * 0.6
+		lp2 += (n - lp2) * 0.08
+		b[i] = (lp - lp2) * 0.35
+		if randf() < 0.002: # individual drops
+			b[i] += randf_range(-0.4, 0.4)
+	return _seamless(b, 0.5)
+
+
+func _wind_loop() -> PackedFloat32Array:
+	var b := _buffer(8.5)
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		lp += ((randf() * 2.0 - 1.0) - lp) * (0.015 + 0.01 * sin(TAU * 0.13 * t))
+		b[i] = lp * (2.5 + 1.5 * sin(TAU * 0.11 * t))
+	return _seamless(b, 0.5)
+
+
+## A low, uneasy pad for tension.
+func _drone_loop() -> PackedFloat32Array:
+	var b := _buffer(8.0)
+	var p1 := 0.0
+	var p2 := 0.0
+	var p3 := 0.0
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		p1 = fmod(p1 + 55.0 / RATE, 1.0)
+		p2 = fmod(p2 + 55.4 / RATE, 1.0)
+		p3 = fmod(p3 + 82.5 / RATE, 1.0)
+		var s := (p1 * 2.0 - 1.0) + (p2 * 2.0 - 1.0) + (p3 * 2.0 - 1.0) * 0.5 * (0.5 + 0.5 * sin(TAU * 0.125 * t))
+		lp += (s - lp) * 0.02
+		b[i] = lp * 0.45
+	return b # 8 s holds an exact number of cycles of every partial, so it loops cleanly
+
+
+func _fire_loop() -> PackedFloat32Array:
+	var b := _buffer(3.5)
+	var lp := 0.0
+	for i in b.size():
+		lp += ((randf() * 2.0 - 1.0) - lp) * 0.04
+		b[i] = lp * 1.5
+		if randf() < 0.0015: # crackles
+			for k in range(i, mini(i + 60, b.size())):
+				b[k] += randf_range(-0.5, 0.5) * (1.0 - float(k - i) / 60.0)
+	return _seamless(b, 0.4)
+
+
+func _alarm_loop() -> PackedFloat32Array:
+	var b := _buffer(1.6)
+	var phase := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var f := 720.0 if fmod(t, 0.8) < 0.4 else 960.0
+		phase = fmod(phase + f / RATE, 1.0)
+		b[i] = (1.0 if phase < 0.5 else -1.0) * 0.22
+	return b

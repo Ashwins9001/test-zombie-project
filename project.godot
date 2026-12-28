@@ -11,13 +11,17 @@ config_version=5
 [application]
 
 config/name="Zombie Survival"
-run/main_scene="res://scenes/main.tscn"
+run/main_scene="res://scenes/menu.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://icon.svg"
 
 [autoload]
 
 _mcp_game_helper="*res://addons/godot_ai/runtime/game_helper.gd"
+Platform="*res://autoload/platform.gd"
+Sfx="*res://autoload/sfx.gd"
+Net="*res://autoload/net.gd"
+Game="*res://autoload/game.gd"
 
 [display]
 
