@@ -31,6 +31,11 @@ var l_elbow: Node3D
 var r_shoulder: Node3D
 var r_elbow: Node3D
 var r_hand: Node3D
+var l_hand: Node3D
+var jaw: Node3D # zombies: hinged lower jaw
+var _skin_mat: Material
+var _twitch := Vector3.ZERO
+var _twitch_t := 1.0
 var l_hip: Node3D
 var l_knee: Node3D
 var r_hip: Node3D
@@ -62,6 +67,7 @@ func build(cfg: Dictionary) -> void:
 	is_zombie = cfg.get("zombie", true)
 	bulk = cfg.get("bulk", 1.0)
 	var skin: Material = cfg["skin"]
+	_skin_mat = skin
 	var shirt: Material = cfg["shirt"]
 	var pants: Material = cfg["pants"]
 	var shoes: Material = cfg["shoes"]
@@ -79,14 +85,19 @@ func build(cfg: Dictionary) -> void:
 	_mesh(neck, _capsule(0.055, 0.16), Vector3(0, 0.04, 0), Vector3.ONE, skin)
 	head = _pivot(neck, Vector3(0, 0.1, 0))
 	_mesh(head, _sphere(0.115), Vector3(0, 0.1, 0.005), Vector3(0.9, 1.12, 1.0), skin)
-	_mesh(head, _sphere(0.07), Vector3(0, 0.03, -0.045), Vector3(1.05, 0.75, 1.0), skin) # jaw
-	_mesh(head, _sphere(0.022), Vector3(0, 0.09, -0.112), Vector3(0.8, 1.3, 1.0), skin) # nose
+	if not is_zombie: # zombies get a hinged jaw and no nose (see _build_scary_face)
+		_mesh(head, _sphere(0.07), Vector3(0, 0.03, -0.045), Vector3(1.05, 0.75, 1.0), skin) # jaw
+		_mesh(head, _sphere(0.022), Vector3(0, 0.09, -0.112), Vector3(0.8, 1.3, 1.0), skin) # nose
+	else:
+		_mesh(head, _sphere(0.02), Vector3(0, 0.085, -0.108), Vector3(1.2, 0.8, 0.5), Mat_flat(Color(0.03, 0.01, 0.01), 0.9, 0.0)) # rotted-away nose
 	_mesh(head, _sphere(0.03), Vector3(-0.105, 0.09, 0.0), Vector3(0.4, 1.0, 0.8), skin) # ears
 	_mesh(head, _sphere(0.03), Vector3(0.105, 0.09, 0.0), Vector3(0.4, 1.0, 0.8), skin)
 	if hair:
 		_mesh(head, _sphere(0.122), Vector3(0, 0.145, 0.02), Vector3(0.95, 0.72, 1.04), hair)
 	var eye_mat: Material = cfg.get("eyes", null)
-	if eye_mat:
+	if eye_mat and is_zombie:
+		_build_scary_face(eye_mat)
+	elif eye_mat:
 		_mesh(head, _sphere(0.016), Vector3(-0.038, 0.115, -0.098), Vector3.ONE, eye_mat)
 		_mesh(head, _sphere(0.016), Vector3(0.038, 0.115, -0.098), Vector3.ONE, eye_mat)
 
@@ -97,9 +108,12 @@ func build(cfg: Dictionary) -> void:
 		_mesh(el, _capsule(0.05, 0.29), Vector3(0, -0.14, 0), Vector3.ONE * lerpf(1.0, bulk, 0.6), sleeves)
 		var hand := _pivot(el, Vector3(0, -0.29, 0))
 		_mesh(hand, _sphere(0.05), Vector3(0, -0.03, 0), Vector3(0.75, 1.25, 0.55), skin)
+		if is_zombie:
+			_build_claws(hand)
 		if side < 0.0:
 			l_shoulder = sh
 			l_elbow = el
+			l_hand = hand
 		else:
 			r_shoulder = sh
 			r_elbow = el
@@ -183,9 +197,8 @@ func _build_rot(veins: Material, skin: Material, seed_value: int) -> void:
 		_mesh(spine, _box(Vector3(0.14, 0.18, 0.02)), Vector3(side * 0.08, 0.32, -0.135 * bulk), Vector3.ONE, wound)
 		for i in 4:
 			_mesh(spine, _capsule(0.008, 0.11), Vector3(side * 0.08, 0.26 + i * 0.04, -0.142 * bulk), Vector3.ONE, bone).rotation.z = PI / 2.0 + side * 0.25
-	# Hanging jaw with teeth.
-	_mesh(head, _box(Vector3(0.08, 0.012, 0.02)), Vector3(0, 0.02, -0.1), Vector3.ONE, bone)
-	_mesh(head, _sphere(0.03), Vector3(0, 0.035, -0.1), Vector3(1.4, 0.5, 0.4), wound)
+	# Blood down the chest from the mouth.
+	_mesh(spine, _capsule(0.012, 0.24), Vector3(rng.randf_range(-0.04, 0.04), 0.42, -0.148 * bulk), Vector3.ONE, wound)
 	# Fungal stalks bursting out of the back and head.
 	for i in rng.randi_range(2, 5):
 		var stalk := _mesh(spine, _capsule(0.025, rng.randf_range(0.15, 0.35)), Vector3(rng.randf_range(-0.15, 0.15), rng.randf_range(0.25, 0.55), 0.13 * bulk), Vector3.ONE, skin)
@@ -194,6 +207,40 @@ func _build_rot(veins: Material, skin: Material, seed_value: int) -> void:
 	if rng.randf() < 0.5:
 		_mesh(head, _sphere(0.06), Vector3(rng.randf_range(-0.07, 0.07), 0.2, 0.03), Vector3(1.0, 0.7, 1.0), veins)
 
+
+## Zombie face: hollow black eye sockets with pinpoint glowing pupils, a gaping
+## mouth, a hinged lower jaw full of teeth, and blood running off the chin.
+func _build_scary_face(eye_mat: Material) -> void:
+	var socket := Mat_flat(Color(0.015, 0.01, 0.01), 0.9, 0.0)
+	var mouth := Mat_flat(Color(0.08, 0.0, 0.0), 0.4, 0.0)
+	var tooth := Mat_flat(Color(0.72, 0.66, 0.5), 0.5, 0.0)
+	var blood := Mat_flat(Color(0.22, 0.02, 0.01), 0.25, 0.0)
+	var glow: Color = (eye_mat as StandardMaterial3D).emission if eye_mat is StandardMaterial3D else Color(0.8, 1.0, 0.9)
+	var pupil := Mat_emissive(glow.lightened(0.4), 6.0)
+	for x in [-0.04, 0.04]:
+		_mesh(head, _sphere(0.03), Vector3(x, 0.112, -0.088), Vector3(1.25, 0.95, 0.6), socket)
+		_mesh(head, _sphere(0.008), Vector3(x, 0.11, -0.104), Vector3.ONE, pupil)
+	# Gaping mouth and upper teeth.
+	_mesh(head, _sphere(0.042), Vector3(0, 0.025, -0.088), Vector3(1.2, 1.15, 0.55), mouth)
+	for i in 7:
+		var x := -0.033 + i * 0.011
+		_mesh(head, _box(Vector3(0.007, 0.016 + (i % 2) * 0.008, 0.007)), Vector3(x, 0.05, -0.108), Vector3.ONE, tooth)
+	# Lower jaw on a hinge (animated: hangs open, gnashes when attacking).
+	jaw = _pivot(head, Vector3(0, 0.05, -0.02))
+	_mesh(jaw, _sphere(0.055), Vector3(0, -0.04, -0.045), Vector3(1.0, 0.55, 1.05), _skin_mat)
+	for i in 6:
+		var x := -0.028 + i * 0.011
+		_mesh(jaw, _box(Vector3(0.007, 0.018, 0.007)), Vector3(x, -0.02, -0.09), Vector3.ONE, tooth)
+	_mesh(jaw, _box(Vector3(0.025, 0.07, 0.006)), Vector3(0.012, -0.08, -0.085), Vector3.ONE, blood)
+	_mesh(head, _box(Vector3(0.02, 0.05, 0.006)), Vector3(-0.03, 0.005, -0.11), Vector3.ONE, blood)
+
+
+## Long bony claws on a zombie hand.
+func _build_claws(hand: Node3D) -> void:
+	var claw := Mat_flat(Color(0.2, 0.17, 0.13), 0.4, 0.0)
+	for i in 4:
+		var c := _mesh(hand, _capsule(0.005, 0.15), Vector3(-0.024 + i * 0.016, -0.11, -0.015), Vector3.ONE, claw)
+		c.rotation = Vector3(-0.45, 0, (i - 1.5) * 0.18) # splayed, hooked forward
 
 static func Mat_flat(c: Color, rough: float, metal: float) -> StandardMaterial3D:
 	var key := "flat%s%f%f" % [c, rough, metal]
@@ -308,6 +355,16 @@ func animate(delta: float, speed: float) -> void:
 	var lean := -hunch - run * (0.4 if is_zombie else 0.12)
 	spine.rotation = Vector3(lean + flinch * 0.8, -s * 0.12 * stride, sin(phase * 0.5) * (0.06 if is_zombie else 0.0))
 	head.rotation = Vector3(-lean * 0.7 - (pitch * 0.5 if not is_zombie else 0.0), 0, head_tilt + (sin(phase * 0.5) * 0.06 if is_zombie else 0.0))
+	if is_zombie:
+		# Unnatural, jerky head twitches and a hanging, gnashing jaw.
+		_twitch_t -= delta
+		if _twitch_t <= 0.0:
+			_twitch_t = randf_range(0.5, 2.8)
+			_twitch = Vector3(randf_range(-0.45, 0.45), randf_range(-0.8, 0.8), randf_range(-0.7, 0.7))
+		_twitch = _twitch.move_toward(Vector3.ZERO, delta * 3.5)
+		head.rotation += _twitch
+		if jaw:
+			jaw.rotation.x = 0.5 + sin(_t * 1.7) * 0.1 + absf(sin(_t * 14.0)) * 0.35 * sin(attack * PI)
 
 	if is_zombie:
 		var swing := sin(attack * PI) # 0 -> 1 -> 0 over the attack

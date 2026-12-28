@@ -147,13 +147,14 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 	# During the raise the gun rolls in and dips slightly, then settles.
 	var raise := sin(_ads * PI) * (1.0 if aiming else -0.6)
 
+	var cp := _charge if weapon_id == "breaker" else _charge * 0.15 # only the sword winds back
 	position = base + Vector3(
 		-_sway.x * 0.5 - shove_curve * 0.12 - _sprint * 0.06 - _slide * 0.05 - swing_curve * 0.25,
-		_sway.y * 0.5 - reload * 0.12 - _switch * 0.35 - _sprint * 0.05 - _slide * 0.06 - raise * 0.02 + _charge * 0.05,
-		_kick * (0.07 - ads_e * 0.03) - shove_curve * 0.18 + _retract * 0.15 + _charge * 0.08) + bob
+		_sway.y * 0.5 - reload * 0.12 - _switch * 0.35 - _sprint * 0.05 - _slide * 0.06 - raise * 0.02 + cp * 0.05,
+		_kick * (0.07 - ads_e * 0.03) - shove_curve * 0.18 + _retract * 0.15 + cp * 0.08) + bob
 	rotation = Vector3(
-		_kick * (0.12 - ads_e * 0.08) - reload * 0.55 + _sway.y + _retract * 0.6 - _sprint * 0.3 + _charge * 0.5 - swing_curve * 0.9,
-		_sway.x + shove_curve * 0.5 + _sprint * 0.6 + swing_curve * 1.4 - _charge * 0.3,
+		_kick * (0.12 - ads_e * 0.08) - reload * 0.55 + _sway.y + _retract * 0.6 - _sprint * 0.3 + cp * 0.5 - swing_curve * 0.9,
+		_sway.x + shove_curve * 0.5 + _sprint * 0.6 + swing_curve * 1.4 - cp * 0.3,
 		reload * 0.5 + shove_curve * 0.6 + sin(_bob * 0.5) * 0.02 * bob_amt + raise * 0.22 + _slide * 0.35 + _crouch * 0.05)
 
 	_flash_time -= delta
@@ -173,6 +174,8 @@ func _animate_specials(delta: float) -> void:
 				e = 0.6 + _charge * 7.0 + sin(Time.get_ticks_msec() * 0.03) * _charge
 			"lance":
 				e = 1.5 + 0.5 * sin(Time.get_ticks_msec() * 0.01)
+			"helion":
+				e = 0.8 + _charge * 9.0 + sin(Time.get_ticks_msec() * 0.05) * _charge * 1.5
 		glow_mat.emission_energy_multiplier = e
 	if saw_chain and _sawing:
 		saw_chain.position.z = fmod(saw_chain.position.z + delta * 3.0, 0.04)
@@ -317,12 +320,95 @@ func _build(id: String) -> void:
 			_part(Vector3(0.04, 0.04, 0.05), Vector3(0, 0.0, 0.17), glow_mat) # power core pommel
 			grip = Vector3(0, -0.04, 0.05)
 			fore = Vector3(0, -0.04, 0.12)
+		"chainsword":
+			# Two-handed greatsword: a long toothed bar with a chain running round it.
+			length = 1.25
+			var bar := Mat.flat(Color(0.35, 0.36, 0.38), 0.3, 1.0)
+			var trim := Mat.surface("rusty_metal_02", 0.6, Color(0.6, 0.45, 0.15), 0.5, 0.8)
+			var red := Mat.flat(Color(0.35, 0.03, 0.02), 0.5, 0.2)
+			_part(Vector3(0.025, 0.13, 1.0), Vector3(0, 0.03, -0.62), bar) # blade body
+			_part(Vector3(0.03, 0.02, 1.0), Vector3(0, 0.1, -0.62), trim) # spine
+			_part(Vector3(0.03, 0.1, 0.12), Vector3(0, 0.03, -1.16), bar, Vector3(0.6, 0, 0)) # tip
+			saw_chain = Node3D.new()
+			gun.add_child(saw_chain)
+			var tooth := Mat.flat(Color(0.22, 0.22, 0.24), 0.35, 0.9)
+			var body_node := gun
+			gun = saw_chain
+			for i in 24: # teeth along the cutting edge
+				_part(Vector3(0.034, 0.026, 0.02), Vector3(0, -0.045, -0.14 - i * 0.04), tooth, Vector3(0.5, 0, 0))
+			gun = body_node
+			_part(Vector3(0.11, 0.14, 0.22), Vector3(0, 0.0, -0.03), trim) # motor housing
+			_cyl(0.05, 0.12, Vector3(0.0, 0.0, -0.03), Mat.flat(Color(0.1, 0.1, 0.1), 0.6, 0.5)) # exhaust
+			_part(Vector3(0.18, 0.03, 0.05), Vector3(0, 0.03, -0.14), trim) # cross guard
+			for k in 3: # blood-red purity seals hanging off the guard
+				_part(Vector3(0.025, 0.08, 0.004), Vector3(-0.06 + k * 0.06, -0.04, -0.15), red)
+			_cyl(0.022, 0.3, Vector3(0, -0.01, 0.2), polymer) # long two-handed grip
+			_part(Vector3(0.05, 0.05, 0.05), Vector3(0, -0.01, 0.37), trim) # pommel
+			grip = Vector3(0, -0.04, 0.3)
+			fore = Vector3(0, -0.04, 0.12)
+			sight_height = 0.0
+			if not display:
+				gun.rotation = Vector3(0.45, 0.35, -0.3) # held angled up across the body
+		"torch":
+			# Heavy flamethrower with twin fuel tanks under the barrel.
+			length = 0.72
+			var tank := Mat.surface("rusty_metal_02", 0.8, Color(0.6, 0.38, 0.08), 0.6, 0.6)
+			var hazard := Mat.flat(Color(0.08, 0.08, 0.08), 0.6)
+			_cyl(0.03, 0.55, Vector3(0, 0.02, -0.38), dark_metal) # barrel
+			_cyl(0.05, 0.12, Vector3(0, 0.02, -0.66), dark_metal) # nozzle shroud
+			for x in [-0.045, 0.045]:
+				_cyl(0.045, 0.34, Vector3(x, -0.08, -0.12), tank)
+				_cyl(0.047, 0.03, Vector3(x, -0.08, -0.06), hazard)
+			_part(Vector3(0.07, 0.08, 0.24), Vector3(0, 0.02, 0.02), dark_metal)
+			_part(Vector3(0.035, 0.1, 0.045), Vector3(0, -0.07, 0.12), polymer, Vector3(0.25, 0, 0))
+			glow_mat = Mat.emissive(Color(0.3, 0.6, 1.0), 2.0).duplicate()
+			_part(Vector3(0.014, 0.014, 0.02), Vector3(0, -0.03, -0.71), glow_mat) # pilot light
+			grip = Vector3(0, -0.08, 0.12)
+			fore = Vector3(0, -0.02, -0.34)
+		"helion":
+			# Charge laser: heavy white body, a row of capacitor rings that glow with charge.
+			length = 0.85
+			glow_mat = Mat.emissive(Color(1.0, 0.35, 0.25), 1.0).duplicate()
+			var shell := Mat.flat(Color(0.82, 0.82, 0.8), 0.3, 0.4)
+			_part(Vector3(0.07, 0.1, 0.5), Vector3(0, 0.0, -0.1), shell)
+			_part(Vector3(0.05, 0.05, 0.38), Vector3(0, 0.0, -0.55), dark_metal)
+			for i in 6:
+				_cyl(0.045, 0.02, Vector3(0, 0.0, -0.4 - i * 0.065), glow_mat)
+			_cyl(0.018, 0.2, Vector3(0, 0.0, -0.76), dark_metal)
+			_part(Vector3(0.03, 0.04, 0.16), Vector3(0, 0.075, -0.1), dark_metal) # sight rail
+			_part(Vector3(0.06, 0.06, 0.1), Vector3(0, -0.07, 0.06), glow_mat) # power cell
+			_part(Vector3(0.035, 0.1, 0.045), Vector3(0, -0.08, 0.0), polymer, Vector3(0.25, 0, 0))
+			_part(Vector3(0.05, 0.08, 0.2), Vector3(0, -0.01, 0.22), shell) # stock
+			sight_height = 0.095
+			grip = Vector3(0, -0.09, 0.01)
+			fore = Vector3(0, -0.05, -0.36)
+		"rocket":
+			# Shoulder-fired tube with a big optic and a warhead poking out.
+			length = 0.75
+			var olive := Mat.surface("rusty_metal_02", 0.8, Color(0.3, 0.33, 0.22), 0.6, 0.5)
+			_cyl(0.07, 1.0, Vector3(0, 0.03, -0.25), olive)
+			_cyl(0.08, 0.06, Vector3(0, 0.03, -0.74), dark_metal)
+			_cyl(0.08, 0.06, Vector3(0, 0.03, 0.24), dark_metal)
+			var tip := MeshInstance3D.new()
+			var cone := CylinderMesh.new()
+			cone.top_radius = 0.0
+			cone.bottom_radius = 0.055
+			cone.height = 0.14
+			tip.mesh = cone
+			_finish(tip, Vector3(0, 0.03, -0.82), Vector3(-PI / 2.0, 0, 0), Mat.flat(Color(0.45, 0.1, 0.06), 0.5, 0.4))
+			_part(Vector3(0.04, 0.06, 0.12), Vector3(0.0, 0.13, -0.15), dark_metal) # optic
+			_part(Vector3(0.005, 0.005, 0.002), Vector3(0, 0.15, -0.21), Mat.emissive(Color(1.0, 0.2, 0.1), 6.0))
+			_part(Vector3(0.035, 0.11, 0.045), Vector3(0, -0.1, 0.0), polymer, Vector3(0.25, 0, 0))
+			_part(Vector3(0.035, 0.1, 0.045), Vector3(0, -0.09, -0.3), polymer, Vector3(-0.1, 0, 0))
+			sight_height = 0.15
+			grip = Vector3(0, -0.11, 0.0)
+			fore = Vector3(0, -0.11, -0.3)
 	muzzle = Node3D.new()
 	muzzle.position = Vector3(0, 0.02, -length)
 	gun.add_child(muzzle)
-	if id == "furnace":
+	if id == "furnace" or id == "torch":
 		_build_flame()
-	if id not in ["breaker", "lance", "furnace"]:
+	if id not in ["breaker", "lance", "furnace", "torch", "chainsword"]:
 		_build_flash()
 	if not display:
 		_build_hands(grip, fore)

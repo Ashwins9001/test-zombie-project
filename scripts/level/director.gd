@@ -18,7 +18,7 @@ var intensity := 0.0
 var relax_t := 0.0
 var wander_t := 2.0
 var horde_t := 0.0
-var special_t := 25.0
+var special_t := 40.0
 var crescendo := false
 var crescendo_t := 0.0
 var _horde_queue := 0
@@ -30,15 +30,16 @@ const SPECIALS_BY_CHAPTER := [
 	{"sporer": 2, "stalker": 1, "needler": 1},
 	{"sporer": 2, "needler": 2, "stalker": 1, "wisp": 1},
 	{"needler": 2, "stalker": 2, "wisp": 2, "sporer": 1},
+	{"stalker": 2, "needler": 1, "sporer": 1, "wisp": 2}, # The Run (truck)
 	{"sporer": 2, "needler": 2, "stalker": 2, "wisp": 2},
 ]
 
-const MAX_ALIVE := 48
+const MAX_ALIVE := 34
 
 
 func start() -> void:
 	active = true
-	horde_t = randf_range(60.0, 90.0)
+	horde_t = randf_range(110.0, 150.0)
 
 
 func add_intensity(amount: float) -> void:
@@ -50,7 +51,7 @@ func add_intensity(amount: float) -> void:
 func start_crescendo(duration: float) -> void:
 	crescendo = true
 	crescendo_t = duration
-	start_horde(10 + 4 * level.alive_player_count())
+	start_horde(8 + 3 * level.alive_player_count())
 
 
 func start_horde(count: int) -> void:
@@ -87,15 +88,15 @@ func _physics_process(delta: float) -> void:
 			crescendo = false
 			relax_t = 12.0
 		elif _horde_queue < 3 and alive < MAX_ALIVE - 5:
-			_horde_queue += 2 + players
+			_horde_queue += 1 + players / 2
 
 	# Wanderers
 	wander_t -= delta
 	if wander_t <= 0.0 and not paused:
-		wander_t = 1.2
-		var target_pop := 10 + players * 4
+		wander_t = 2.5
+		var target_pop := 5 + players * 2
 		if relax_t <= 0.0 and _idle_count() < target_pop and alive < MAX_ALIVE:
-			for i in randi_range(1, 3):
+			for i in randi_range(1, 2):
 				var p = level.spawn_point_for_director(22.0, 65.0, true)
 				if p != null:
 					level.spawn_zombie("husk", p, false)
@@ -103,14 +104,14 @@ func _physics_process(delta: float) -> void:
 	# Hordes
 	horde_t -= delta
 	if horde_t <= 0.0 and not paused:
-		horde_t = randf_range(80.0, 140.0)
+		horde_t = randf_range(130.0, 200.0)
 		if relax_t <= 0.0 and not crescendo:
-			start_horde(12 + players * 5)
+			start_horde(8 + players * 3)
 
 	# Specials
 	special_t -= delta
 	if special_t <= 0.0:
-		special_t = randf_range(25.0, 45.0) * (0.7 if crescendo else 1.0)
+		special_t = randf_range(40.0, 70.0) * (0.7 if crescendo else 1.0)
 		if relax_t <= 0.0 and (not paused or randf() < 0.3) and _special_count() < 1 + players / 2:
 			var kind := _pick_special()
 			var p = level.spawn_point_for_director(18.0, 45.0)

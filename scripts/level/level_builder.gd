@@ -57,10 +57,11 @@ func build(parent: Node3D, ch: Dictionary) -> Dictionary:
 			finale = true
 	info = {"spawn_points": [], "player_spawns": [], "end_zone": AABB(), "start_zone": AABB(),
 		"path": [], "length": 0.0, "interactables": {}, "start_door": null, "scare_points": [],
-		"blockades": [], "finale": {}, "bounds": AABB(), "beacon": {}}
+		"blockades": [], "finale": {}, "bounds": AABB(), "beacon": {}, "wrecks": []}
 	_layout()
 	_ground()
 	_place_blockades()
+	_place_wrecks()
 	for s in segs:
 		_begin(s)
 		_street(s)
@@ -755,6 +756,41 @@ func _place_blockades() -> void:
 			info["blockades"].append({"node": _blockade(z), "at": float(e["blockade"])})
 
 
+## Escort chapter: piles of wrecked cars across the road that stop the truck
+## until someone plants a breaching charge on them.
+func _place_wrecks() -> void:
+	var truck: Dictionary = chapter.get("truck", {})
+	var stops: Array = truck.get("stops", [])
+	for i in stops.size():
+		var at := float(stops[i])
+		var r := _seg_at(at)
+		if r.is_empty():
+			push_warning("truck stop at %s falls in an intersection" % at)
+			continue
+		_begin(r[0])
+		var z: float = r[1]
+		_seg["blocked"].append([z - 8.0, z + 8.0])
+		var node := Node3D.new()
+		node.name = "Wreck%d" % i
+		node.position = Vector3(0, 0, z)
+		root.add_child(node)
+		Props.car(node, Vector3(-2.6, 0, 0), PI / 2.0 + 0.15, Color(0.2, 0.2, 0.2), true)
+		Props.car(node, Vector3(2.4, 0, -0.6), -PI / 2.0 + 0.3, Color(0.3, 0.1, 0.08), true)
+		Props.jersey_barrier(node, Vector3(0.3, 0, 1.6), 0.2)
+		Props.barrel(node, Vector3(-0.4, 0, -1.8), true)
+		var it := _interactable("WreckCharge%d" % i, Vector3(0, 1.0, z + 2.6), "wreck", "Plant a breaching charge on the wreck", 1.5, false, {"at": at, "index": i})
+		it.radius = 4.0
+		# A blinking red marker so you can find it.
+		var marker := OmniLight3D.new()
+		marker.light_color = Color(1.0, 0.25, 0.15)
+		marker.light_energy = 2.0
+		marker.omni_range = 5.0
+		marker.position = Vector3(0, 1.5, 0)
+		marker.set_script(preload("res://scripts/fx/flicker.gd"))
+		it.add_child(marker)
+		info["wrecks"].append({"node": node, "at": at, "charge": it})
+
+
 ## A wall of Bloom growth across the street. It dissolves when the boss dies.
 func _blockade(z: float) -> Node3D:
 	var node := Props.box(root, Vector3(0, 3.0, z), Vector3(half_width * 2.0 + 0.4, 6.0, 1.6), Mat.organic(Color(0.22, 0.26, 0.22), 0.6, 0.3, 0.45, 0.4, 88), true)
@@ -814,7 +850,7 @@ func _street_props(length: float) -> void:
 			if style == "highway":
 				x = rng.randf_range(-half_width + 1.5, half_width - 1.5)
 				yaw = rng.randf_range(-0.6, 0.6) + (PI if rng.randf() < 0.3 else 0.0)
-			elif rng.randf() < 0.2:
+			elif rng.randf() < 0.2 and not chapter.get("vehicle", false):
 				x = rng.randf_range(-3.5, 3.5)
 				yaw = rng.randf() * TAU
 			else:
@@ -828,7 +864,7 @@ func _street_props(length: float) -> void:
 	var bz := -rng.randf_range(25.0, 40.0)
 	while bz > -length + 20.0:
 		var side := -1.0 if rng.randf() < 0.5 else 1.0
-		if _is_free(side * 4.5, bz, 0.5):
+		if _is_free(side * 4.5, bz, 0.5) and not chapter.get("vehicle", false):
 			match style:
 				"highway":
 					for k in 3:
@@ -850,6 +886,8 @@ func _street_props(length: float) -> void:
 	for i in int(length / 30.0) + 1:
 		var x := rng.randf_range(-half_width + 1.0, half_width - 1.0)
 		var z := rng.randf_range(-length + 6.0, -6.0)
+		if chapter.get("vehicle", false) and absf(x) < 3.5:
+			x = signf(x + 0.001) * 3.5 + x * 0.3 # keep the truck's lane clear
 		if _is_free(x, z, 0.8):
 			Props.barrel(root, Vector3(x, 0, z), rng.randf() < 0.5)
 			occ.append([x, z, 0.8])
@@ -879,7 +917,7 @@ func _lamps(length: float) -> void:
 	var side := 1.0
 	while z > -length + 3.0:
 		var r := rng.randf()
-		var condition := "on" if r < 0.68 else ("faulty" if r < 0.85 else "off")
+		var condition := "on" if r < 0.5 else ("faulty" if r < 0.72 else "off") # more dead lamps = darker streets
 		var x := side * (half_width - (0.4 if style == "highway" else 1.0))
 		Props.street_lamp(root, Vector3(x, 0, z), side, condition)
 		_seg["occupied"].append([x, z, 0.5])

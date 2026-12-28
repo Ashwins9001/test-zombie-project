@@ -24,9 +24,11 @@ const WALK_SPEED := 5.0
 const SPRINT_SPEED := 7.8
 const CROUCH_SPEED := 2.6
 const ADS_SPEED_MULT := 0.6
-const SLIDE_SPEED := 11.5
-const SLIDE_DECEL := 8.5
-const SLIDE_TIME := 0.9
+const SLIDE_SPEED := 12.0
+const SLIDE_MAX_SPEED := 16.0
+const SLIDE_DECEL := 6.0
+const SLIDE_TIME := 1.1
+const SLIDE_MIN_SPEED := 4.3 # how fast you must be moving to start a slide (walking counts)
 const JUMP_VELOCITY := 5.2
 const GRAVITY := 16.0
 const EYE_HEIGHT := 1.62
@@ -40,7 +42,7 @@ const SPRINT_DRAIN := 12.0
 const STAMINA_REGEN := 35.0
 const REGEN_DELAY := 0.8
 const JUMP_COST := 10.0
-const SLIDE_COST := 18.0
+const SLIDE_COST := 8.0
 const EXHAUSTED_UNTIL := 30.0
 const LAYER_WORLD := 1
 const LAYER_PLAYERS := 2
@@ -53,6 +55,12 @@ const MAX_DOWNS := 2 # going down a third time kills you
 const REGEN_AFTER := 4.0 # seconds without taking damage before health regenerates
 const REGEN_RATE := 3.0 # health per second
 const REGEN_CAP := 60.0 # regeneration stops here; medkits heal the rest
+const MELEE_DAMAGE := 80.0
+const MELEE_RANGE := 2.7
+const TAP_TIME := 0.22 # R released faster than this = melee, held longer = reload
+const RELOADABLE := ["gun", "flame", "charge", "rocket"]
+const TP_OFFSET := Vector3(0.55, 0.3, 2.7) # third-person camera, over the right shoulder
+const TP_AIM_OFFSET := Vector3(0.5, 0.18, 1.3)
 
 const VISORS := [Color(0.35, 0.9, 1.0), Color(1.0, 0.55, 0.2), Color(0.5, 1.0, 0.45), Color(1.0, 0.3, 0.35)]
 const LOOKS := [
@@ -74,6 +82,7 @@ var move_speed := 0.0
 var crouched := false
 var sliding := false
 var fx_state := 0 # 0 none, 1 laser beam, 2 flamethrower, 3 chainsaw
+var flashlight_on := true
 
 # ---- Set at spawn
 var peer_id := 1
@@ -135,6 +144,14 @@ var _remote_flash := 0.0
 var _corpse := false
 var _was_exhausted := false
 var _since_hurt := 99.0
+var melee_cooldown := 0.0
+var third_person := false
+var _tp_amount := 0.0 # 0 = first person, 1 = fully third person
+var _tp_shown := false
+var _r_held := -1.0
+var _slide_buffer := 0.0
+var _air_t := 0.0
+var _beam_hold := 0.0
 
 
 ## Called by the level's spawn function before the node enters the tree.
@@ -149,7 +166,7 @@ func setup(data: Dictionary, lvl) -> void:
 	net_yaw = rotation.y
 	level = lvl
 	NetUtil.add_synchronizer(self, ["net_position", "net_yaw", "net_pitch", "weapon_id",
-		"health", "downed", "dead", "move_speed", "crouched", "sliding", "fx_state"], 0.0)
+		"health", "downed", "dead", "move_speed", "crouched", "sliding", "fx_state", "flashlight_on"], 0.0)
 
 
 func _enter_tree() -> void:
@@ -193,8 +210,8 @@ func _ready() -> void:
 
 	flashlight = SpotLight3D.new()
 	flashlight.light_color = Color(1.0, 0.94, 0.82)
-	flashlight.spot_range = 32.0
-	flashlight.spot_angle = 26.0
+	flashlight.spot_range = 45.0
+	flashlight.spot_angle = 30.0
 	flashlight.spot_attenuation = 0.9
 	flashlight.light_cull_mask = 0xFFFFF & ~ViewModel.LAYER
 	head.add_child(flashlight)
@@ -209,7 +226,7 @@ func _ready() -> void:
 	if is_local:
 		_setup_local()
 	else:
-		flashlight.light_energy = 2.5
+		flashlight.light_energy = 3.5
 		flashlight.position = Vector3(0.2, -0.2, -0.3)
 		name_label = Label3D.new()
 		name_label.text = display_name
@@ -230,7 +247,7 @@ func _setup_local() -> void:
 	camera.far = 400.0
 	camera.current = not (level and level.cinematic) # a cutscene keeps its own camera
 	head.add_child(camera)
-	flashlight.light_energy = 5.0
+	flashlight.light_energy = 7.0
 	flashlight.shadow_enabled = true
 	flashlight.position = Vector3(0.25, -0.2, 0.0)
 	body.set_shadow_only(true) # you see your shadow but not your own body
@@ -238,6 +255,9 @@ func _setup_local() -> void:
 	view_model.sleeve_mat = Mat.organic(LOOKS[look_index]["jacket"], 0.4, 0.05, 0.9, 0.0, 20 + look_index)
 	camera.add_child(view_model)
 	_load_loadout()
+	third_person = Game.cmd.has("shot_tp") # dev flag
+	if Game.cmd.has("weapon"): # dev flag: start holding this weapon
+		take_weapon(String(Game.cmd["weapon"]))
 
 
 func _load_loadout() -> void:
@@ -333,7 +353,7 @@ func _remote_physics(delta: float) -> void:
 	elif crouched:
 		eye = CROUCH_EYE
 	head.position.y = lerpf(head.position.y, eye, delta * 10.0)
-	flashlight.visible = not dead
+	flashlight.visible = flashlight_on and not dead
 	if name_label:
 		var hp_color := Color(0.4, 1.0, 0.4) if health > 40.0 else (Color(1.0, 0.85, 0.3) if health > 20.0 else Color(1.0, 0.3, 0.3))
 		name_label.modulate = Color(0.6, 0.6, 0.6) if dead else (Color(1.0, 0.25, 0.25) if downed else hp_color)
@@ -359,6 +379,8 @@ func _local_physics(delta: float) -> void:
 		velocity.y -= GRAVITY * delta
 	fire_cooldown -= delta
 	shove_cooldown -= delta
+	melee_cooldown -= delta
+	_beam_hold -= delta
 	throw_cooldown -= delta
 	noise_cooldown -= delta
 	_slide_cd -= delta
@@ -410,25 +432,31 @@ func _local_physics(delta: float) -> void:
 			_slide_t -= delta
 			_slide_speed = move_toward(_slide_speed, 0.0, SLIDE_DECEL * delta)
 			if wish != Vector3.ZERO:
-				_slide_dir = _slide_dir.slerp(wish, minf(delta * 1.5, 1.0)).normalized()
+				_slide_dir = _slide_dir.slerp(wish, minf(delta * 2.5, 1.0)).normalized() # steer a little
 			velocity.x = _slide_dir.x * _slide_speed
 			velocity.z = _slide_dir.z * _slide_speed
-			if can_act and Input.is_action_just_pressed("jump") and is_on_floor():
-				# Slide-jump cancel: keep (and slightly boost) the slide's speed in the air.
+			_air_t = 0.0 if is_on_floor() else _air_t + delta
+			if can_act and Input.is_action_just_pressed("jump") and _air_t < 0.25:
+				# Slide-jump cancel: free, and boosts the slide's speed into the air.
 				_end_slide(false)
 				velocity.y = JUMP_VELOCITY
-				velocity.x *= 1.08
-				velocity.z *= 1.08
-				_momentum_t = 0.5
-				_spend_stamina(JUMP_COST * 0.5)
+				velocity.x *= 1.15
+				velocity.z *= 1.15
+				_momentum_t = 0.8
 			elif crouch_pressed or (can_act and Input.is_action_just_pressed("sprint")):
 				_end_slide(false) # slide cancel: stand straight up, carrying the speed
-				_momentum_t = 0.4
-			elif _slide_t <= 0.0 or _slide_speed < 3.5 or not is_on_floor():
+				_momentum_t = 0.7
+			elif _slide_t <= 0.0 or _slide_speed < 3.0 or _air_t > 0.35:
 				_end_slide(crouch_held)
 		else:
-			# Start a slide: crouch while running fast on the ground.
-			if crouch_pressed and is_on_floor() and horiz.length() > 6.0 and _slide_cd <= 0.0 and (stamina >= SLIDE_COST * 0.5 or adrenaline > 0.0):
+			# Start a slide: crouch while moving at a run (walking pace is enough).
+			# Pressing crouch just before landing also counts (input buffer).
+			if crouch_pressed and not is_on_floor():
+				_slide_buffer = 0.3
+			_slide_buffer -= delta
+			var slide_now := is_on_floor() and (crouch_pressed or (_slide_buffer > 0.0 and crouch_held))
+			if slide_now and horiz.length() > SLIDE_MIN_SPEED and _slide_cd <= 0.0 and (stamina >= 4.0 or adrenaline > 0.0):
+				_slide_buffer = 0.0
 				_start_slide(horiz.normalized())
 			else:
 				if crouch_held:
@@ -494,7 +522,24 @@ func _local_physics(delta: float) -> void:
 		if Input.is_action_just_pressed("weapon_special") and not downed:
 			switch_slot(2)
 		if Input.is_action_just_pressed("reload"):
-			start_reload()
+			_r_held = 0.0
+		if _r_held >= 0.0:
+			if Input.is_action_pressed("reload"):
+				_r_held += delta
+				if _r_held >= TAP_TIME: # held: reload
+					_r_held = -1.0
+					start_reload()
+			else: # tapped: melee
+				_r_held = -1.0
+				if downed:
+					start_reload()
+				else:
+					_melee()
+		if Input.is_action_just_pressed("flashlight"):
+			flashlight_on = not flashlight_on
+			Sfx.play_ui("ui_click", -4.0)
+		if Input.is_action_just_pressed("camera_toggle"):
+			third_person = not third_person
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	if can_fight and captured:
 		match String(w.get("kind", "gun")):
@@ -506,8 +551,15 @@ func _local_physics(delta: float) -> void:
 				if Input.is_action_pressed("shoot"):
 					_beam_tick(delta, w)
 			"flame":
-				if Input.is_action_pressed("shoot"):
+				if Input.is_action_pressed("shoot") and reload_left <= 0.0:
 					_flame_tick(delta, w)
+			"chainsword":
+				_chainsword_tick(delta, w, wants_aim)
+			"charge":
+				_charge_tick(delta, w)
+			"rocket":
+				if Input.is_action_just_pressed("shoot") and fire_cooldown <= 0.0 and reload_left <= 0.0:
+					_fire_rocket(w)
 			"launcher":
 				if wants_aim:
 					_saw_tick(delta, w)
@@ -517,8 +569,10 @@ func _local_physics(delta: float) -> void:
 				_sword_tick(delta, w)
 	elif charge > 0.0:
 		charge = 0.0
-	if fx_state != 1 and _beam:
+	if fx_state != 1 and _beam and _beam_hold <= 0.0:
 		_beam.visible = false
+		var tip: OmniLight3D = _beam.get_meta("light")
+		tip.visible = false
 	view_model.set_flame(fx_state == 2)
 	view_model.set_sawing(fx_state == 3)
 	view_model.set_charge(charge)
@@ -543,7 +597,9 @@ func _local_physics(delta: float) -> void:
 	view_model.update(delta, move_speed, sprinting, is_on_floor(), wall_dist, aiming, sliding, crouched)
 	var ads: float = view_model.ads_amount()
 	scoped = bool(w.get("scope", false)) and ads > 0.85
-	view_model.visible = not dead and not scoped
+	_update_third_person(delta, w, ads)
+	view_model.visible = not dead and not scoped and not _tp_shown
+	flashlight.visible = flashlight_on
 	var fov := _base_fov() + (4.0 if sprinting else 0.0) + (8.0 if sliding else 0.0)
 	var ads_fov: float = float(w.get("ads_fov", 0.0))
 	if ads_fov > 0.0:
@@ -565,8 +621,8 @@ func _sync_out() -> void:
 
 
 func _wall_distance() -> float:
-	var from := camera.global_position
-	var to := from - camera.global_transform.basis.z * 1.2
+	var from := head.global_position
+	var to := from - head.global_transform.basis.z * 1.2
 	var q := PhysicsRayQueryParameters3D.create(from, to, LAYER_WORLD)
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	return 9.0 if hit.is_empty() else from.distance_to(hit["position"])
@@ -579,7 +635,8 @@ func _start_slide(dir: Vector3) -> void:
 	crouched = true
 	_slide_t = SLIDE_TIME
 	_slide_dir = dir
-	_slide_speed = maxf(SLIDE_SPEED, Vector2(velocity.x, velocity.z).length() * 1.15)
+	_slide_speed = minf(SLIDE_MAX_SPEED, maxf(SLIDE_SPEED, Vector2(velocity.x, velocity.z).length() * 1.15))
+	_air_t = 0.0
 	_spend_stamina(SLIDE_COST)
 	Sfx.play_ui("slide", -6.0, 0.1)
 	shake = maxf(shake, 0.6)
@@ -587,7 +644,7 @@ func _start_slide(dir: Vector3) -> void:
 
 func _end_slide(stay_crouched: bool) -> void:
 	sliding = false
-	_slide_cd = 0.25
+	_slide_cd = 0.1
 	crouched = stay_crouched or not _can_stand()
 
 
@@ -644,7 +701,7 @@ func switch_slot(i: int) -> void:
 	fire_cooldown = 0.35
 	view_model.set_weapon(weapon_id)
 	var w := Catalog.weapon(weapon_id)
-	if String(w["kind"]) == "gun" and ammo[weapon_id][0] <= 0:
+	if String(w["kind"]) in RELOADABLE and ammo[weapon_id][0] <= 0:
 		start_reload()
 
 
@@ -696,11 +753,12 @@ func _special_empty() -> void:
 
 func start_reload() -> void:
 	var w := Catalog.weapon(weapon_id)
-	if String(w["kind"]) != "gun":
+	if String(w["kind"]) not in RELOADABLE or int(w["slot"]) == 2:
 		return
 	var a: Array = ammo[weapon_id]
-	if reload_left > 0.0 or a[0] >= int(w["mag"]) or a[1] == 0:
+	if reload_left > 0.0 or float(a[0]) >= float(w["mag"]) - 0.5 or a[1] == 0:
 		return
+	charge = 0.0
 	reload_left = w["reload"]
 	view_model.on_reload(reload_left)
 	Sfx.play_ui("reload", -6.0)
@@ -709,11 +767,14 @@ func start_reload() -> void:
 func _finish_reload() -> void:
 	var w := Catalog.weapon(weapon_id)
 	var a: Array = ammo[weapon_id]
-	var needed: int = int(w["mag"]) - a[0]
-	var take: int = needed if a[1] < 0 else mini(needed, a[1])
-	a[0] += take
+	var needed: int = int(ceilf(float(w["mag"]) - float(a[0])))
+	var take: int = needed if a[1] < 0 else mini(needed, int(a[1]))
+	if String(w["kind"]) == "flame":
+		a[0] = minf(float(w["mag"]), float(a[0]) + take)
+	else:
+		a[0] = int(a[0]) + take
 	if a[1] >= 0:
-		a[1] -= take
+		a[1] = int(a[1]) - take
 
 
 func refill_ammo() -> void:
@@ -722,7 +783,7 @@ func refill_ammo() -> void:
 		if int(w["slot"]) == 2:
 			continue # specials can't be refilled
 		ammo[id][1] = int(w["reserve"])
-		if ammo[id][0] == 0:
+		if float(ammo[id][0]) <= 0.0:
 			ammo[id][0] = int(w["mag"])
 	Sfx.play_ui("pickup")
 
@@ -870,7 +931,7 @@ func _beam_tick(delta: float, w: Dictionary) -> void:
 		else:
 			end = hit["position"]
 			break
-	_draw_beam(view_model.muzzle.global_position, end)
+	_draw_beam(_muzzle_pos(), end)
 	_special_tick -= delta
 	if _special_tick <= 0.0:
 		_special_tick = 0.1
@@ -955,6 +1016,10 @@ func _flame_tick(delta: float, w: Dictionary) -> void:
 			if level.has_line_of_sight(origin, z.global_position + Vector3.UP * 1.0):
 				z.server_burn.rpc_id(1, float(w["damage"]) * 0.1, 4.0, peer_id)
 		_make_noise()
+	if int(w["slot"]) != 2:
+		if a[0] <= 0.0:
+			start_reload()
+		return
 	_save_special()
 	if a[0] <= 0.0:
 		_special_empty()
@@ -1145,6 +1210,8 @@ func _find_interact_target() -> void:
 	for it in get_tree().get_nodes_in_group("interactables"):
 		if not it.enabled:
 			continue
+		if it.action == "board" and level.truck and level.truck.is_aboard(self):
+			continue
 		var to: Vector3 = it.global_position - camera.global_position
 		var d := to.length()
 		if d > it.radius:
@@ -1208,6 +1275,10 @@ func _complete_interaction() -> void:
 				refill_ammo()
 			"weapon":
 				take_weapon(t.data["weapon"])
+			"board":
+				if level.truck:
+					global_position = level.truck.bed_point()
+					velocity = Vector3.ZERO
 	else:
 		level.request_interact.rpc_id(1, t.name)
 	interact_target = null
@@ -1296,12 +1367,210 @@ func is_alive() -> bool:
 	return not dead
 
 
+
+# ---------------------------------------------------------------- melee, heavy weapons
+
+## Tap R: a quick strike with whatever you're holding. One-shots a husk.
+func _melee() -> void:
+	if melee_cooldown > 0.0 or heal_progress > 0.0:
+		return
+	melee_cooldown = 0.55
+	if reload_left > 0.0: # a strike interrupts a reload
+		reload_left = 0.0
+		view_model.cancel_reload()
+	charge = 0.0
+	view_model.on_swing()
+	Sfx.play_ui("sword_swing", -4.0, 0.1)
+	var forward := -global_transform.basis.z
+	var hits := 0
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z.is_dead():
+			continue
+		var to: Vector3 = z.global_position - global_position
+		to.y = 0.0
+		if to.length() < MELEE_RANGE * (1.0 + 0.3 * float(z.is_boss)) and forward.dot(to.normalized()) > 0.35:
+			z.server_knock.rpc_id(1, (to.normalized() + forward).normalized(), 4.5, MELEE_DAMAGE, peer_id)
+			Fx.blood(level.fx_root, z.global_position + Vector3.UP * 1.2, forward)
+			hits += 1
+	if hits > 0:
+		level.hud.show_hit(false)
+		Sfx.play_ui("hit_flesh", -3.0)
+		shake = maxf(shake, 1.2)
+	_make_noise()
+
+
+## Revenant Chainsword: click = heavy cleave, hold right click = rev the chain.
+func _chainsword_tick(delta: float, w: Dictionary, revving: bool) -> void:
+	var forward := -global_transform.basis.z
+	if revving:
+		fx_state = 3
+		shake = maxf(shake, 0.3)
+		_special_tick -= delta
+		if _special_tick <= 0.0:
+			_special_tick = 0.1
+			var hit := false
+			for z in get_tree().get_nodes_in_group("zombies"):
+				if z.is_dead():
+					continue
+				var to: Vector3 = z.global_position - global_position
+				to.y = 0.0
+				if to.length() < float(w["range"]) * (1.3 if z.is_boss else 1.0) and forward.dot(to.normalized()) > 0.45:
+					z.server_hit.rpc_id(1, float(w["saw_damage"]) * 0.1, false, forward, peer_id)
+					Fx.blood(level.fx_root, z.global_position + Vector3.UP * 1.1, forward)
+					hit = true
+			if hit:
+				level.hud.show_hit(false)
+				shake = maxf(shake, 0.9)
+			_make_noise()
+		return
+	if Input.is_action_pressed("shoot") and fire_cooldown <= 0.0:
+		fire_cooldown = float(w["rate"])
+		view_model.on_swing()
+		Sfx.play_ui("sword_heavy", -2.0, 0.08)
+		var hits := 0
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if z.is_dead():
+				continue
+			var to: Vector3 = z.global_position - global_position
+			to.y = 0.0
+			if to.length() < float(w["range"]) * (1.3 if z.is_boss else 1.0) and forward.dot(to.normalized()) > 0.2:
+				z.server_knock.rpc_id(1, (to.normalized() + forward).normalized(), float(w["force"]), float(w["damage"]), peer_id)
+				Fx.blood(level.fx_root, z.global_position + Vector3.UP * 1.2, forward)
+				hits += 1
+		if hits > 0:
+			level.hud.show_hit(false)
+			Sfx.play_ui("hit_flesh", -3.0)
+			shake = maxf(shake, 1.5)
+		_make_noise()
+
+
+## Helion Charge Laser: hold to charge, release to fire. Damage and piercing grow with charge.
+func _charge_tick(delta: float, w: Dictionary) -> void:
+	var a: Array = ammo[weapon_id]
+	if reload_left > 0.0:
+		charge = 0.0
+		return
+	if Input.is_action_pressed("shoot") and fire_cooldown <= 0.0 and int(a[0]) > 0:
+		if charge == 0.0:
+			Sfx.play_ui("sword_charge", -4.0, 0.0)
+		charge = minf(1.0, charge + delta / float(w["charge_time"]))
+		shake = maxf(shake, charge * 0.35)
+	elif charge > 0.0:
+		_fire_charge(w, maxf(charge, 0.1))
+		charge = 0.0
+	elif Input.is_action_just_pressed("shoot") and int(a[0]) <= 0:
+		if a[1] != 0:
+			start_reload()
+		else:
+			Sfx.play_ui("dry_fire")
+
+
+func _fire_charge(w: Dictionary, c: float) -> void:
+	var a: Array = ammo[weapon_id]
+	a[0] = int(a[0]) - 1
+	fire_cooldown = 0.35
+	view_model.on_fire()
+	Sfx.play_ui("orb_fire", 0.0, 0.05)
+	if c > 0.9:
+		Sfx.play_ui("shot_sniper", -4.0, 0.05)
+	var shot := w.duplicate()
+	shot["damage"] = lerpf(float(w["damage"]), float(w["charge_damage"]), c * c)
+	shot["pierce"] = int(lerpf(1.0, float(w["pierce"]), c))
+	var r: Array = _fire_ray(shot, 0.002)
+	if r[1]:
+		level.hud.show_hit(r[2])
+	var from := _muzzle_pos()
+	_draw_beam(from, r[0])
+	if _beam:
+		_beam.scale.x *= 0.5 + c * 2.5
+		_beam.scale.y *= 0.5 + c * 2.5
+		_beam_hold = 0.12
+	head.rotation.x = clampf(head.rotation.x + 0.015 + c * 0.05, deg_to_rad(-88), deg_to_rad(88))
+	shake = maxf(shake, 1.0 + c * 3.0)
+	_remote_shot.rpc(from, [[r[0], r[1]]], weapon_id)
+	_make_noise()
+	if int(a[0]) <= 0:
+		start_reload()
+
+
+## Grimhammer: fire a rocket at whatever the crosshair is on.
+func _fire_rocket(w: Dictionary) -> void:
+	var a: Array = ammo[weapon_id]
+	if int(a[0]) <= 0:
+		if a[1] != 0:
+			start_reload()
+		else:
+			Sfx.play_ui("dry_fire")
+			fire_cooldown = 0.3
+		return
+	a[0] = int(a[0]) - 1
+	fire_cooldown = float(w["rate"])
+	view_model.on_fire()
+	Sfx.play_ui("launcher", 0.0, 0.05)
+	shake = maxf(shake, 2.5)
+	head.rotation.x = clampf(head.rotation.x + 0.06, deg_to_rad(-88), deg_to_rad(88))
+	var origin := _muzzle_pos()
+	level.request_throw.rpc_id(1, "rocket", origin, _aim_dir(origin) * 42.0)
+	_make_noise()
+	if int(a[0]) <= 0:
+		start_reload()
+
+
+## Where the visible gun's muzzle is (first- or third-person model).
+func _muzzle_pos() -> Vector3:
+	if _tp_shown and tp_gun and tp_gun.muzzle:
+		return tp_gun.muzzle.global_position
+	return view_model.muzzle.global_position
+
+
+## Direction from `origin` to whatever is under the crosshair.
+func _aim_dir(origin: Vector3) -> Vector3:
+	var from := camera.global_position
+	var fwd := -camera.global_transform.basis.z
+	var q := PhysicsRayQueryParameters3D.create(from, from + fwd * 200.0, LAYER_WORLD | LAYER_ZOMBIES, [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var point: Vector3 = from + fwd * 200.0 if hit.is_empty() else hit["position"]
+	var d := point - origin
+	return fwd if d.length() < 1.0 else d.normalized()
+
+
+# ---------------------------------------------------------------- third-person camera (T)
+
+func _update_third_person(delta: float, w: Dictionary, ads: float) -> void:
+	# Scoped weapons always aim in first person.
+	var want_tp := third_person and not dead and not (bool(w.get("scope", false)) and aiming)
+	_tp_amount = move_toward(_tp_amount, 1.0 if want_tp else 0.0, delta * 5.0)
+	var shown := _tp_amount > 0.5
+	if shown != _tp_shown:
+		_tp_shown = shown
+		body.set_shadow_only(not shown)
+		_update_tp_gun()
+	if _tp_shown:
+		_update_tp_gun()
+	if tp_gun:
+		tp_gun.visible = _tp_shown and not dead
+		if _tp_shown:
+			tp_gun.set_flame(fx_state == 2)
+	if _tp_amount <= 0.0:
+		camera.position = Vector3.ZERO
+		return
+	var offset := TP_OFFSET.lerp(TP_AIM_OFFSET, ads) * _tp_amount
+	# Pull the camera in if a wall is behind you.
+	var from := head.global_position
+	var to: Vector3 = head.global_transform * offset
+	var q := PhysicsRayQueryParameters3D.create(from, to, LAYER_WORLD, [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if not hit.is_empty():
+		var frac := maxf(0.0, (from.distance_to(hit["position"]) - 0.25) / maxf(from.distance_to(to), 0.01))
+		offset *= frac
+	camera.position = camera.position.lerp(offset, minf(delta * 20.0, 1.0))
+
 # ---------------------------------------------------------------- third-person gun
 
 func _update_tp_gun() -> void:
 	if weapon_id == tp_gun_id or dead:
 		if tp_gun:
-			tp_gun.visible = not dead
+			tp_gun.visible = not dead and (not is_local or _tp_shown)
 			if tp_gun.flash_light:
 				tp_gun.flash_light.visible = _remote_flash > 0.0
 		return

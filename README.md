@@ -1,6 +1,6 @@
 # Harrow Bay
 
-A gritty sci-fi co-op shooter made with [Godot 4.8](https://godotengine.org/) and GDScript. Up to four players fight through a quarantined colony city across four story chapters. Between chapters you buy weapons and supplies.
+A gritty sci-fi co-op shooter made with [Godot 4.8](https://godotengine.org/) and GDScript. Up to four players fight through a quarantined colony city across five story chapters. Between chapters you buy weapons and supplies.
 
 > *Tethys Colony. Nine days ago the research ship Saint Veyra fell out of orbit onto Harrow Bay. Whatever it carried grows in the dark, and it glows. The quarantine fleet fires on the city at dawn. The evac hydrofoil Marigold is waiting at Pier Six.*
 
@@ -26,16 +26,19 @@ Godot_v4.8-stable_win64.exe --path . -- --host --autostart=2 --name=Host
 Godot_v4.8-stable_win64.exe --path . -- --join=127.0.0.1 --name=Guest
 ```
 
-Dev flags (after `--`): `--solo`, `--chapter=N` (0-3), `--start_at=M` (start M metres along the route, e.g. right before a boss), `--autodoor`, `--testhorde`, `--skipcutscene`, `--debug` (prints state every 5 s). Add `--headless` before `--path` to run without a window.
+Dev flags (after `--`): `--solo`, `--chapter=N` (0-3), `--start_at=M` (start M metres along the route, e.g. right before a boss), `--autodoor`, `--testhorde`, `--skipcutscene`, `--debug` (prints state every 5 s), `--weapon=ID` (start holding a weapon), `--shot=C:/x.png --shot_delay=S --shot_quit` (save a screenshot), `--shot_tp` (third person). Add `--headless` before `--path` to run without a window.
 
 ## Controls
 
 | Action | Key |
 | --- | --- |
 | Move / sprint (uses stamina) / jump | W A S D / Shift / Space |
-| Crouch, or **slide** while sprinting | C or Ctrl |
-| Slide-cancel (keep your speed) | Jump, crouch or sprint during a slide |
-| Shoot / aim down sights / reload | Left click / Right click / R |
+| Crouch, or **slide** while running | C or Ctrl (pressing it just before landing also works) |
+| Slide-cancel (keep your speed) | Jump during a slide (speed boost), or crouch / sprint |
+| Shoot / aim down sights | Left click / Right click |
+| **Melee** / reload | Tap R / hold R (guns also reload themselves when empty) |
+| First / third person | T |
+| Flashlight on / off | L |
 | Shove | V |
 | Use, pick up, revive a teammate (hold) | E |
 | Primary / sidearm / special weapon | 1 / 2 / 3 / mouse wheel |
@@ -51,14 +54,17 @@ Each map is a route of streets joined by intersections where the road turns. The
 
 | # | Chapter | What happens |
 | - | --- | --- |
-| 1 | Lights Out | Rainy residential streets. Pick a gun from the shelter rack. The Furnace flamethrower is down a side street. |
+| 1 | Lights Out | Rainy residential streets. Pick a gun from the shelter rack. **The Shrieker** waits halfway: its screams call the horde. |
 | 2 | The Nest | Downtown. A wall of Bloom blocks the road: kill **the Matriarch** to dissolve it. She drops the Breaker Blade. |
 | 3 | The Overpass | A jammed highway. **The Behemoth** charges in straight lines. Make it hit a wall, then unload. |
-| 4 | Pier Six | Restart three pumps on the pier while everything in the city comes for you, then board the Marigold. |
+| 4 | The Run | Ride in the back of Rook's armoured truck and keep it alive. When wrecks block the road, hop off and plant a breaching charge while the horde swarms. |
+| 5 | Pier Six | Restart three pumps on the pier while everything in the city comes for you, then board the Marigold. |
 
 Chapters open with a camera fly-through cutscene (Space skips it in solo), and bosses get an intro shot. To finish a chapter, get everyone into the shelter and **light the beacon** (hold E).
 
-**Enemies (the Bloomed):** Husks (the horde), **Sporers** (lob spore sacs that splash and leave a cloud), **Needlers** (fire volleys of bone needles), **Stalkers** (lunge, hit hard, retreat), **Wisps** (floating, shoot slow orbs), **Screamers** (hide dormant in dark corners, burst out shrieking and call the horde). Bosses: the Behemoth and the Matriarch.
+**Enemies (the Bloomed):** Husks (the horde), **Sporers** (lob spore sacs that splash and leave a cloud), **Needlers** (fire volleys of bone needles), **Stalkers** (lunge, hit hard, retreat), **Wisps** (floating, shoot slow orbs), **Screamers** (hide dormant in dark corners, burst out shrieking and call the horde). Bosses: the Shrieker, the Matriarch and the Behemoth.
+
+**Heavy starter weapons** (on the chapter 1 rack, and in the shop): **Revenant Chainsword** (greatsword: click to cleave, hold right click to rev the chain), **Hellfire Projector** (flamethrower, refuel at ammo piles), **Helion Charge Laser** (hold to charge, release a piercing beam), **Grimhammer Rocket Launcher**.
 
 **Weapons:** VK-9 Sidearm, Hammer Magnum, Wasp PDW, Breacher Shotgun, AR-77 Pulse Carbine, Riot Cannon and the Longwatch Rail Rifle (scoped). All guns can aim down sights.
 **Special weapons** (found in the world, limited ammo, slot 3): **Lumen Lance** (piercing laser beam), **Ripsaw** (grenade launcher with a chainsaw on right click), **Furnace** (flamethrower that sets enemies alight), **Breaker Blade** (hold to charge, release to launch enemies across the street).
@@ -67,7 +73,7 @@ If the whole team goes down, the chapter restarts with the cash and gear you had
 
 ## Settings and graphics
 
-**Esc > Settings & Graphics** (also on the main menu) has: field of view (70-120°, default 95), render scale (FSR upscaling, the biggest speed-up), a quality preset, and toggles for shadows, volumetric fog, reflections, ambient occlusion, bloom, film effects (grain/vignette), anti-aliasing and texture filtering. The game has no motion blur. The settings screen shows which graphics card is in use.
+**Esc > Settings & Graphics** (also on the main menu) has: field of view (70-120°, default 95), render scale (FSR upscaling, the biggest speed-up), brightness (the night is meant to be dark; raise it if you can't see), a quality preset, and toggles for shadows, volumetric fog, reflections, ambient occlusion, bloom, film effects (grain/vignette), anti-aliasing and texture filtering. The game has no motion blur. The settings screen shows which graphics card is in use.
 
 **NVIDIA / AMD vs Intel graphics:** Godot already asks Windows for the high-performance GPU on laptops with two GPUs, and its Vulkan renderer prefers dedicated cards. The console prints the chosen card at startup (`[Game] GPU: ...`). If it ever shows Intel, open Windows **Settings > System > Display > Graphics**, add the game's `.exe` (or the Godot editor `.exe`) and set it to **High performance**.
 
@@ -92,6 +98,7 @@ scripts/
   level/level_builder.gd  Builds the route (streets, intersections, side streets, shelters)
   level/director.gd  AI Director: wanderers, hordes, specials, pacing
   level/cutscene.gd  Camera shots, letterbox, subtitles, title cards
+  level/truck.gd     Rook's escort truck (chapter 4): driving, boarding, armour
   level/props.gd     Cars, lamps, barricades, containers, the boat...
   level/interactable.gd   Anything you press E on
   actors/player.gd   Movement (stamina, crouch, slide), guns, ADS, specials, items, revive

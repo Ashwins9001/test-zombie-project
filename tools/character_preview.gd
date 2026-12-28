@@ -38,6 +38,13 @@ func _ready() -> void:
 	cam.current = true
 	add_child(cam)
 
+	if Game.cmd.has("shot"): # --shot=path.png saves a screenshot and quits
+		get_tree().create_timer(float(Game.cmd.get("shot_delay", 3.0))).timeout.connect(func():
+			get_viewport().get_texture().get_image().save_png(String(Game.cmd["shot"]))
+			get_tree().quit())
+	if Game.cmd.has("close"): # --close: camera up close on the zombie faces
+		cam.position = Vector3(1.3, 1.6, 2.0)
+		cam.fov = 35
 	var jackets := [Color(0.24, 0.26, 0.17), Color(0.36, 0.1, 0.09)]
 	var visors := [Color(0.35, 0.9, 1.0), Color(1.0, 0.55, 0.2)]
 	for i in 2:
@@ -78,11 +85,14 @@ func _add(pos: Vector3, cfg: Dictionary, zombie: bool, s: float) -> void:
 	h.hunch = 0.25 if zombie else 0.0
 	h.scale = Vector3.ONE * s
 	h.position = pos
+	if Game.cmd.has("close"):
+		h.rotation.y = PI # face the camera
 	add_child(h)
 	_bodies.append(h)
 
 
 func _process(delta: float) -> void:
 	for h in _bodies:
-		h.rotation.y += delta * 0.4
+		if not Game.cmd.has("close"):
+			h.rotation.y += delta * 0.4
 		h.animate(delta, 0.0)

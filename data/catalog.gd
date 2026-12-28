@@ -54,6 +54,29 @@ const WEAPONS := {
 		"spread": 0.002, "move_spread": 0.04, "pellets": 1, "range": 220.0, "recoil": 0.035, "pierce": 5,
 		"ads_fov": 20.0, "scope": true, "hip_penalty": 3.0,
 	},
+	# ---- Heavy starters (primary slot, refillable at ammo piles)
+	"chainsword": {
+		"name": "Revenant Chainsword", "slot": 0, "kind": "chainsword", "model": "chainsword", "sound": "sword_swing",
+		"damage": 110.0, "rate": 0.55, "mag": 1, "reserve": -1, "auto": true, "range": 3.6,
+		"saw_damage": 220.0, "force": 6.0, "ads_fov": 0.0,
+		"desc": "A greatsword with a chainsaw edge. Click to cleave, hold right click to rev the chain and grind through them.",
+	},
+	"torch": {
+		"name": "Hellfire Projector", "slot": 0, "kind": "flame", "model": "torch", "sound": "flame_loop",
+		"damage": 55.0, "mag": 100, "reserve": 300, "reload": 2.4, "drain": 9.0, "range": 8.5, "auto": true,
+		"ads_fov": 0.0, "desc": "A flamethrower. Hold to spray fire; everything in the cone burns.",
+	},
+	"helion": {
+		"name": "Helion Charge Laser", "slot": 0, "kind": "charge", "model": "helion", "sound": "orb_fire",
+		"damage": 70.0, "charge_damage": 650.0, "charge_time": 1.2, "mag": 8, "reserve": 48, "reload": 2.6,
+		"range": 140.0, "pierce": 12, "auto": false, "ads_fov": 45.0,
+		"desc": "Hold to charge, release to fire a piercing laser. A full charge cuts through a whole street.",
+	},
+	"rocket": {
+		"name": "Grimhammer Rocket Launcher", "slot": 0, "kind": "rocket", "model": "rocket", "sound": "launcher",
+		"damage": 600.0, "rate": 0.9, "mag": 1, "reserve": 14, "reload": 2.2, "radius": 7.0, "auto": false,
+		"ads_fov": 55.0, "desc": "Fires a rocket that explodes on impact. Don't use it point blank.",
+	},
 	# ---- Specials: found in the world, limited ammo, can't be refilled.
 	"lance": {
 		"name": "Lumen Lance", "slot": 2, "kind": "beam", "model": "lance", "sound": "laser_loop",
@@ -80,7 +103,7 @@ const WEAPONS := {
 }
 
 ## Guns on the rack in the chapter 1 shelter. Take one, swap any time.
-const STARTER_WEAPONS := ["smg", "shotgun", "sniper", "rifle"]
+const STARTER_WEAPONS := ["chainsword", "smg", "shotgun", "sniper", "rifle", "torch", "helion", "rocket"]
 ## Specials that can turn up in side alleys and boss arenas.
 const SPECIAL_WEAPONS := ["lance", "ripsaw", "furnace", "breaker"]
 
@@ -91,6 +114,10 @@ const SHOP_ITEMS := [
 	{"id": "sniper", "kind": "weapon", "price": 450, "desc": "Scoped, huge damage, pierces a whole line of them."},
 	{"id": "rifle", "kind": "weapon", "price": 900, "desc": "Accurate full-auto with a red-dot sight."},
 	{"id": "auto_shotgun", "kind": "weapon", "price": 1200, "desc": "Semi-automatic shotgun. Hordes evaporate."},
+	{"id": "chainsword", "kind": "weapon", "price": 400, "desc": "Greatsword with a chainsaw edge. Unlimited use."},
+	{"id": "torch", "kind": "weapon", "price": 700, "desc": "Flamethrower. Refill fuel at ammo piles."},
+	{"id": "helion", "kind": "weapon", "price": 1000, "desc": "Charge-up laser that pierces everything."},
+	{"id": "rocket", "kind": "weapon", "price": 1300, "desc": "Rocket launcher. Huge blast radius."},
 	{"id": "revolver", "kind": "weapon", "price": 500, "desc": "Replaces your pistol. Slow, brutal, unlimited ammo."},
 	{"id": "medkit", "kind": "item", "name": "Trauma Kit", "price": 250, "max": 1, "desc": "Hold H for 3 seconds to heal most of your missing health. Can also get you back up."},
 	{"id": "pills", "kind": "item", "name": "Combat Stim", "price": 150, "max": 1, "desc": "Press Q: +40 health and 6 seconds of unlimited stamina. Can also get you back up."},
@@ -112,6 +139,8 @@ const ENEMIES := {
 		"proj": "orb", "proj_rate": 2.0, "keep_away": 10.0},
 	"screamer": {"name": "Screamer", "hp": 70.0, "walk": 1.0, "run": 7.0, "damage": 6.0, "attack_rate": 0.7, "scale": 0.95, "reward": 40},
 	# Bosses
+	"shrieker": {"name": "The Shrieker", "hp": 2400.0, "walk": 2.0, "run": 6.2, "damage": 14.0, "attack_rate": 1.2, "scale": 1.5, "reward": 300,
+		"boss": true, "desc": "It doesn't hunt you. It calls everything else to hunt you."},
 	"behemoth": {"name": "The Behemoth", "hp": 3400.0, "walk": 2.0, "run": 4.4, "damage": 22.0, "attack_rate": 1.8, "scale": 1.75, "reward": 400,
 		"boss": true, "proj": "rock", "proj_rate": 5.0,
 		"desc": "It was a bus driver once. The Bloom kept feeding it."},

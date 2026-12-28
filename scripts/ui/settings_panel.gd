@@ -54,6 +54,7 @@ func _build() -> void:
 	_check("VSync (no tearing, caps FPS to your monitor)", "vsync")
 	_slider("Field of view", "fov", 70.0, 120.0, 1.0, "%d°")
 	_slider("Render scale (lower = faster)", "render_scale", 0.5, 1.0, 0.05, "%d%%", 100.0)
+	_slider("Brightness (the night is meant to be dark)", "brightness", 0.6, 1.8, 0.05, "%d%%", 100.0)
 
 	_header("GRAPHICS")
 	_preset = OptionButton.new()

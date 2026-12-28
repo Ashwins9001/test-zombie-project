@@ -5,6 +5,7 @@ extends CanvasLayer
 ## a countdown timer, the Esc menu, plus: stamina bar, boss health bar,
 ## sniper scope overlay and the jump-scare flash. Hidden during cutscenes.
 
+const Truck = preload("res://scripts/level/truck.gd")
 const Catalog = preload("res://data/catalog.gd")
 const UI = preload("res://scripts/ui/ui_theme.gd")
 const Crosshair = preload("res://scripts/ui/crosshair.gd")
@@ -32,6 +33,9 @@ var stamina_bar: ProgressBar
 var boss_box: VBoxContainer
 var boss_label: Label
 var boss_bar: ProgressBar
+var truck_box: VBoxContainer
+var truck_label: Label
+var truck_bar: ProgressBar
 var scope: ColorRect
 var scare_rect: ColorRect
 var hud_root: Control # everything except the menu (hidden in cutscenes)
@@ -212,6 +216,22 @@ void fragment() {
 	boss_box.add_child(boss_bar)
 	boss_box.visible = false
 
+	# Escort chapter: the truck's armour.
+	truck_box = VBoxContainer.new()
+	truck_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(truck_box)
+	truck_box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	truck_box.offset_left = -220
+	truck_box.offset_right = 220
+	truck_box.offset_top = -120
+	truck_box.offset_bottom = -80
+	truck_label = UI.label("", 18, Color(1.0, 0.75, 0.35))
+	truck_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	truck_box.add_child(truck_label)
+	truck_bar = UI.bar(Color(1.0, 0.6, 0.2), 10.0)
+	truck_box.add_child(truck_bar)
+	truck_box.visible = false
+
 	# Arcade kill combo, right of the crosshair.
 	combo_label = UI.label("", 30, Color(1.0, 0.8, 0.3))
 	root.add_child(combo_label)
@@ -327,6 +347,7 @@ func _process(delta: float) -> void:
 	_update_local(p, delta)
 	_update_team()
 	_update_boss()
+	_update_truck()
 
 
 func _update_local(p, delta: float) -> void:
@@ -340,10 +361,16 @@ func _update_local(p, delta: float) -> void:
 	if p.ammo.has(p.weapon_id):
 		var a: Array = p.ammo[p.weapon_id]
 		match String(w.get("kind", "gun")):
-			"gun":
-				ammo_label.text = "%d  /  %s" % [a[0], "∞" if a[1] < 0 else str(a[1])]
+			"gun", "charge", "rocket":
+				ammo_label.text = "%d  /  %s" % [int(a[0]), "∞" if a[1] < 0 else str(int(a[1]))]
 				if p.reload_left > 0.0:
 					ammo_label.text = "RELOADING"
+			"chainsword":
+				ammo_label.text = "∞"
+			"flame" when int(w["slot"]) != 2:
+				ammo_label.text = "%d%%  /  %d" % [int(ceilf(float(a[0]))), int(a[1])]
+				if p.reload_left > 0.0:
+					ammo_label.text = "REFUELLING"
 			"launcher":
 				ammo_label.text = "%d SHELLS   SAW %d%%" % [int(a[0]), int(a[1])]
 			"sword":
@@ -424,6 +451,25 @@ func _update_team() -> void:
 		if not seen.has(id):
 			_team_rows[id]["row"].queue_free()
 			_team_rows.erase(id)
+
+
+func _update_truck() -> void:
+	var t = level.truck if level else null
+	truck_box.visible = t != null and is_instance_valid(t)
+	if not truck_box.visible:
+		return
+	truck_bar.value = t.hp_frac() * 100.0
+	var status := ""
+	match t.state:
+		Truck.State.PARKED, Truck.State.WAITING:
+			status = "  -  WAITING: GET ON BOARD"
+		Truck.State.BLOCKED:
+			status = "  -  ROAD BLOCKED"
+		Truck.State.ARRIVED:
+			status = "  -  ARRIVED"
+		Truck.State.DESTROYED:
+			status = "  -  DESTROYED"
+	truck_label.text = "ROOK'S TRUCK" + status
 
 
 func _update_boss() -> void:

@@ -25,10 +25,13 @@ func setup(k: String, id: int, origin: Vector3, vel: Vector3, lvl) -> void:
 
 func _ready() -> void:
 	collision_layer = 0
-	collision_mask = 1 if kind != "shell" else 1 | 4 # shells also hit enemies
+	collision_mask = 1 if kind not in ["shell", "rocket"] else 1 | 4 # shells and rockets also hit enemies
 	mass = 0.5
 	if kind == "shell":
 		gravity_scale = 0.6
+	elif kind == "rocket":
+		gravity_scale = 0.0
+		lock_rotation = true
 	contact_monitor = true
 	max_contacts_reported = 2
 	continuous_cd = true
@@ -38,7 +41,32 @@ func _ready() -> void:
 	cs.shape = shape
 	add_child(cs)
 	var mi := MeshInstance3D.new()
-	if kind == "shell":
+	if kind == "rocket":
+		var body_mesh := CylinderMesh.new()
+		body_mesh.top_radius = 0.05
+		body_mesh.bottom_radius = 0.05
+		body_mesh.height = 0.5
+		mi.mesh = body_mesh
+		mi.material_override = Mat.flat(Color(0.3, 0.33, 0.22), 0.5, 0.5)
+		var dir := linear_velocity.normalized()
+		if dir.length() > 0.1:
+			mi.basis = Basis.looking_at(dir, Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT) * Basis(Vector3.RIGHT, PI / 2.0)
+		var flame := MeshInstance3D.new() # rocket motor glow at the back
+		var fs := SphereMesh.new()
+		fs.radius = 0.09
+		fs.height = 0.18
+		flame.mesh = fs
+		flame.material_override = Mat.glow(Color(1.0, 0.6, 0.2, 1.0), 8.0)
+		flame.position = -dir * 0.3
+		add_child(flame)
+		var glow := OmniLight3D.new()
+		glow.light_color = Color(1.0, 0.6, 0.25)
+		glow.light_energy = 3.0
+		glow.omni_range = 7.0
+		glow.position = -dir * 0.35
+		add_child(glow)
+		angular_velocity = Vector3.ZERO
+	elif kind == "shell":
 		var sh := CylinderMesh.new()
 		sh.top_radius = 0.035
 		sh.bottom_radius = 0.045
@@ -79,7 +107,10 @@ func _physics_process(delta: float) -> void:
 		return
 	if kind == "grenade" and _t >= FUSE:
 		_detonate()
-	elif kind == "shell" and _t > 0.05:
+	elif kind in ["shell", "rocket"] and _t > 0.05:
+		if _t > 4.0:
+			_detonate()
+			return
 		for z in get_tree().get_nodes_in_group("zombies"):
 			if not z.is_dead() and (z.global_position + Vector3.UP * z.size_scale()).distance_to(global_position) < 1.3 * z.size_scale():
 				_detonate()
@@ -89,7 +120,7 @@ func _physics_process(delta: float) -> void:
 
 
 func _on_body_entered(_body: Node) -> void:
-	if kind in ["molotov", "shell"] and multiplayer.is_server() and not _done and _t > 0.05:
+	if kind in ["molotov", "shell", "rocket"] and multiplayer.is_server() and not _done and _t > 0.05:
 		_detonate()
 
 

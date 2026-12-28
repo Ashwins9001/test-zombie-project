@@ -31,6 +31,7 @@ const Catalog = preload("res://data/catalog.gd")
 const Campaign = preload("res://data/campaign.gd")
 const Fx = preload("res://scripts/fx/fx.gd")
 const Mat = preload("res://scripts/fx/materials.gd")
+const TruckScript = preload("res://scripts/level/truck.gd")
 const LAYER_WORLD := 1
 
 var chapter: Dictionary
@@ -82,6 +83,9 @@ var _boss_node = null
 var _boss_event := -1
 var _debug_t := 0.0
 var _spawn_progress: Array = [] # progress of each director spawn point
+var truck = null # Rook's truck in the escort chapter
+var _truck_lost := false
+var _truck_nag_t := 0.0
 
 
 func _ready() -> void:
@@ -108,6 +112,10 @@ func _ready() -> void:
 	players_root = _container("Players")
 	zombies_root = _container("Zombies")
 	throw_root = _container("Throwables")
+	if chapter.has("truck"):
+		truck = TruckScript.new()
+		truck.setup(self, path, chapter["truck"], info["length"])
+		add_child(truck)
 	player_spawner = NetUtil.add_spawner(self, "PlayerSpawner", players_root, _spawn_player)
 	zombie_spawner = NetUtil.add_spawner(self, "ZombieSpawner", zombies_root, _spawn_zombie)
 
@@ -127,6 +135,8 @@ func _ready() -> void:
 	Game.graphics_changed.connect(_apply_graphics)
 	_apply_graphics()
 	_play_intro()
+	if Game.cmd.has("shot"): # dev flag: --shot=C:/path.png [--shot_delay=S] saves a screenshot, --shot_tp uses third person
+		get_tree().create_timer(float(Game.cmd.get("shot_delay", 12.0))).timeout.connect(_dev_screenshot)
 
 	if multiplayer.is_server():
 		director = Director.new()
@@ -137,6 +147,14 @@ func _ready() -> void:
 		multiplayer.peer_disconnected.connect(_on_peer_left)
 	else:
 		_client_ready.rpc_id(1)
+
+
+func _dev_screenshot() -> void:
+	var img := get_viewport().get_texture().get_image()
+	img.save_png(String(Game.cmd["shot"]))
+	print("[Level] screenshot saved")
+	if Game.cmd.has("shot_quit"):
+		get_tree().quit()
 
 
 func _container(n: String) -> Node3D:
@@ -152,15 +170,15 @@ func _build_environment() -> void:
 	env = Environment.new()
 	var sky_mat := PanoramaSkyMaterial.new()
 	sky_mat.panorama = load("res://assets/textures/night_sky.hdr")
-	sky_mat.energy_multiplier = 0.7
+	sky_mat.energy_multiplier = 0.32
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.background_mode = Environment.BG_SKY
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 1.3
-	env.ambient_light_sky_contribution = 0.6
-	env.ambient_light_color = Color(0.35, 0.38, 0.46)
+	env.ambient_light_energy = 0.75
+	env.ambient_light_sky_contribution = 0.5
+	env.ambient_light_color = Color(0.25, 0.28, 0.36)
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.7
@@ -178,9 +196,9 @@ func _build_environment() -> void:
 	env.fog_density = 0.012
 	env.fog_sky_affect = 0.85
 	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = chapter["fog_density"]
+	env.volumetric_fog_density = float(chapter["fog_density"]) * 1.25
 	env.volumetric_fog_albedo = Color(0.6, 0.62, 0.68)
-	env.volumetric_fog_emission = fog_color * 0.6
+	env.volumetric_fog_emission = fog_color * 0.25
 	env.volumetric_fog_anisotropy = 0.6
 	env.volumetric_fog_length = 70.0
 	env.adjustment_enabled = true
@@ -192,7 +210,7 @@ func _build_environment() -> void:
 
 	moon = DirectionalLight3D.new()
 	moon.light_color = Color(0.55, 0.62, 0.85)
-	moon.light_energy = 0.5
+	moon.light_energy = 0.22
 	moon.shadow_enabled = true
 	moon.directional_shadow_max_distance = 60.0
 	moon.light_volumetric_fog_energy = 0.4
@@ -207,6 +225,7 @@ func _apply_graphics() -> void:
 	env.ssao_enabled = s["ssao"]
 	env.ssr_enabled = s["reflections"]
 	env.volumetric_fog_enabled = s["volumetric_fog"]
+	env.tonemap_exposure = 1.5 * float(s.get("brightness", 1.0))
 	env.fog_density = 0.012 if s["volumetric_fog"] else 0.022 # plain fog keeps the mood when volumetrics are off
 	moon.shadow_enabled = s["shadows"]
 	_set_shadows(nav_region, s["shadows"])
@@ -317,6 +336,12 @@ func _play_intro() -> void:
 		{"from": door + start_dir * 22.0 + Vector3.UP * 3.0, "to": door + start_dir * 9.0 + Vector3.UP * 1.8,
 			"look": door + Vector3.UP * 1.2, "look_to": door + Vector3.UP * 1.3, "time": total * 0.45},
 	]
+	if truck:
+		var tp: Vector3 = truck.global_position
+		var tdir: Vector3 = -truck.global_transform.basis.z
+		var tside := Vector3(-tdir.z, 0, tdir.x)
+		shots[1] = {"from": tp + tdir * 9.0 + tside * 4.0 + Vector3.UP * 1.5, "to": tp + tdir * 6.0 + tside * 5.5 + Vector3.UP * 2.0,
+			"look": tp + Vector3.UP * 1.2, "look_to": tp - tdir * 2.0 + Vector3.UP * 1.0, "time": total * 0.45}
 	cutscene.play(shots, lines, chapter["subtitle"], chapter["title"], func(): hud.set_objective(objective))
 
 
@@ -397,6 +422,8 @@ func _try_spawn_players(force: bool = false) -> void:
 			var d := Builder.dir_at(path, start_at)
 			pos = Builder.point_at(path, start_at) + Vector3(-d.z, 0, d.x) * (i - 1.5) + Vector3.UP * 0.2
 			yaw = atan2(-d.x, -d.z)
+			if truck: # escort chapter test: start on the truck bed
+				pos = truck.global_transform * Vector3(-0.6 + 0.4 * (i % 4), TruckScript.BED_HEIGHT + 0.3, 0.6 + 0.5 * (i / 4))
 		player_spawner.spawn({"peer": id, "name": Net.player_name(id), "look": int(Net.players[id]["index"]),
 			"pos": pos, "yaw": yaw})
 	_place_screamers()
@@ -568,6 +595,7 @@ func _physics_process(delta: float) -> void:
 			_try_spawn_players(true)
 		return
 	_tick_molotovs(delta)
+	_truck_nag_t -= delta
 	if not cinematic:
 		_tick_events(delta)
 	_tick_end_conditions(delta)
@@ -609,7 +637,8 @@ func _tick_end_conditions(delta: float) -> void:
 			if not p.downed:
 				standing += 1
 	# Team wiped: everyone dead, or (in co-op) everyone down with nobody to help.
-	if alive == 0 or (standing == 0 and players.size() > 1):
+	# In the escort chapter, losing the truck also ends it.
+	if alive == 0 or (standing == 0 and players.size() > 1) or _truck_lost:
 		if _fail_t < 0.0:
 			_fail_t = 5.0
 			_chapter_failed.rpc()
@@ -856,6 +885,105 @@ func _scare_drop(pos: Vector3) -> void:
 
 
 ## Host: a dormant Screamer burst out at pos.
+# ---------------------------------------------------------------- escort truck (The Run)
+
+## Host: the truck changed state (called by truck.gd).
+func on_truck_state(old: int, new: int) -> void:
+	match new:
+		TruckScript.State.WAITING:
+			if old == TruckScript.State.DRIVING and _truck_nag_t <= 0.0:
+				_truck_nag_t = 15.0
+				_radio.rpc("ROOK", "I'm not leaving anyone behind. Get back on the truck!")
+		TruckScript.State.BLOCKED:
+			_radio.rpc("ROOK", "Wreck in the road! Hop off and blow it. I'll keep the engine running!")
+			_set_objective_all.rpc("Plant a charge on the wreck blocking the road (hold E)")
+			director.start_horde(5 + 2 * alive_player_count())
+		TruckScript.State.DRIVING:
+			if old == TruckScript.State.BLOCKED or old == TruckScript.State.PARKED:
+				_set_objective_all.rpc(chapter["objective"])
+		TruckScript.State.ARRIVED:
+			_radio.rpc("ROOK", "End of the line! Get into that shelter and light the beacon. I'll meet you at the pier!")
+			_set_objective_all.rpc("Get into the shelter and light the beacon")
+		TruckScript.State.DESTROYED:
+			_truck_lost = true
+			_truck_destroyed.rpc()
+
+
+## Host: the breaching charge goes off and the road is clear.
+func _detonate_wreck(index: int, at: float) -> void:
+	_wreck_cleared.rpc(index)
+	if truck:
+		truck.clear_stop(at)
+	get_tree().create_timer(1.0).timeout.connect(_bake_navigation)
+
+
+@rpc("authority", "call_local", "reliable")
+func _radio(speaker: String, text: String) -> void:
+	Sfx.play_ui("radio", -4.0)
+	hud.show_line(speaker, text)
+
+
+@rpc("authority", "call_local", "reliable")
+func _set_objective_all(text: String) -> void:
+	set_objective_text(text)
+
+
+@rpc("authority", "call_local", "reliable")
+func _truck_destroyed() -> void:
+	if truck:
+		truck.explode()
+	hud.show_center("THE TRUCK IS GONE\nNobody walks out of here...", 5.0)
+
+
+@rpc("authority", "call_local", "reliable")
+func _charge_planted(_node_name: String) -> void:
+	Sfx.play_ui("beacon", -4.0)
+	hud.show_center("CHARGE PLANTED - GET CLEAR!", 2.5)
+
+
+@rpc("authority", "call_local", "reliable")
+func _wreck_cleared(index: int) -> void:
+	for w in info["wrecks"]:
+		var node: Node3D = w["node"]
+		if node.name == "Wreck%d" % index and is_instance_valid(node):
+			var pos := node.global_position
+			Fx.explosion(fx_root, pos + Vector3.UP)
+			Fx.explosion(fx_root, pos + Vector3(2, 1, 0))
+			Sfx.play_3d("explosion", pos, 12.0, 0.0, 200.0)
+			if local_player and is_instance_valid(local_player) and local_player.global_position.distance_to(pos) < 25.0:
+				local_player.shake = maxf(local_player.shake, 5.0)
+			node.queue_free()
+			if multiplayer.is_server():
+				for z in get_tree().get_nodes_in_group("zombies"):
+					if not z.is_dead() and z.global_position.distance_to(pos) < 7.0:
+						z.server_damage(400.0)
+
+
+## Host: the Shrieker screams. Hurts and rattles anyone close, calls enemies in.
+func server_shriek(pos: Vector3, enraged: bool) -> void:
+	_shriek_fx.rpc(pos)
+	for p in get_players():
+		if not p.dead and p.global_position.distance_to(pos) < 18.0:
+			p.receive_damage.rpc_id(p.peer_id, 5.0)
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if not z.is_dead() and z.global_position.distance_to(pos) < 60.0:
+			z.aggro()
+	var count := 2 + alive_player_count() + (2 if enraged else 0)
+	for i in count:
+		var a := TAU * i / count + randf() * 0.5
+		var kind := "stalker" if enraged and i % 3 == 0 else "husk"
+		spawn_zombie(kind, pos + Vector3(cos(a), 0.1, sin(a)) * 5.0, true)
+
+
+@rpc("authority", "call_local", "reliable")
+func _shriek_fx(pos: Vector3) -> void:
+	Sfx.play_3d("leaper_shriek", pos + Vector3.UP * 2.0, 14.0, 0.0, 120.0)
+	Sfx.play_3d("scream", pos + Vector3.UP * 2.0, 10.0, 0.1, 120.0)
+	if local_player and is_instance_valid(local_player) and local_player.global_position.distance_to(pos) < 30.0:
+		Sfx.play_ui("scare_sting", 0.0)
+		local_player.scare(0.8)
+
+
 func server_jump_scare(pos: Vector3, _who) -> void:
 	_jump_scare.rpc(pos)
 	director.start_horde(4 + 2 * alive_player_count())
@@ -897,6 +1025,10 @@ func request_interact(node_name: String) -> void:
 				get_tree().create_timer(2.5).timeout.connect(_complete)
 			else:
 				_tell.rpc_id(sender, "Everyone still alive has to be inside first.")
+		"wreck":
+			_interact_done.rpc(node_name)
+			_charge_planted.rpc(node_name)
+			get_tree().create_timer(3.0).timeout.connect(_detonate_wreck.bind(int(it.data["index"]), float(it.data["at"])))
 		"pump":
 			_pump_started.rpc(node_name)
 			pumps_on += 1
@@ -1089,9 +1221,12 @@ func _spawn_throwable(kind: String, id: int, origin: Vector3, vel: Vector3) -> v
 ## Host: a throwable went off.
 func server_detonate(kind: String, id: int, pos: Vector3) -> void:
 	_detonated.rpc(kind, id, pos)
-	if kind == "grenade" or kind == "shell":
+	if kind in ["grenade", "shell", "rocket"]:
 		var radius := 7.5 if kind == "grenade" else 5.5
 		var top: float = 500.0 if kind == "grenade" else float(Catalog.weapon("ripsaw")["damage"])
+		if kind == "rocket":
+			radius = float(Catalog.weapon("rocket")["radius"])
+			top = float(Catalog.weapon("rocket")["damage"])
 		for z in get_tree().get_nodes_in_group("zombies"):
 			if z.is_dead():
 				continue
@@ -1108,8 +1243,10 @@ func _detonated(kind: String, id: int, pos: Vector3) -> void:
 	var t := throw_root.get_node_or_null("T%d" % id)
 	if t:
 		t.queue_free()
-	if kind == "grenade" or kind == "shell":
+	if kind in ["grenade", "shell", "rocket"]:
 		Fx.explosion(fx_root, pos)
+		if kind == "rocket":
+			Fx.explosion(fx_root, pos + Vector3.UP * 0.8)
 		Sfx.play_3d("explosion", pos, 8.0, 0.1, 150.0)
 		if local_player and is_instance_valid(local_player) and local_player.global_position.distance_to(pos) < 20.0:
 			local_player.shake = maxf(local_player.shake, 6.0 if kind == "grenade" else 3.0)
@@ -1182,6 +1319,8 @@ func server_projectile_hit(kind: String, id: int, pos: Vector3, direct) -> void:
 	var data: Dictionary = Catalog.PROJECTILES[kind]
 	var dmg: float = data["damage"]
 	var splash: float = data["splash"]
+	if truck and truck.distance_to(pos) < 1.2 and pos.y < 3.5:
+		truck.damage(dmg * 0.6)
 	for p in get_players():
 		if p.dead:
 			continue
@@ -1258,6 +1397,8 @@ func _process(delta: float) -> void:
 				if not z.is_dead():
 					types[z.zombie_type] = int(types.get(z.zombie_type, 0)) + 1
 			print("[Debug] peer %d  enemies=%s  players=%s  money=%d  progress=%.0f/%.0f" % [multiplayer.get_unique_id(), str(types), ", ".join(hp), Game.money, front_progress(), info["length"]])
+			if truck:
+				print("[Debug] truck state=%d dist=%.0f hp=%.0f stops=%s" % [truck.state, truck.net_dist, truck.hp, str(truck.stops)])
 	var cam := get_viewport().get_camera_3d()
 	if rain and cam:
 		rain.global_position = cam.global_position + Vector3(0, 12, 0)

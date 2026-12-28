@@ -30,7 +30,7 @@ const WISP_HEIGHT := 3.2
 
 enum State { IDLE, CHASE, STAGGER, WINDUP, LUNGE, RETREAT, DORMANT, CHARGE, DEAD }
 
-const SKIN_TONES := [Color(0.55, 0.55, 0.47), Color(0.5, 0.52, 0.42), Color(0.6, 0.52, 0.45), Color(0.42, 0.4, 0.36), Color(0.38, 0.3, 0.26)]
+const SKIN_TONES := [Color(0.62, 0.6, 0.55), Color(0.46, 0.49, 0.43), Color(0.56, 0.5, 0.47), Color(0.36, 0.35, 0.33), Color(0.7, 0.68, 0.64), Color(0.42, 0.36, 0.34)] # corpse-pale and grey
 const CLOTHES := [Color(0.55, 0.53, 0.48), Color(0.35, 0.12, 0.1), Color(0.15, 0.18, 0.26), Color(0.1, 0.1, 0.11), Color(0.3, 0.32, 0.22), Color(0.45, 0.4, 0.3), Color(0.12, 0.15, 0.3), Color(0.5, 0.55, 0.6)]
 const PANTS := [Color(0.12, 0.14, 0.2), Color(0.1, 0.1, 0.1), Color(0.28, 0.25, 0.2), Color(0.2, 0.2, 0.22)]
 const BLOOM := Color(0.25, 0.95, 0.75)
@@ -172,7 +172,7 @@ func _build_body() -> void:
 	var skin_color: Color = SKIN_TONES[rng.randi() % SKIN_TONES.size()]
 	var shirt_color: Color = CLOTHES[rng.randi() % CLOTHES.size()]
 	var pants_color: Color = PANTS[rng.randi() % PANTS.size()]
-	var blood: float = [0.35, 0.6, 0.85][rng.randi() % 3]
+	var blood: float = [0.55, 0.75, 0.95][rng.randi() % 3]
 	var v := rng.randi() % 3 # texture variation, kept small so materials are shared
 	var cfg := {
 		"zombie": true,
@@ -180,7 +180,7 @@ func _build_body() -> void:
 		"shirt": Mat.organic(shirt_color, 0.5, blood, 0.95, 0.0, 200 + v),
 		"pants": Mat.organic(pants_color, 0.45, blood * 0.5, 0.95, 0.0, 300 + v),
 		"shoes": Mat.flat(Color(0.07, 0.06, 0.05), 0.8),
-		"eyes": Mat.emissive(BLOOM, 1.4),
+		"eyes": Mat.emissive(Color(0.75, 1.0, 0.92), 3.0),
 		"long_sleeves": rng.randf() < 0.5,
 	}
 	if rng.randf() < 0.6:
@@ -216,6 +216,15 @@ func _build_body() -> void:
 			cfg["long_sleeves"] = false
 			cfg.erase("hair")
 			growths = 14
+		"shrieker":
+			cfg["skin"] = Mat.organic(Color(0.8, 0.78, 0.74), 0.25, 0.5, 0.4, 0.45, 508)
+			cfg["shirt"] = cfg["skin"]
+			cfg["pants"] = Mat.organic(Color(0.1, 0.09, 0.09), 0.4, 0.8, 0.95, 0.0, 509)
+			cfg["eyes"] = Mat.emissive(Color(1.0, 0.25, 0.2), 4.0)
+			cfg["long_sleeves"] = false
+			cfg["bulk"] = 0.78
+			cfg.erase("hair")
+			growths = 8
 		"matriarch":
 			cfg["bulk"] = 1.3
 			cfg["belly"] = true
@@ -231,8 +240,8 @@ func _build_body() -> void:
 	var hb := Humanoid.new()
 	hb.build(cfg)
 	hb.arms_forward = rng.randf() < 0.55 and zombie_type == "husk"
-	hb.hunch = rng.randf_range(0.05, 0.35) + (0.35 if zombie_type in ["stalker", "screamer"] else 0.0)
-	hb.head_tilt = rng.randf_range(-0.35, 0.35)
+	hb.hunch = rng.randf_range(0.1, 0.4) + (0.35 if zombie_type in ["stalker", "screamer", "shrieker"] else 0.0)
+	hb.head_tilt = rng.randf_range(-0.5, 0.5)
 	hb.limp = rng.randf() if rng.randf() < 0.25 and not is_boss else 0.0
 	hb.scale = Vector3.ONE * scale_f
 	add_child(hb)
@@ -557,6 +566,9 @@ func _tick_chase(delta: float) -> float:
 				return 0.0
 		"matriarch":
 			_matriarch_specials()
+		"shrieker":
+			if _shrieker_specials(dist, tpos):
+				return 0.0
 
 	# Ranged enemies: shoot when they have a clear line, and keep their distance.
 	if stats.has("proj"):
@@ -693,6 +705,11 @@ func _release_windup() -> void:
 			_slam()
 			state = State.CHASE
 			attack_cd = 2.0
+		"scream":
+			attack_tick += 1
+			level.server_shriek(global_position, phase2)
+			state = State.CHASE
+			attack_cd = 0.8
 
 
 ## Stalker lunge: fly at the target, hit once, then back off.
@@ -786,6 +803,26 @@ func _matriarch_specials() -> void:
 		if ring_cd <= 0.0:
 			ring_cd = 6.0
 			_needle_ring()
+
+
+## The Shrieker: screams that call the horde and rattle survivors, and fast leaps.
+func _shrieker_specials(dist: float, tpos: Vector3) -> bool:
+	if not phase2 and hp < max_hp * 0.5:
+		phase2 = true
+		level.announce.rpc("The Shrieker is enraged!")
+		summon_cd = 0.0
+	summon_cd -= get_physics_process_delta_time()
+	if summon_cd <= 0.0:
+		summon_cd = 12.0 if not phase2 else 8.0
+		_start_windup("scream", 1.1)
+		_play_sound.rpc("boss_roar", 6.0)
+		return true
+	if special_cd <= 0.0 and dist > 4.0 and dist < 15.0 and not target.downed:
+		if level.has_line_of_sight(global_position + Vector3.UP * 1.5, tpos + Vector3.UP):
+			_start_windup("lunge", 0.5 if not phase2 else 0.3)
+			_play_sound.rpc("leaper_shriek", 6.0)
+			return true
+	return false
 
 
 func _needle_ring() -> void:
