@@ -3,10 +3,10 @@ extends Node2D
 ## Everything (player, zombies, HUD) is created from code, so main.tscn is just
 ## a single node with this script attached.
 
-const PlayerScript = preload("res://scripts/player.gd")
-const ZombieScript = preload("res://scripts/zombie.gd")
-const PickupScript = preload("res://scripts/pickup.gd")
-const HudScript = preload("res://scripts/hud.gd")
+const PlayerScript = preload("res://scripts/topdown/player.gd")
+const ZombieScript = preload("res://scripts/topdown/zombie.gd")
+const PickupScript = preload("res://scripts/topdown/pickup.gd")
+const HudScript = preload("res://scripts/topdown/hud.gd")
 
 const ARENA := Rect2(-1200, -800, 2400, 1600)
 const WALL_THICKNESS := 40.0

@@ -5,7 +5,7 @@ signal died
 signal damaged
 signal stats_changed
 
-const BulletScript = preload("res://scripts/bullet.gd")
+const BulletScript = preload("res://scripts/topdown/bullet.gd")
 
 const RADIUS := 16.0
 const SPEED := 260.0
