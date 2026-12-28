@@ -34,14 +34,15 @@ var menu_message := "" # shown on the menu after e.g. a disconnect
 var settings := {"mouse_sensitivity": 1.0, "volume": 0.8, "fullscreen": false, "name": "Survivor",
 	"fov": 95.0, "vsync": true, "render_scale": 1.0, "preset": 2,
 	"shadows": true, "volumetric_fog": true, "reflections": true, "ssao": true, "bloom": true,
-	"film_fx": true, "msaa": false, "aniso": true, "brightness": 1.0}
+	"film_fx": true, "msaa": false, "aniso": true, "brightness": 1.0, "ssil": true}
 
 ## Graphics presets: [shadows, volumetric_fog, reflections, ssao, bloom, film_fx, msaa, aniso, render_scale]
 const PRESETS := [
-	[false, false, false, false, true, false, false, false, 0.7], # Low
-	[true, false, false, true, true, true, false, true, 0.85],    # Medium
-	[true, true, true, true, true, true, false, true, 1.0],       # High
-	[true, true, true, true, true, true, true, true, 1.0],        # Ultra
+	# shadows, vol. fog, reflections, ssao, bloom, film fx, msaa, aniso, render scale, ssil
+	[false, false, false, false, true, false, false, false, 0.7, false], # Low
+	[true, false, false, true, true, true, false, true, 0.85, false],    # Medium
+	[true, true, true, true, true, true, false, true, 1.0, true],        # High
+	[true, true, true, true, true, true, true, true, 1.0, true],         # Ultra
 ]
 ## Command line options for quick testing, e.g.  -- --host --chapter=2
 var cmd := {}
@@ -273,7 +274,7 @@ func apply_preset(index: int) -> void:
 	if index < 0 or index >= PRESETS.size():
 		return
 	var p: Array = PRESETS[index]
-	var keys := ["shadows", "volumetric_fog", "reflections", "ssao", "bloom", "film_fx", "msaa", "aniso", "render_scale"]
+	var keys := ["shadows", "volumetric_fog", "reflections", "ssao", "bloom", "film_fx", "msaa", "aniso", "render_scale", "ssil"]
 	for i in keys.size():
 		settings[keys[i]] = p[i]
 	settings["preset"] = index
@@ -313,6 +314,7 @@ func _setup_input() -> void:
 	_keys("shove", [KEY_V])
 	_keys("flashlight", [KEY_L])
 	_keys("camera_toggle", [KEY_T])
+	_keys("barricade", [KEY_B])
 	_keys("menu", [KEY_ESCAPE])
 	_keys("fullscreen", [KEY_F11])
 	_mouse("shoot", MOUSE_BUTTON_LEFT)

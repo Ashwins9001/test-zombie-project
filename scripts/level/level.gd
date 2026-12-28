@@ -32,6 +32,12 @@ const Campaign = preload("res://data/campaign.gd")
 const Fx = preload("res://scripts/fx/fx.gd")
 const Mat = preload("res://scripts/fx/materials.gd")
 const TruckScript = preload("res://scripts/level/truck.gd")
+const CrowdLod = preload("res://scripts/level/crowd_lod.gd")
+const Backdrop = preload("res://scripts/level/backdrop.gd")
+const AMBIENT := 1.7 # ambient (fill) light energy
+const EXPOSURE := 2.0 # camera exposure; the Brightness setting multiplies this
+const HeliScript = preload("res://scripts/level/heli.gd")
+const BarricadeScript = preload("res://scripts/level/barricade.gd")
 const LAYER_WORLD := 1
 
 var chapter: Dictionary
@@ -86,6 +92,18 @@ var _spawn_progress: Array = [] # progress of each director spawn point
 var truck = null # Rook's truck in the escort chapter
 var _truck_lost := false
 var _truck_nag_t := 0.0
+var heli = null # hospital chapter's evac helicopter
+var heli_active := false
+var barricades_root: Node3D
+var _barricade_id := 0
+var holdout_index := -1 # event index of the running holdout (-1 = none)
+var holdout_wave := 0
+var holdout_breather := 0.0
+var holdout_in_wave := false
+var _holdout_wave_t := 0.0
+var _lightning_t := 12.0
+var _flash := 0.0
+var _moon_energy := 0.3
 
 
 func _ready() -> void:
@@ -112,6 +130,15 @@ func _ready() -> void:
 	players_root = _container("Players")
 	zombies_root = _container("Zombies")
 	throw_root = _container("Throwables")
+	barricades_root = _container("Barricades")
+	if info.has("heli_pad"):
+		heli = HeliScript.new()
+		heli.setup(self, info["heli_pad"], info["heli_yaw"], info["pad_b"])
+		add_child(heli)
+		if Game.cmd.has("autoheli") and multiplayer.is_server(): # dev flag: the host takes the stick and an autopilot flies
+			get_tree().create_timer(4.0).timeout.connect(func():
+				heli.autopilot = true
+				heli.request_pilot(1))
 	if chapter.has("truck"):
 		truck = TruckScript.new()
 		truck.setup(self, path, chapter["truck"], info["length"])
@@ -119,6 +146,11 @@ func _ready() -> void:
 	player_spawner = NetUtil.add_spawner(self, "PlayerSpawner", players_root, _spawn_player)
 	zombie_spawner = NetUtil.add_spawner(self, "ZombieSpawner", zombies_root, _spawn_zombie)
 
+	add_child(CrowdLod.new())
+	var backdrop := Backdrop.new()
+	add_child(backdrop)
+	backdrop.build(chapter, info["bounds"])
+	_warmup()
 	_add_post_fx()
 	hud = Hud.new()
 	hud.level = self
@@ -149,6 +181,44 @@ func _ready() -> void:
 		_client_ready.rpc_id(1)
 
 
+## Cache everything a fight needs while the level loads, so the first horde
+## doesn't stutter: every enemy material (procedural textures), one body of each
+## enemy type and one of each effect. They're built 200 m underground (out of
+## sight; the renderer still prepares their shaders) and deleted a moment later.
+func _warmup() -> void:
+	var t := Time.get_ticks_msec()
+	ZombieScript.prewarm_materials()
+	var warm := Node3D.new()
+	warm.name = "Warmup"
+	warm.position = Vector3(0, -200, 0)
+	add_child(warm)
+	var i := 0
+	for type in Catalog.ENEMIES.keys():
+		var z := ZombieScript.new()
+		z.zombie_type = type
+		z.look_seed = 1000 + i
+		z.stats = Catalog.ENEMIES[type]
+		z.scale_f = float(z.stats["scale"])
+		z.is_boss = z.stats.get("boss", false)
+		z.flying = type == "wisp"
+		if z.flying:
+			z._build_wisp()
+		else:
+			z._build_body()
+		for c in z.get_children():
+			z.remove_child(c)
+			warm.add_child(c)
+			if c is Node3D:
+				(c as Node3D).position = Vector3(i * 3.0, 0, 0)
+		z.free()
+		i += 1
+	Fx.blood(warm, warm.global_position, Vector3.UP)
+	Fx.explosion(warm, warm.global_position)
+	Fx.fire(warm, warm.global_position, 1.0)
+	get_tree().create_timer(2.0).timeout.connect(warm.queue_free)
+	print("[Level] warmed up enemy assets in %d ms" % (Time.get_ticks_msec() - t))
+
+
 func _dev_screenshot() -> void:
 	var img := get_viewport().get_texture().get_image()
 	img.save_png(String(Game.cmd["shot"]))
@@ -170,18 +240,21 @@ func _build_environment() -> void:
 	env = Environment.new()
 	var sky_mat := PanoramaSkyMaterial.new()
 	sky_mat.panorama = load("res://assets/textures/night_sky.hdr")
-	sky_mat.energy_multiplier = 0.32
+	sky_mat.energy_multiplier = float(chapter.get("sky_energy", 0.45)) * 1.6
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.background_mode = Environment.BG_SKY
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.75
-	env.ambient_light_sky_contribution = 0.5
-	env.ambient_light_color = Color(0.25, 0.28, 0.36)
+	# Ambient = the soft fill light that reaches everything, even in shadow.
+	# A night sky is nearly black, so most of the fill comes from a cool
+	# blue-grey colour instead: dark and moody, but you can see shapes.
+	env.ambient_light_energy = AMBIENT
+	env.ambient_light_sky_contribution = 0.25
+	env.ambient_light_color = (chapter.get("ambient_color", Color(0.27, 0.3, 0.38)) as Color).lightened(0.3)
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.7
+	env.tonemap_exposure = EXPOSURE
 	env.ssao_enabled = true
 	env.ssao_radius = 1.2
 	env.ssao_intensity = 2.0
@@ -192,13 +265,17 @@ func _build_environment() -> void:
 	env.glow_bloom = 0.05
 	var fog_color: Color = chapter["fog_color"]
 	env.fog_enabled = true
-	env.fog_light_color = fog_color
+	env.fog_light_color = fog_color.lightened(0.12)
 	env.fog_density = 0.012
 	env.fog_sky_affect = 0.85
 	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = float(chapter["fog_density"]) * 1.25
-	env.volumetric_fog_albedo = Color(0.6, 0.62, 0.68)
-	env.volumetric_fog_emission = fog_color * 0.25
+	env.volumetric_fog_density = float(chapter["fog_density"]) * 0.55
+	# By default volumetric fog ignores ambient light, which makes it a black,
+	# light-swallowing haze: let the ambient light brighten it instead.
+	env.volumetric_fog_ambient_inject = 0.8
+	env.volumetric_fog_albedo = Color(0.7, 0.72, 0.78)
+	# A faint glow in the fog, so buildings show up as dark shapes against it.
+	env.volumetric_fog_emission = fog_color * 0.6 + Color(0.018, 0.022, 0.032)
 	env.volumetric_fog_anisotropy = 0.6
 	env.volumetric_fog_length = 70.0
 	env.adjustment_enabled = true
@@ -209,8 +286,9 @@ func _build_environment() -> void:
 	add_child(we)
 
 	moon = DirectionalLight3D.new()
-	moon.light_color = Color(0.55, 0.62, 0.85)
-	moon.light_energy = 0.22
+	moon.light_color = chapter.get("moon_color", Color(0.55, 0.62, 0.85))
+	_moon_energy = float(chapter.get("moon_energy", 0.3)) * 1.8
+	moon.light_energy = _moon_energy
 	moon.shadow_enabled = true
 	moon.directional_shadow_max_distance = 60.0
 	moon.light_volumetric_fog_energy = 0.4
@@ -225,7 +303,8 @@ func _apply_graphics() -> void:
 	env.ssao_enabled = s["ssao"]
 	env.ssr_enabled = s["reflections"]
 	env.volumetric_fog_enabled = s["volumetric_fog"]
-	env.tonemap_exposure = 1.5 * float(s.get("brightness", 1.0))
+	env.tonemap_exposure = EXPOSURE * float(s.get("brightness", 1.0))
+	env.ssil_enabled = s.get("ssil", true)
 	env.fog_density = 0.012 if s["volumetric_fog"] else 0.022 # plain fog keeps the mood when volumetrics are off
 	moon.shadow_enabled = s["shadows"]
 	_set_shadows(nav_region, s["shadows"])
@@ -309,9 +388,26 @@ func _bake_navigation() -> void:
 	nav_region.bake_navigation_mesh(true)
 
 
+## --debug: check that the stairwells connect (roof -> street) in the navmesh.
+func _debug_nav_check() -> void:
+	var map := get_world_3d().navigation_map
+	var checks := []
+	if info.has("heli_pad"):
+		checks.append(["hospital roof -> route start", info["heli_pad"], path[0]])
+	if info.has("pad_b"):
+		var ez: AABB = info["end_zone"]
+		checks.append(["Kestrel roof -> shelter", info["pad_b"], ez.get_center()])
+	for c in checks:
+		var pts := NavigationServer3D.map_get_path(map, c[1], c[2], true)
+		var end_gap := INF if pts.is_empty() else (pts[pts.size() - 1] as Vector3).distance_to(NavigationServer3D.map_get_closest_point(map, c[2]))
+		print("[Debug] nav %s: %d points, ends %.1f m from target" % [c[0], pts.size(), end_gap])
+
+
 func _on_nav_baked() -> void:
 	if not _nav_baked:
 		print("[Level] navigation baked")
+		if Game.cmd.has("debug"):
+			get_tree().create_timer(1.0).timeout.connect(_debug_nav_check)
 	_nav_baked = true
 	_try_spawn_players()
 
@@ -423,11 +519,19 @@ func _try_spawn_players(force: bool = false) -> void:
 			pos = Builder.point_at(path, start_at) + Vector3(-d.z, 0, d.x) * (i - 1.5) + Vector3.UP * 0.2
 			yaw = atan2(-d.x, -d.z)
 			if truck: # escort chapter test: start on the truck bed
-				pos = truck.global_transform * Vector3(-0.6 + 0.4 * (i % 4), TruckScript.BED_HEIGHT + 0.3, 0.6 + 0.5 * (i / 4))
+				# (computed, not read back: an AnimatableBody's new transform only applies on the next physics step)
+				pos = truck.transform_at(truck.dist) * Vector3(-0.6 + 0.4 * (i % 4), TruckScript.BED_HEIGHT + 0.3, 0.6 + 0.5 * (i / 4))
+		if heli and Game.cmd.has("heliplay"): # helicopter playtest: start in the helicopter, player 1 at the stick
+			pos = heli.seat(i) if i > 0 else heli.pilot_seat() + Vector3.UP * 0.3
+			yaw = heli.current_yaw()
+		if Game.cmd.has("debug"):
+			print("[Debug] spawn %d at %s" % [id, pos])
 		player_spawner.spawn({"peer": id, "name": Net.player_name(id), "look": int(Net.players[id]["index"]),
 			"pos": pos, "yaw": yaw})
 	_place_screamers()
-	if Game.cmd.has("autodoor") or start_at >= 0.0: # dev/test flag: open the shelter door automatically
+	if heli and Game.cmd.has("heliplay") and multiplayer.is_server():
+		get_tree().create_timer(0.5).timeout.connect(func(): heli.request_pilot(ids[0]))
+	if Game.cmd.has("autodoor") or start_at >= 0.0 or Game.cmd.has("heliplay"): # dev/test flag: open the shelter door automatically
 		get_tree().create_timer(2.0).timeout.connect(func(): request_interact("Door"))
 	if Game.cmd.has("testhorde"): # dev/test flag: send a horde right away
 		get_tree().create_timer(6.0).timeout.connect(func(): director.start_horde(15))
@@ -545,6 +649,8 @@ func _blocked_from() -> float:
 ## Host: pick a spawn point between min_d and max_d metres from the nearest
 ## survivor that no survivor can currently see. ahead = prefer ahead of the team.
 func spawn_point_for_director(min_d: float, max_d: float, ahead: bool = false):
+	if heli_active: # the survivors are 30 m up: widen the range so the streets below fill up
+		max_d += 25.0
 	var candidates: Array = []
 	var front := front_progress()
 	var wall := _blocked_from()
@@ -566,7 +672,7 @@ func spawn_point_for_director(min_d: float, max_d: float, ahead: bool = false):
 	for i in mini(candidates.size(), 10):
 		var p: Vector3 = candidates[i]
 		var seen := false
-		for pl in get_players():
+		for pl in (get_players() if not heli_active else []): # from a helicopter everything is "visible"
 			if pl.dead:
 				continue
 			var d: float = pl.global_position.distance_to(p)
@@ -585,6 +691,27 @@ func can_carry(item: String) -> bool:
 
 # ---------------------------------------------------------------- host game loop
 
+## Storm chapters ("lightning": true): every 8-22 s the moon flares to light up
+## the whole street for a split second (twice, like a real strike), and the
+## thunder arrives a moment later (sound is slower than light).
+func _tick_lightning(delta: float) -> void:
+	if not chapter.get("lightning", false):
+		return
+	_lightning_t -= delta
+	if _lightning_t <= 0.0:
+		_lightning_t = randf_range(8.0, 22.0)
+		_flash = 1.0
+		get_tree().create_timer(randf_range(0.6, 2.2)).timeout.connect(func(): Sfx.play_ui("thunder", -2.0, 0.1))
+	if _flash > 0.0:
+		_flash = maxf(0.0, _flash - delta * 4.0)
+		var strike := 1.0 if (_flash > 0.75 or (_flash > 0.35 and _flash < 0.5)) else 0.0
+		moon.light_energy = _moon_energy + strike * 4.0
+		env.ambient_light_energy = AMBIENT + strike * 1.5
+	elif moon.light_energy != _moon_energy:
+		moon.light_energy = _moon_energy
+		env.ambient_light_energy = AMBIENT
+
+
 func _physics_process(delta: float) -> void:
 	_tick_gas(delta)
 	if not multiplayer.is_server():
@@ -595,6 +722,7 @@ func _physics_process(delta: float) -> void:
 			_try_spawn_players(true)
 		return
 	_tick_molotovs(delta)
+	_tick_holdout(delta)
 	_truck_nag_t -= delta
 	if not cinematic:
 		_tick_events(delta)
@@ -617,6 +745,8 @@ func _tick_events(delta: float) -> void:
 					_start_scare(e, front)
 				"boss":
 					_start_boss(i)
+				"holdout":
+					_start_holdout(i)
 	if finale_state == 2:
 		finale_left -= delta
 		if finale_left <= 0.0:
@@ -713,7 +843,7 @@ func _boss_defeated(index: int, pos: Vector3) -> void:
 	if e.has("blockade"):
 		_blockades_open[float(e["blockade"])] = true
 		for bl in info["blockades"]:
-			if float(bl["at"]) == float(e["blockade"]):
+			if float(bl["at"]) == float(e["blockade"]) and is_instance_valid(bl["node"]):
 				var node: Node3D = bl["node"]
 				var tween := create_tween()
 				tween.tween_property(node, "scale", Vector3(1.0, 0.02, 1.0), 2.0).set_trans(Tween.TRANS_QUAD)
@@ -885,6 +1015,237 @@ func _scare_drop(pos: Vector3) -> void:
 
 
 ## Host: a dormant Screamer burst out at pos.
+# ---------------------------------------------------------------- helicopter (Mercy General)
+
+## Host: is every living survivor in the helicopter (cabin or pilot seat)?
+func all_alive_aboard_heli() -> bool:
+	for p in get_players():
+		if p.dead:
+			continue
+		if p.peer_id != heli.pilot_id and not heli.is_aboard(p):
+			return false
+	return true
+
+
+## Host: show a message to one player.
+func tell_player(peer: int, text: String) -> void:
+	if peer != 0:
+		_tell.rpc_id(peer, text)
+
+
+## Host: the helicopter lifted off from the hospital roof.
+func on_heli_takeoff() -> void:
+	heli_active = true
+	_heli_flying.rpc()
+	director.paused = false
+	director.start_crescendo(70.0)
+
+
+@rpc("authority", "call_local", "reliable")
+func _heli_flying() -> void:
+	heli_active = true
+	Sfx.play_ui("radio", -4.0)
+	hud.show_line("VESPER", "Easy on the stick... that's it, you're flying! Kestrel Tower - the green flares, north-east. Gunners, keep them off the skids!")
+	set_objective_text("Fly to the green flares on Kestrel Tower and land on its helipad")
+
+
+## Host: closing in on Kestrel Tower: its roof is crawling with them.
+func on_heli_near_pad_b() -> void:
+	_radio.rpc("VESPER", "Pad's crawling! Gunners - clear that roof before we set down!")
+	var spots: Array = info.get("pad_b_spawns", [])
+	for i in 5 + 2 * alive_player_count():
+		if spots.is_empty():
+			break
+		var p: Vector3 = spots[i % spots.size()]
+		spawn_zombie("husk", p + Vector3(randf_range(-1.5, 1.5), 0.05, randf_range(-1.5, 1.5)), true)
+
+
+## Host: landed on Kestrel Tower.
+func on_heli_arrived() -> void:
+	heli_active = false
+	director.crescendo = false
+	_heli_landed.rpc()
+	get_tree().create_timer(6.0).timeout.connect(func(): director.start_horde(8 + 3 * alive_player_count()))
+
+
+@rpc("authority", "call_local", "reliable")
+func _heli_landed() -> void:
+	heli_active = false
+	Sfx.play_ui("radio", -4.0)
+	hud.show_line("VESPER", "Touchdown! Shelter's at the bottom of the tower - take the stairs. I'll keep the rotors warm for the next run. Go!")
+	set_objective_text("Fight down Kestrel Tower's stairwell to the shelter")
+
+
+# ---------------------------------------------------------------- holdout waves (Depot 9)
+
+## Host: a holdout event began. Waves of enemies come one after another, with
+## a short breather between them to build barricades. When the last wave is
+## beaten, the shutter blocking the road rolls up.
+func _start_holdout(index: int) -> void:
+	holdout_index = index
+	holdout_wave = 0
+	holdout_in_wave = false
+	holdout_breather = 20.0
+	director.paused = true # no random hordes; the waves are scripted
+	_holdout_message.rpc(0, int(chapter["events"][index].get("waves", 4)), holdout_breather)
+	_give_kits.rpc(4)
+
+
+func _tick_holdout(delta: float) -> void:
+	if holdout_index < 0 or cinematic:
+		return
+	var e: Dictionary = chapter["events"][holdout_index]
+	var waves := int(e.get("waves", 4))
+	if not holdout_in_wave:
+		holdout_breather -= delta
+		if holdout_breather <= 0.0:
+			holdout_wave += 1
+			holdout_in_wave = true
+			_holdout_wave_t = 0.0
+			var players := alive_player_count()
+			director.start_horde(8 + holdout_wave * 4 + players * 3)
+			for k in mini(holdout_wave - 1, 3): # specials join from wave 2
+				var p = spawn_point_for_director(18.0, 45.0)
+				if p != null:
+					spawn_zombie(director._pick_special(), p, true)
+			if holdout_wave == waves and e.has("boss"):
+				var bp = spawn_point_for_director(20.0, 50.0)
+				if bp != null:
+					spawn_zombie(String(e["boss"]), bp, true)
+			_holdout_message.rpc(holdout_wave, waves, 0.0)
+		return
+	# A wave ends when its horde has finished arriving and almost nothing is left alive.
+	_holdout_wave_t += delta
+	if Game.cmd.has("autoclear") and _holdout_wave_t > 8.0 and director._horde_queue == 0: # dev flag
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if not z.is_dead():
+				z.server_damage(99999.0)
+	if (director._horde_queue == 0 and director._alive_count() <= 2) or _holdout_wave_t > 90.0:
+		holdout_in_wave = false
+		if holdout_wave >= waves:
+			var idx := holdout_index
+			holdout_index = -1
+			director.paused = false
+			_holdout_done.rpc(idx)
+		else:
+			holdout_breather = 15.0
+			_holdout_message.rpc(-holdout_wave, waves, holdout_breather)
+			_give_kits.rpc(2)
+
+
+## wave > 0: "WAVE n"; wave <= 0: a breather (|wave| waves beaten) of `breather` seconds.
+@rpc("authority", "call_local", "reliable")
+func _holdout_message(wave: int, waves: int, breather: float) -> void:
+	if wave > 0:
+		Sfx.play_ui("heartbeat", 0.0)
+		hud.show_center("WAVE %d / %d" % [wave, waves], 3.0)
+		set_objective_text("Survive wave %d of %d" % [wave, waves])
+		hud.set_timer(0.0)
+	else:
+		hud.show_center("WAVE CLEARED\nBuild barricades: press B" if wave < 0 else "THEY'RE COMING\nBuild barricades: press B", 3.5)
+		set_objective_text("Get ready - build barricades with B")
+		hud.set_timer(breather)
+
+
+@rpc("authority", "call_local", "reliable")
+func _holdout_done(index: int) -> void:
+	hud.set_timer(0.0)
+	var e: Dictionary = chapter["events"][index]
+	hud.show_center("DEPOT HELD\nThe shutter is opening.", 4.0)
+	Sfx.play_3d("door", Builder.point_at(path, float(e.get("blockade", 0.0))), 10.0)
+	if e.has("blockade"):
+		_blockades_open[float(e["blockade"])] = true
+		for bl in info["blockades"]:
+			if float(bl["at"]) == float(e["blockade"]) and is_instance_valid(bl["node"]):
+				var node: Node3D = bl["node"]
+				var tween := create_tween()
+				tween.tween_property(node, "position:y", node.position.y + 6.5, 3.0).set_trans(Tween.TRANS_SINE)
+				tween.tween_callback(node.queue_free)
+	if multiplayer.is_server():
+		get_tree().create_timer(3.5).timeout.connect(_bake_navigation)
+	if e.has("after"):
+		set_objective_text(e["after"])
+
+
+# ---------------------------------------------------------------- barricades (B)
+
+@rpc("authority", "call_local", "reliable")
+func _give_kits(count: int) -> void:
+	if local_player and is_instance_valid(local_player):
+		local_player.barricade_kits += count
+		hud.show_center("+%d BARRICADE KITS" % count, 1.5)
+
+
+## A player asks the host to build a barricade.
+@rpc("any_peer", "call_local", "reliable")
+func request_barricade(pos: Vector3, yaw: float) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := Net.sender_id()
+	# Find the ground under the spot, and refuse spots inside other things.
+	var q := PhysicsRayQueryParameters3D.create(pos + Vector3.UP * 2.0, pos + Vector3.DOWN * 3.0, LAYER_WORLD)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var ok := not hit.is_empty() and absf((hit["position"] as Vector3).y - pos.y) < 1.2
+	if ok:
+		pos = hit["position"]
+		for b in get_tree().get_nodes_in_group("barricades"):
+			if b.global_position.distance_to(pos) < 1.4:
+				ok = false
+		for p in get_players():
+			if Vector2(p.global_position.x - pos.x, p.global_position.z - pos.z).length() < 0.8:
+				ok = false
+	if not ok:
+		_refund_kit.rpc_id(sender)
+		return
+	_barricade_id += 1
+	_spawn_barricade.rpc(_barricade_id, pos, yaw)
+
+
+@rpc("authority", "call_local", "reliable")
+func _refund_kit() -> void:
+	if local_player and is_instance_valid(local_player):
+		local_player.barricade_kits += 1
+		hud.show_center("Can't build there", 1.0)
+
+
+@rpc("authority", "call_local", "reliable")
+func _spawn_barricade(id: int, pos: Vector3, yaw: float) -> void:
+	var b := BarricadeScript.new()
+	b.name = "B%d" % id
+	b.position = pos
+	b.rotation.y = yaw
+	barricades_root.add_child(b)
+	Sfx.play_3d("door", pos, 0.0, 0.2)
+
+
+## Host: an enemy hits a barricade.
+func server_damage_barricade(b, amount: float) -> void:
+	if not is_instance_valid(b):
+		return
+	var new_hp: float = b.hp - amount
+	if new_hp <= 0.0:
+		_barricade_broken.rpc(String(b.name))
+	else:
+		_barricade_hit.rpc(String(b.name), new_hp)
+
+
+@rpc("authority", "call_local", "reliable")
+func _barricade_hit(bname: String, hp: float) -> void:
+	var b = barricades_root.get_node_or_null(bname)
+	if b:
+		b.show_hp(hp)
+		Sfx.play_3d("hit_flesh", b.global_position + Vector3.UP, -4.0, 0.3)
+
+
+@rpc("authority", "call_local", "reliable")
+func _barricade_broken(bname: String) -> void:
+	var b = barricades_root.get_node_or_null(bname)
+	if b:
+		Sfx.play_3d("glass", b.global_position, 2.0, 0.3)
+		Fx.impact(fx_root, b.global_position + Vector3.UP * 0.6, Vector3.UP)
+		b.queue_free()
+
+
 # ---------------------------------------------------------------- escort truck (The Run)
 
 ## Host: the truck changed state (called by truck.gd).
@@ -898,6 +1259,14 @@ func on_truck_state(old: int, new: int) -> void:
 			_radio.rpc("ROOK", "Wreck in the road! Hop off and blow it. I'll keep the engine running!")
 			_set_objective_all.rpc("Plant a charge on the wreck blocking the road (hold E)")
 			director.start_horde(5 + 2 * alive_player_count())
+			if Game.cmd.has("autowreck"): # dev/test flag: plant the charge on the nearest wreck automatically
+				get_tree().create_timer(2.0).timeout.connect(func():
+					for w in info["wrecks"]:
+						if is_instance_valid(w["node"]):
+							var charge := "WreckCharge%d" % int(String(w["node"].name).trim_prefix("Wreck"))
+							if info["interactables"].has(charge):
+								request_interact(charge)
+							return)
 		TruckScript.State.DRIVING:
 			if old == TruckScript.State.BLOCKED or old == TruckScript.State.PARKED:
 				_set_objective_all.rpc(chapter["objective"])
@@ -943,9 +1312,13 @@ func _charge_planted(_node_name: String) -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _wreck_cleared(index: int) -> void:
-	for w in info["wrecks"]:
+	for w in info["wrecks"].duplicate():
+		if not is_instance_valid(w["node"]):
+			info["wrecks"].erase(w) # already blown up
+			continue
 		var node: Node3D = w["node"]
-		if node.name == "Wreck%d" % index and is_instance_valid(node):
+		if node.name == "Wreck%d" % index:
+			info["wrecks"].erase(w)
 			var pos := node.global_position
 			Fx.explosion(fx_root, pos + Vector3.UP)
 			Fx.explosion(fx_root, pos + Vector3(2, 1, 0))
@@ -1025,6 +1398,9 @@ func request_interact(node_name: String) -> void:
 				get_tree().create_timer(2.5).timeout.connect(_complete)
 			else:
 				_tell.rpc_id(sender, "Everyone still alive has to be inside first.")
+		"heli_pilot":
+			if heli:
+				heli.request_pilot(sender)
 		"wreck":
 			_interact_done.rpc(node_name)
 			_charge_planted.rpc(node_name)
@@ -1385,20 +1761,25 @@ func _shockwave_fx(pos: Vector3, radius: float) -> void:
 # ---------------------------------------------------------------- local presentation
 
 func _process(delta: float) -> void:
+	_tick_lightning(delta)
 	if Game.cmd.has("debug"):
 		_debug_t -= delta
 		if _debug_t <= 0.0:
 			_debug_t = 5.0
 			var hp := []
 			for p in get_players():
-				hp.append("%s:%d%s" % [p.display_name, int(p.health), " DOWN" if p.downed else (" DEAD" if p.dead else "")])
+				hp.append("%s:%d%s@%s" % [p.display_name, int(p.health), " DOWN" if p.downed else (" DEAD" if p.dead else ""), p.global_position.snapped(Vector3.ONE)])
 			var types := {}
 			for z in get_tree().get_nodes_in_group("zombies"):
 				if not z.is_dead():
 					types[z.zombie_type] = int(types.get(z.zombie_type, 0)) + 1
 			print("[Debug] peer %d  enemies=%s  players=%s  money=%d  progress=%.0f/%.0f" % [multiplayer.get_unique_id(), str(types), ", ".join(hp), Game.money, front_progress(), info["length"]])
+			if holdout_index >= 0:
+				print("[Debug] holdout wave=%d in_wave=%s breather=%.0f queue=%d barricades=%d" % [holdout_wave, holdout_in_wave, holdout_breather, director._horde_queue, get_tree().get_nodes_in_group("barricades").size()])
+			if heli:
+				print("[Debug] heli state=%d pilot=%d grounded=%s pos=%s pad_b=%s" % [heli.state, heli.pilot_id, heli.grounded, heli.global_position.snapped(Vector3.ONE * 0.1), heli.pad_b.snapped(Vector3.ONE * 0.1)])
 			if truck:
-				print("[Debug] truck state=%d dist=%.0f hp=%.0f stops=%s" % [truck.state, truck.net_dist, truck.hp, str(truck.stops)])
+				print("[Debug] truck state=%d dist=%.0f hp=%.0f stops=%s pos=%s" % [truck.state, truck.net_dist, truck.hp, str(truck.stops), truck.global_position.snapped(Vector3.ONE)])
 	var cam := get_viewport().get_camera_3d()
 	if rain and cam:
 		rain.global_position = cam.global_position + Vector3(0, 12, 0)

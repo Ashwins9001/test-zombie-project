@@ -358,6 +358,8 @@ func _update_local(p, delta: float) -> void:
 			var n: String = Catalog.item_name(p.slots[i])
 			slots_text += ("[%d] %s   " % [i + 1, n.to_upper()]) if i != p.slot else ""
 	weapon_label.text = slots_text + "\n" + String(w["name"]).to_upper()
+	if p.barricade_kits > 0:
+		weapon_label.text = "[B] BARRICADE x%d\n" % p.barricade_kits + weapon_label.text
 	if p.ammo.has(p.weapon_id):
 		var a: Array = p.ammo[p.weapon_id]
 		match String(w.get("kind", "gun")):

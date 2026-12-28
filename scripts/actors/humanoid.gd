@@ -136,6 +136,13 @@ func build(cfg: Dictionary) -> void:
 		_build_armor(cfg["armor"], cfg.get("visor", null), pants)
 	if cfg.has("veins"):
 		_build_rot(cfg["veins"], skin, cfg.get("rng_seed", 0))
+	# Performance: tiny parts (teeth, claws, veins, pupils...) are invisible at a
+	# distance, so stop drawing them past 24 m and never let them cast shadows.
+	for mi in meshes:
+		var size: float = mi.mesh.get_aabb().size.length() * mi.scale.length() * 0.577
+		if size < 0.14:
+			mi.visibility_range_end = 24.0
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var model_path: String = cfg.get("model", "")
 	if model_path != "" and ResourceLoader.exists(model_path):
 		_use_external(model_path)

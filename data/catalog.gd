@@ -73,7 +73,7 @@ const WEAPONS := {
 		"desc": "Hold to charge, release to fire a piercing laser. A full charge cuts through a whole street.",
 	},
 	"rocket": {
-		"name": "Grimhammer Rocket Launcher", "slot": 0, "kind": "rocket", "model": "rocket", "sound": "launcher",
+		"name": "Grimhammer Rocket Launcher", "slot": 0, "kind": "rocket", "model": "rocket", "sound": "rocket_fire",
 		"damage": 600.0, "rate": 0.9, "mag": 1, "reserve": 14, "reload": 2.2, "radius": 7.0, "auto": false,
 		"ads_fov": 55.0, "desc": "Fires a rocket that explodes on impact. Don't use it point blank.",
 	},

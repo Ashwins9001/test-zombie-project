@@ -25,7 +25,10 @@ var sight_height := 0.05 # how far the sight line sits above the gun's origin
 
 # Special-weapon parts animated from the outside
 var glow_mat: StandardMaterial3D # lance coil / sword edge / furnace pilot
-var saw_chain: Node3D
+var saw_chain: Node3D # (unused, kept for compatibility)
+var _chain := {} # running chainsaw teeth: see _build_chain
+var _knife: Node3D
+var _melee := 0.0
 var flame_particles: CPUParticles3D
 var flame_light: OmniLight3D
 
@@ -58,6 +61,7 @@ func set_weapon(id: String) -> void:
 	add_child(gun)
 	glow_mat = null
 	saw_chain = null
+	_chain = {}
 	flame_particles = null
 	_build(id)
 
@@ -84,6 +88,13 @@ func on_shove() -> void:
 
 func on_swing() -> void:
 	_swing = 1.0
+
+
+## Quick melee (tap R): a combat knife slashes across the screen.
+func on_melee() -> void:
+	_melee = 1.0
+	if _knife == null and not display:
+		_build_knife()
 
 
 func on_mouse_motion(rel: Vector2) -> void:
@@ -119,6 +130,7 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 	_kick = move_toward(_kick, 0.0, delta * 7.0)
 	_shove = move_toward(_shove, 0.0, delta * 3.5)
 	_swing = move_toward(_swing, 0.0, delta * 3.2)
+	_melee = move_toward(_melee, 0.0, delta / 0.38)
 	_switch = move_toward(_switch, 0.0, delta * 3.0)
 	_sprint = move_toward(_sprint, 1.0 if sprinting and not aiming else 0.0, delta * 6.0)
 	_slide = move_toward(_slide, 1.0 if sliding else 0.0, delta * 7.0)
@@ -139,6 +151,8 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 		reload = sin(clampf(1.0 - _reload_left / _reload_total, 0.0, 1.0) * PI)
 	var shove_curve := sin(_shove * PI)
 	var swing_curve := sin(_swing * PI)
+	var melee_k := 1.0 - _melee # 0 -> 1 through the slash
+	var melee_dip := sin(_melee * PI) # gun ducks out of the way
 
 	# Hip position vs. aimed position (sights on the screen centre).
 	var hip := Vector3(0.2, -0.2, -0.38)
@@ -157,6 +171,15 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 		_sway.x + shove_curve * 0.5 + _sprint * 0.6 + swing_curve * 1.4 - cp * 0.3,
 		reload * 0.5 + shove_curve * 0.6 + sin(_bob * 0.5) * 0.02 * bob_amt + raise * 0.22 + _slide * 0.35 + _crouch * 0.05)
 
+	position += Vector3(0.12, -0.28, 0.08) * melee_dip
+	rotation.z += melee_dip * 0.5
+	if _knife:
+		_knife.visible = _melee > 0.0
+		if _melee > 0.0:
+			# Slash along an arc from upper right to lower left, fast in the middle.
+			var e := melee_k * melee_k * (3.0 - 2.0 * melee_k)
+			_knife.position = Vector3(lerpf(0.32, -0.28, e), lerpf(0.02, -0.24, e) + sin(e * PI) * 0.06, -0.42 - sin(e * PI) * 0.08)
+			_knife.rotation = Vector3(-0.3, lerpf(0.9, -0.6, e), lerpf(-0.9, 0.7, e))
 	_flash_time -= delta
 	var show_flash := _flash_time > 0.0
 	if flash:
@@ -177,9 +200,16 @@ func _animate_specials(delta: float) -> void:
 			"helion":
 				e = 0.8 + _charge * 9.0 + sin(Time.get_ticks_msec() * 0.05) * _charge * 1.5
 		glow_mat.emission_energy_multiplier = e
-	if saw_chain and _sawing:
-		saw_chain.position.z = fmod(saw_chain.position.z + delta * 3.0, 0.04)
-		gun.position = Vector3(randf_range(-0.003, 0.003), randf_range(-0.003, 0.003), 0)
+	if not _chain.is_empty():
+		# Teeth run round the bar: fast while revving, slowly while swinging.
+		var spd := 1.5 if _sawing else (0.5 if _swing > 0.0 else 0.0)
+		if spd > 0.0:
+			_chain["offset"] = fmod(float(_chain["offset"]) + spd * delta, float(_chain["length"]))
+			_place_chain()
+		if _sawing:
+			gun.position = Vector3(randf_range(-0.003, 0.003), randf_range(-0.003, 0.003), 0)
+		else:
+			gun.position = Vector3.ZERO
 
 
 # ---------------------------------------------------------------- model building
@@ -286,15 +316,7 @@ func _build(id: String) -> void:
 			_cyl(0.05, 0.08, Vector3(0, 0.03, -0.44), dark_metal)
 			_part(Vector3(0.1, 0.12, 0.26), Vector3(0, -0.02, 0.0), yellow) # engine housing
 			_part(Vector3(0.02, 0.07, 0.5), Vector3(0, -0.12, -0.32), steel) # saw bar under the tube
-			saw_chain = Node3D.new()
-			gun.add_child(saw_chain)
-			var tooth_mat := Mat.flat(Color(0.25, 0.25, 0.27), 0.4, 0.9)
-			var body_node := gun
-			gun = saw_chain # _part() adds to `gun`, so build the teeth into the chain node
-			for i in 14:
-				_part(Vector3(0.026, 0.012, 0.018), Vector3(0, -0.157, -0.08 - i * 0.04), tooth_mat)
-				_part(Vector3(0.026, 0.012, 0.018), Vector3(0, -0.083, -0.08 - i * 0.04), tooth_mat)
-			gun = body_node
+			_build_chain(-0.08, -0.57, -0.157, -0.083, 24)
 			_part(Vector3(0.035, 0.1, 0.045), Vector3(0, -0.09, 0.1), polymer, Vector3(0.25, 0, 0))
 			grip = Vector3(0, -0.1, 0.1)
 			fore = Vector3(0, 0.02, -0.25)
@@ -329,14 +351,7 @@ func _build(id: String) -> void:
 			_part(Vector3(0.025, 0.13, 1.0), Vector3(0, 0.03, -0.62), bar) # blade body
 			_part(Vector3(0.03, 0.02, 1.0), Vector3(0, 0.1, -0.62), trim) # spine
 			_part(Vector3(0.03, 0.1, 0.12), Vector3(0, 0.03, -1.16), bar, Vector3(0.6, 0, 0)) # tip
-			saw_chain = Node3D.new()
-			gun.add_child(saw_chain)
-			var tooth := Mat.flat(Color(0.22, 0.22, 0.24), 0.35, 0.9)
-			var body_node := gun
-			gun = saw_chain
-			for i in 24: # teeth along the cutting edge
-				_part(Vector3(0.034, 0.026, 0.02), Vector3(0, -0.045, -0.14 - i * 0.04), tooth, Vector3(0.5, 0, 0))
-			gun = body_node
+			_build_chain(-0.14, -1.1, -0.05, 0.12, 40)
 			_part(Vector3(0.11, 0.14, 0.22), Vector3(0, 0.0, -0.03), trim) # motor housing
 			_cyl(0.05, 0.12, Vector3(0.0, 0.0, -0.03), Mat.flat(Color(0.1, 0.1, 0.1), 0.6, 0.5)) # exhaust
 			_part(Vector3(0.18, 0.03, 0.05), Vector3(0, 0.03, -0.14), trim) # cross guard
@@ -413,6 +428,79 @@ func _build(id: String) -> void:
 	if not display:
 		_build_hands(grip, fore)
 
+
+## A chainsaw chain: `count` teeth spaced evenly around a loop that runs along
+## the bar's bottom edge (y0) from z0 out to z1, round a semicircle at the tip,
+## back along the top edge (y1) and round the near end. _place_chain() moves
+## every tooth `offset` metres along that loop, so advancing the offset each
+## frame makes the teeth visibly run round the blade.
+func _build_chain(z0: float, z1: float, y0: float, y1: float, count: int) -> void:
+	var node := Node3D.new()
+	gun.add_child(node)
+	var r := (y1 - y0) * 0.5
+	var straight := absf(z1 - z0)
+	_chain = {"node": node, "teeth": [], "z0": z0, "z1": z1, "y0": y0, "y1": y1, "r": r,
+		"straight": straight, "length": 2.0 * straight + TAU * r, "offset": 0.0}
+	var dark := Mat.flat(Color(0.2, 0.2, 0.22), 0.35, 0.9)
+	var bright := Mat.flat(Color(0.6, 0.6, 0.62), 0.25, 1.0)
+	var body_node := gun
+	gun = node # _part() builds into `gun`
+	for i in count:
+		# Alternate big hooked cutters and small links so the motion reads clearly.
+		var big := i % 2 == 0
+		var t := _part(Vector3(0.03, 0.03 if big else 0.016, 0.022), Vector3.ZERO, bright if big else dark)
+		_chain["teeth"].append(t)
+	gun = body_node
+	_place_chain()
+
+
+func _place_chain() -> void:
+	var teeth: Array = _chain["teeth"]
+	var length: float = _chain["length"]
+	var straight: float = _chain["straight"]
+	var r: float = _chain["r"]
+	var z0: float = _chain["z0"]
+	var z1: float = _chain["z1"]
+	var yc: float = (float(_chain["y0"]) + float(_chain["y1"])) * 0.5
+	var half_turn := PI * r
+	for i in teeth.size():
+		var u := fmod(float(_chain["offset"]) + length * i / teeth.size(), length)
+		var p := Vector3.ZERO
+		var ang := 0.0 # tooth points outward from the bar
+		if u < straight: # bottom edge, moving out to the tip
+			p = Vector3(0, yc - r, z0 - u)
+			ang = PI
+		elif u < straight + half_turn: # round the tip
+			var a := (u - straight) / r
+			p = Vector3(0, yc - cos(a) * r, z1 - sin(a) * r)
+			ang = PI - a
+		elif u < 2.0 * straight + half_turn: # top edge, coming back
+			p = Vector3(0, yc + r, z1 + (u - straight - half_turn))
+			ang = 0.0
+		else: # round the near end
+			var a := (u - 2.0 * straight - half_turn) / r
+			p = Vector3(0, yc + cos(a) * r, z0 + sin(a) * r)
+			ang = -a
+		var t: Node3D = teeth[i]
+		t.position = p
+		t.rotation.x = ang
+
+
+## Combat knife used by the quick melee, built on first use.
+func _build_knife() -> void:
+	_knife = Node3D.new()
+	add_child(_knife)
+	var body_node := gun
+	gun = _knife
+	var steel := Mat.flat(Color(0.7, 0.72, 0.75), 0.2, 1.0)
+	var grip_mat := Mat.flat(Color(0.08, 0.08, 0.08), 0.7)
+	_part(Vector3(0.01, 0.03, 0.2), Vector3(0, 0.0, -0.14), steel) # blade
+	_part(Vector3(0.012, 0.012, 0.2), Vector3(0, 0.016, -0.14), Mat.flat(Color(0.85, 0.87, 0.9), 0.1, 1.0)) # edge glint
+	_part(Vector3(0.05, 0.012, 0.02), Vector3(0, 0.0, -0.03), steel) # guard
+	_part(Vector3(0.025, 0.03, 0.1), Vector3(0, 0.0, 0.03), grip_mat) # handle
+	_blob(Vector3(0, -0.01, 0.03), Vector3(0.05, 0.065, 0.09), Mat.organic(Color(0.07, 0.065, 0.06), 0.4, 0.0, 0.65, 0.0, 3)) # gloved fist
+	gun = body_node
+	_knife.visible = false
 
 func _build_flash() -> void:
 	flash = Node3D.new()

@@ -72,12 +72,15 @@ func make_loop_player(sound: String, volume_db: float) -> AudioStreamPlayer:
 
 func _generate_all() -> void:
 	seed(12345) # same sounds every run
-	_add("shot_pistol", 3, func(): return _gunshot(0.45, 22.0, 0.55, 0.06, 140.0, 0.5, 0.7))
-	_add("shot_magnum", 2, func(): return _gunshot(0.8, 9.0, 0.45, 0.04, 90.0, 0.9, 0.9))
-	_add("shot_smg", 3, func(): return _gunshot(0.28, 30.0, 0.6, 0.08, 160.0, 0.35, 0.55))
-	_add("shot_rifle", 3, func(): return _gunshot(0.5, 16.0, 0.6, 0.05, 110.0, 0.6, 0.75))
-	_add("shot_shotgun", 2, func(): return _gunshot(0.9, 8.0, 0.35, 0.03, 70.0, 1.0, 0.95))
-	_add("shot_sniper", 2, func(): return _gunshot(1.0, 7.0, 0.5, 0.03, 80.0, 1.0, 1.0))
+	# _layered_shot(length, body_decay, body_freq_start, body_freq_end, sub_hz, sub_amt, crack_amt, mech_click, tail, gain)
+	_add("shot_pistol", 3, func(): return _layered_shot(0.55, 26.0, 2600.0, 700.0, 110.0, 0.55, 0.9, 0.06, 0.25, 0.8))
+	_add("shot_magnum", 2, func(): return _layered_shot(0.95, 11.0, 1800.0, 260.0, 70.0, 1.0, 1.0, 0.0, 0.4, 0.95))
+	_add("shot_smg", 3, func(): return _layered_shot(0.32, 38.0, 3000.0, 1000.0, 130.0, 0.35, 0.7, 0.03, 0.15, 0.6))
+	_add("shot_rifle", 3, func(): return _layered_shot(0.6, 20.0, 3200.0, 500.0, 90.0, 0.65, 1.0, 0.04, 0.3, 0.8))
+	_add("shot_shotgun", 2, func(): return _layered_shot(1.0, 9.0, 1300.0, 150.0, 55.0, 1.2, 0.8, 0.0, 0.45, 1.0))
+	_add("shot_sniper", 2, func(): return _layered_shot(1.4, 8.0, 3500.0, 300.0, 60.0, 1.1, 1.2, 0.0, 0.6, 1.0))
+	_add("rocket_fire", 1, _rocket_whoosh)
+	_add("thunder", 2, _thunder)
 	_add("dry_fire", 1, func(): return _click(0.04, 0.5))
 	_add("reload", 1, _reload_sound)
 	_add("pump", 1, func(): return _two_clicks(0.18))
@@ -124,6 +127,7 @@ func _generate_all() -> void:
 	_add_loop("laser_loop", _laser_loop())
 	_add_loop("flame_loop", _flame_loop())
 	_add_loop("saw_loop", _saw_loop())
+	_add_loop("rotor_loop", _rotor_loop())
 	randomize()
 
 
@@ -185,6 +189,97 @@ func _gunshot(dur: float, decay: float, lp_start: float, lp_end: float, thump_hz
 		b[i] = s * gain
 	_echo(b, 0.11, 0.3)
 	return b
+
+
+## A layered gunshot:
+##   crack - 2-3 ms burst of raw white noise (the supersonic "snap")
+##   body  - noise through a resonant band-pass filter whose centre frequency
+##           sweeps from body_f0 down to body_f1 (the "boom" that falls in pitch)
+##   sub   - a sine sweeping down from sub_hz to ~40% of it (chest thump)
+##   mech  - a tiny metallic tick ~45 ms later (the action cycling)
+##   tail  - three filtered echoes (street reflections)
+## The mix goes through tanh() soft clipping, which squashes peaks so the
+## sound is loud and punchy without harsh digital distortion.
+func _layered_shot(dur: float, body_decay: float, body_f0: float, body_f1: float, sub_hz: float,
+		sub_amt: float, crack_amt: float, mech: float, tail: float, gain: float) -> PackedFloat32Array:
+	var b := _buffer(dur)
+	# State-variable filter (band-pass) state.
+	var low := 0.0
+	var band := 0.0
+	var sub_phase := 0.0
+	var crack_len := int(0.003 * RATE)
+	var mech_at := int(0.045 * RATE)
+	for i in b.size():
+		var t := float(i) / RATE
+		var noise := randf() * 2.0 - 1.0
+		# Band-pass sweep: f = cutoff, q = resonance damping (lower = ringier).
+		var fc := lerpf(body_f0, body_f1, minf(t * 9.0, 1.0))
+		var f := 2.0 * sin(PI * fc / RATE)
+		var q := 0.6
+		low += f * band
+		var high := noise - low - q * band
+		band += f * high
+		var body := band * exp(-t * body_decay) * 2.2
+		# Sub thump: integrate a falling frequency to get a clean sweep.
+		sub_phase += TAU * sub_hz * lerpf(1.0, 0.4, minf(t * 8.0, 1.0)) / RATE
+		var sub := sin(sub_phase) * exp(-t * 22.0) * sub_amt
+		var sample := body + sub
+		if i < crack_len:
+			sample += noise * crack_amt * (1.0 - float(i) / crack_len) * 1.5
+		if mech > 0.0 and i >= mech_at and i < mech_at + 300:
+			var k := i - mech_at
+			sample += sin(TAU * 3800.0 * k / RATE) * exp(-k / 40.0) * mech * 6.0
+		b[i] = tanh(sample * 1.6) * gain
+	# Echo tail: delayed, quieter, duller copies.
+	var dry := b.duplicate()
+	for tap in [[0.07, 0.35], [0.16, 0.22], [0.29, 0.12]]:
+		var d := int(float(tap[0]) * RATE)
+		var lp := 0.0
+		for i in range(d, b.size()):
+			lp += (dry[i - d] - lp) * 0.25
+			b[i] += lp * float(tap[1]) * tail * 2.0
+	return b
+
+
+## Thunder: a sharp crack followed by a long, slowly fading low rumble.
+func _thunder() -> PackedFloat32Array:
+	var b := _buffer(3.5)
+	var lp := 0.0
+	var lp2 := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var n := randf() * 2.0 - 1.0
+		lp += (n - lp) * 0.05
+		lp2 += (lp - lp2) * 0.08
+		var rumble := lp2 * 9.0 * exp(-t * 0.9) * (0.7 + 0.3 * sin(TAU * 1.3 * t))
+		var crack := n * exp(-t * 12.0) * 0.6
+		b[i] = tanh((rumble + crack) * 1.2) * 0.9
+	return b
+
+
+## Rocket launch: a thump plus a long hissing whoosh that fades away.
+func _rocket_whoosh() -> PackedFloat32Array:
+	var b := _layered_shot(1.2, 14.0, 900.0, 200.0, 60.0, 1.0, 0.6, 0.0, 0.3, 0.9)
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		lp += ((randf() * 2.0 - 1.0) - lp) * lerpf(0.5, 0.08, t)
+		b[i] += lp * 0.6 * minf(t * 20.0, 1.0) * exp(-t * 2.2)
+	return b
+
+
+## Helicopter rotor: noise chopped by the blade-pass rate (~6 Hz "whup")
+## over a low engine drone. Seamless so it loops.
+func _rotor_loop() -> PackedFloat32Array:
+	var b := _buffer(2.0)
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		lp += ((randf() * 2.0 - 1.0) - lp) * 0.12
+		var chop := pow(0.5 + 0.5 * sin(TAU * 6.0 * t), 6.0)
+		var drone := sin(TAU * 55.0 * t) * 0.15 + sin(TAU * 110.0 * t) * 0.07
+		b[i] = (lp * (0.25 + chop * 1.6) + drone) * 0.5
+	return _seamless(b, 0.1)
 
 
 func _click(dur: float, gain: float) -> PackedFloat32Array:

@@ -20,6 +20,7 @@ const Humanoid = preload("res://scripts/actors/humanoid.gd")
 const Fx = preload("res://scripts/fx/fx.gd")
 const Mat = preload("res://scripts/fx/materials.gd")
 const NetUtil = preload("res://scripts/net/net_util.gd")
+const CrowdLod = preload("res://scripts/level/crowd_lod.gd")
 
 const GRAVITY := 18.0
 const LAYER_WORLD := 1
@@ -94,6 +95,8 @@ var _seen_hit := 0
 var _died := false
 var _fire_fx: Node3D
 var _bob_t := 0.0
+var lod_far := false # far from the camera: drawn by the level's CrowdLOD MultiMesh instead
+var _lod_t := 0.0
 
 
 func setup(data: Dictionary, lvl) -> void:
@@ -173,7 +176,7 @@ func _build_body() -> void:
 	var shirt_color: Color = CLOTHES[rng.randi() % CLOTHES.size()]
 	var pants_color: Color = PANTS[rng.randi() % PANTS.size()]
 	var blood: float = [0.55, 0.75, 0.95][rng.randi() % 3]
-	var v := rng.randi() % 3 # texture variation, kept small so materials are shared
+	var v := rng.randi() % 2 # texture variation, kept small so materials are shared (and pre-built, see prewarm_materials)
 	var cfg := {
 		"zombie": true,
 		"skin": Mat.organic(skin_color, 0.35, blood * 0.6, 0.55, 0.25, 100 + v),
@@ -184,7 +187,7 @@ func _build_body() -> void:
 		"long_sleeves": rng.randf() < 0.5,
 	}
 	if rng.randf() < 0.6:
-		cfg["hair"] = Mat.organic(Color(0.1, 0.08, 0.07).lightened(rng.randf() * 0.3), 0.3, 0.0, 0.9, 0.0, 400 + v)
+		cfg["hair"] = Mat.organic(Color(0.1, 0.08, 0.07).lightened(float(rng.randi() % 3) * 0.12), 0.3, 0.0, 0.9, 0.0, 400 + v)
 	var growths := 3 # number of glowing fungus clusters on the body
 	match zombie_type:
 		"sporer":
@@ -270,6 +273,23 @@ func _build_body() -> void:
 		add_child(light)
 
 
+## Build every material an enemy can use up front (at level load), so no new
+## procedural textures are generated in the middle of a horde. Each
+## Mat.organic() call is cached by its arguments, so later calls are free.
+static func prewarm_materials() -> void:
+	for sc in SKIN_TONES:
+		for blood in [0.55, 0.75, 0.95]:
+			for v in 2:
+				Mat.organic(sc, 0.35, blood * 0.6, 0.55, 0.25, 100 + v)
+				for cc in CLOTHES:
+					Mat.organic(cc, 0.5, blood, 0.95, 0.0, 200 + v)
+				for pc in PANTS:
+					Mat.organic(pc, 0.45, blood * 0.5, 0.95, 0.0, 300 + v)
+	for v in 2:
+		for k in 3:
+			Mat.organic(Color(0.1, 0.08, 0.07).lightened(float(k) * 0.12), 0.3, 0.0, 0.9, 0.0, 400 + v)
+
+
 ## Glowing fungus clusters stuck to the body (the Bloom).
 func _add_growths(rng: RandomNumberGenerator, count: int) -> void:
 	var glow := Mat.emissive(BLOOM, 0.9)
@@ -278,13 +298,9 @@ func _add_growths(rng: RandomNumberGenerator, count: int) -> void:
 	for i in count:
 		var parent: Node3D = parts[rng.randi() % parts.size()]
 		var mi := MeshInstance3D.new()
-		var s := SphereMesh.new()
 		var r := rng.randf_range(0.03, 0.09) * (1.6 if is_boss else 1.0)
-		s.radius = r
-		s.height = r * 2.0
-		s.radial_segments = 8
-		s.rings = 4
-		mi.mesh = s
+		mi.mesh = Humanoid._sphere(snappedf(r, 0.01)) # shared, cached sphere meshes
+		mi.visibility_range_end = 26.0 # tiny detail: skip drawing it far away
 		mi.material_override = glow if rng.randf() < 0.55 else flesh
 		mi.position = Vector3(rng.randf_range(-0.15, 0.15), rng.randf_range(0.0, 0.5), rng.randf_range(-0.14, 0.14))
 		if parent == body.l_shoulder or parent == body.r_shoulder:
@@ -375,7 +391,20 @@ func _visual_tick(delta: float) -> void:
 		_fire_fx.queue_free()
 		_fire_fx = null
 	if _died:
+		if lod_far:
+			lod_far = false
+			body.visible = true
 		return
+	_lod_t -= delta
+	if _lod_t <= 0.0:
+		_lod_t = 0.25 + randf() * 0.1
+		var cam := get_viewport().get_camera_3d()
+		var far := cam != null and not is_boss and not flying and global_position.distance_to(cam.global_position) > CrowdLod.FAR_DISTANCE
+		if far != lod_far:
+			lod_far = far
+			body.visible = not far
+	if lod_far:
+		return # the CrowdLOD MultiMesh draws us; skip the per-bone animation too
 	if flying:
 		_bob_t += delta
 		body.position.y = sin(_bob_t * 2.0) * 0.15
@@ -588,6 +617,17 @@ func _tick_chase(delta: float) -> float:
 		_face(tpos, delta, 10.0)
 		if attack_cd <= 0.0:
 			_attack()
+		return 0.0
+	# A barricade between us and the target: smash it.
+	var bar = _blocking_barricade(tpos)
+	if bar != null:
+		velocity.x = knockback.x
+		velocity.z = knockback.z
+		_face(bar.global_position, delta, 8.0)
+		if attack_cd <= 0.0:
+			attack_cd = stats["attack_rate"]
+			attack_tick += 1
+			level.server_damage_barricade(bar, clampf(float(stats["damage"]) * 0.6, 4.0, 12.0) * (4.0 if is_boss else 1.0)) # chip damage: a barricade should hold a pack for 15-20 s
 		return 0.0
 	return _path_to(delta, tpos, float(stats["run"]) * speed_mul * (1.35 if phase2 else 1.0))
 
@@ -803,6 +843,22 @@ func _matriarch_specials() -> void:
 		if ring_cd <= 0.0:
 			ring_cd = 6.0
 			_needle_ring()
+
+
+## A barricade right in front of us that stands between us and `tpos`?
+## In the barricade's own frame (x along its width, z through it) we must be
+## within its width and less than 0.9 m from its face, and the target must be
+## on the other side (opposite sign of z).
+func _blocking_barricade(tpos: Vector3):
+	for b in get_tree().get_nodes_in_group("barricades"):
+		var inv: Transform3D = b.global_transform.affine_inverse()
+		var me: Vector3 = inv * global_position
+		if absf(me.x) > 2.1 or absf(me.z) > 0.95 * scale_f + 0.3:
+			continue
+		var them: Vector3 = inv * tpos
+		if signf(me.z) != signf(them.z):
+			return b
+	return null
 
 
 ## The Shrieker: screams that call the horde and rattle survivors, and fast leaps.

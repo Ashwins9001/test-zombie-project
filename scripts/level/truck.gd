@@ -310,6 +310,13 @@ func clear_stop(at: float) -> void:
 	stops.erase(at)
 
 
+## The truck's transform when parked at distance d along the route.
+func transform_at(d: float) -> Transform3D:
+	var pos := Builder.point_at(path, d)
+	var dir := Builder.point_at(path, d + 6.0) - pos
+	return Transform3D(Basis(Vector3.UP, atan2(-dir.x, -dir.z)), Vector3(pos.x, 0.0, pos.z))
+
+
 func _place(snap: bool) -> void:
 	var pos := Builder.point_at(path, dist)
 	var ahead := Builder.point_at(path, dist + 6.0)

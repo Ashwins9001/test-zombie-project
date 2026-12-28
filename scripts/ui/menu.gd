@@ -48,7 +48,9 @@ func _ready() -> void:
 
 func _handle_command_line() -> void:
 	var cmd: Dictionary = Game.cmd
-	if cmd.has("solo"):
+	if cmd.has("heliplay") and not cmd.has("host") and not cmd.has("join"):
+		_on_heli_playtest()
+	elif cmd.has("solo"):
 		Net.start_solo()
 		Game.start_campaign(int(cmd.get("chapter", 0)))
 	elif cmd.has("host"):
@@ -181,6 +183,7 @@ func _build_ui() -> void:
 	main_panel.add_child(chapter_pick)
 	main_panel.add_child(_spacer(6))
 	main_panel.add_child(UI.button("Solo Campaign", _on_solo))
+	main_panel.add_child(UI.button("Playtest: Helicopter", _on_heli_playtest))
 	main_panel.add_child(UI.button("Host Co-op Game", _on_host))
 	var join_row := HBoxContainer.new()
 	ip_edit = LineEdit.new()
@@ -223,7 +226,7 @@ func _build_ui() -> void:
 	help.offset_top = -330
 	help.offset_right = -40
 	help.offset_bottom = -40
-	var help_text := UI.label("CONTROLS\n\nWASD move   SHIFT sprint (uses stamina)   SPACE jump\nC / CTRL crouch  -  while running: SLIDE\n(jump during a slide to slide-cancel with a speed boost)\nLEFT CLICK shoot   RIGHT CLICK aim down sights\nR tap: melee   R hold: reload   V shove   E use / revive\nT first / third person   L flashlight\n1 / 2 / 3 / wheel switch weapons (3 = special)\nH trauma kit   Q combat stim   G grenade   F firebomb\nESC menu   F11 fullscreen\n\nStick together. Reach the next shelter.", 17, Color(0.8, 0.78, 0.74))
+	var help_text := UI.label("CONTROLS\n\nWASD move   SHIFT sprint (uses stamina)   SPACE jump\nC / CTRL crouch  -  while running: SLIDE\n(jump during a slide to slide-cancel with a speed boost)\nLEFT CLICK shoot   RIGHT CLICK aim down sights\nR tap: melee   R hold: reload   V shove   E use / revive\nT first / third person   L flashlight   B build barricade\nHELICOPTER: mouse steer  W/S A/D  SPACE/C up/down  SHIFT boost  LMB nose gun\n1 / 2 / 3 / wheel switch weapons (3 = special)\nH trauma kit   Q combat stim   G grenade   F firebomb\nESC menu   F11 fullscreen\n\nStick together. Reach the next shelter.", 17, Color(0.8, 0.78, 0.74))
 	help.add_child(help_text)
 
 
@@ -244,6 +247,20 @@ func _on_solo() -> void:
 	_apply_name()
 	Net.start_solo()
 	Game.start_campaign(chapter_pick.selected)
+
+
+## Jump straight into Mercy General sitting in the helicopter's pilot seat on
+## the hospital roof (skips the climb), for testing the flying.
+func _on_heli_playtest() -> void:
+	_apply_name()
+	Game.cmd["heliplay"] = true
+	Game.cmd["skipcutscene"] = true
+	var index := 0
+	for i in Campaign.CHAPTERS.size():
+		if Campaign.CHAPTERS[i]["id"] == "hospital":
+			index = i
+	Net.start_solo()
+	Game.start_campaign(index)
 
 
 func _on_host() -> void:

@@ -73,7 +73,7 @@ func _physics_process(delta: float) -> void:
 	if _horde_queue > 0:
 		_horde_tick -= delta
 		if _horde_tick <= 0.0 and alive < MAX_ALIVE:
-			_horde_tick = 0.12
+			_horde_tick = 0.18 # one enemy per tick spreads the spawn cost over many frames
 			var p = level.spawn_point_for_director(15.0, 45.0)
 			if p != null:
 				var kind := "husk"
@@ -120,7 +120,7 @@ func _physics_process(delta: float) -> void:
 
 
 func _pick_special() -> String:
-	var table: Dictionary = SPECIALS_BY_CHAPTER[clampi(Game.chapter_index, 0, SPECIALS_BY_CHAPTER.size() - 1)]
+	var table: Dictionary = level.chapter.get("specials", SPECIALS_BY_CHAPTER[clampi(Game.chapter_index, 0, SPECIALS_BY_CHAPTER.size() - 1)])
 	var total := 0
 	for k in table:
 		total += int(table[k])

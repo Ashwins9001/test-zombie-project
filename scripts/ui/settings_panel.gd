@@ -70,6 +70,7 @@ func _build() -> void:
 	_check("Volumetric fog (light shafts)", "volumetric_fog")
 	_check("Screen-space reflections (wet streets)", "reflections")
 	_check("Ambient occlusion", "ssao")
+	_check("Bounce lighting (SSIL: fires and lamps light up nearby walls)", "ssil")
 	_check("Bloom / glow", "bloom")
 	_check("Film effects (grain, vignette)", "film_fx")
 	_check("Anti-aliasing (MSAA 2x)", "msaa")

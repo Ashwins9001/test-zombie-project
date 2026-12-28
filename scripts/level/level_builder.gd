@@ -42,6 +42,9 @@ var _win_dark: Array = []
 var _win_lit: Array = []
 var _win_board: Array = []
 var _dashes: Array = []
+var _puddles: Array = []
+var helicopter := false # hospital chapter: fly from the hospital roof to Kestrel Tower (see _landing_district)
+var _district_xf := Transform3D.IDENTITY # where the Kestrel Tower district sits
 var _pickup_count := 0
 
 
@@ -55,6 +58,7 @@ func build(parent: Node3D, ch: Dictionary) -> Dictionary:
 	for e in ch["events"]:
 		if e["type"] == "finale":
 			finale = true
+	helicopter = ch.has("helicopter")
 	info = {"spawn_points": [], "player_spawns": [], "end_zone": AABB(), "start_zone": AABB(),
 		"path": [], "length": 0.0, "interactables": {}, "start_door": null, "scare_points": [],
 		"blockades": [], "finale": {}, "bounds": AABB(), "beacon": {}, "wrecks": []}
@@ -72,6 +76,10 @@ func build(parent: Node3D, ch: Dictionary) -> Dictionary:
 	_begin(segs[segs.size() - 1])
 	if finale:
 		_pier()
+	elif helicopter:
+		_hospital_tower()
+		_rooftops()
+		_landing_district()
 	else:
 		_end_room()
 	_flush_multimeshes()
@@ -113,9 +121,17 @@ func _layout() -> void:
 	var bounds := AABB(path[0], Vector3.ZERO)
 	for p in path:
 		bounds = bounds.expand(p)
+	if helicopter:
+		# Kestrel Tower's district: past the hospital, beyond a block of
+		# rooftops, offset to one side so the flight isn't a straight line.
+		var last: Node3D = segs[segs.size() - 1]["node"]
+		var F := -float(segs[segs.size() - 1]["len"]) - 0.5
+		_district_xf = last.transform * Transform3D(Basis(Vector3.UP, 0.3), Vector3(34.0, 0.0, F - 102.0))
+		for z in [20.0, -60.0]:
+			bounds = bounds.expand(_district_xf * Vector3(0, 0, z))
 	bounds = bounds.grow(50.0)
 	bounds.position.y = -2.0
-	bounds.size.y = 14.0
+	bounds.size.y = 22.0 if chapter.has("helicopter") else 14.0 # the hospital roof is 12 m up
 	info["bounds"] = bounds
 
 
@@ -204,7 +220,9 @@ func _ground() -> void:
 	var c := b.get_center()
 	var wet: bool = chapter["rain"]
 	Props.blocker(base, Vector3(c.x, -0.5, c.z), Vector3(b.size.x, 1.0, b.size.z))
-	Props.box(base, Vector3(c.x, -0.04, c.z), Vector3(b.size.x, 0.1, b.size.z), Mat.surface("asphalt_02", 4.0, Color(0.7, 0.7, 0.7), 0.45 if wet else 1.0), false)
+	var ground_tex: String = chapter.get("ground", "asphalt_02")
+	var ground_tint: Color = chapter.get("ground_tint", Color(0.7, 0.7, 0.7))
+	Props.box(base, Vector3(c.x, -0.04, c.z), Vector3(b.size.x, 0.1, b.size.z), Mat.surface(ground_tex, 4.0, ground_tint, 0.45 if wet else 1.0), false)
 
 
 func _sidewalks(length: float, z0: float) -> void:
@@ -273,6 +291,12 @@ func _facade_mat() -> Material:
 			return Mat.surface("corrugated_iron_02", 3.0, tints[rng.randi() % tints.size()], 0.9, 0.4)
 		"highway":
 			return Mat.surface("concrete_wall_008", 3.0, Color(0.6, 0.6, 0.58))
+		"industrial":
+			var tints := [Color(0.5, 0.45, 0.35), Color(0.35, 0.4, 0.42), Color(0.55, 0.3, 0.2)]
+			return Mat.surface("corrugated_iron_02", 3.0, tints[rng.randi() % tints.size()], 0.85, 0.5) if rng.randf() < 0.6 else Mat.surface("concrete_wall_008", 4.0, Color(0.5, 0.5, 0.48))
+		"hospital":
+			var tints := [Color(0.82, 0.84, 0.85), Color(0.7, 0.76, 0.8), Color(0.78, 0.8, 0.74)]
+			return Mat.surface("plastered_wall_04", 4.0, tints[rng.randi() % tints.size()])
 	if rng.randf() < 0.6:
 		return Mat.surface("red_brick_03", 3.0, Color(0.75, 0.68, 0.62).darkened(rng.randf() * 0.3))
 	var plaster_tints := [Color(0.75, 0.7, 0.6), Color(0.6, 0.62, 0.6), Color(0.7, 0.6, 0.55)]
@@ -287,6 +311,10 @@ func _building_height() -> float:
 			return rng.randf_range(7.0, 11.0)
 		"highway":
 			return 4.5
+		"industrial":
+			return rng.randf_range(6.0, 11.0)
+		"hospital":
+			return rng.randf_range(10.0, 18.0)
 	return rng.randf_range(7.0, 14.0)
 
 
@@ -305,7 +333,7 @@ func _building(side: float, z_start: float, w: float) -> void:
 	var cols := maxi(1, int((w - 2.0) / 2.8))
 	var spacing := (w - 2.0) / cols
 	var y := 4.6
-	if style != "harbor":
+	if style not in ["harbor", "industrial"]:
 		while y < h - 1.5:
 			for c in cols:
 				var wz := z_start - 1.0 - spacing * (c + 0.5)
@@ -739,6 +767,14 @@ func _pier() -> void:
 
 func _place_blockades() -> void:
 	for e in chapter["events"]:
+		if e["type"] == "holdout" and e.has("blockade"):
+			var rh := _seg_at(float(e["blockade"]))
+			if not rh.is_empty():
+				_begin(rh[0])
+				var zh: float = rh[1]
+				_seg["blocked"].append([zh - 6.0, zh + 6.0])
+				info["blockades"].append({"node": _shutter(zh), "at": float(e["blockade"]), "shutter": true})
+			continue
 		if e["type"] != "boss":
 			continue
 		# Keep the boss arena clear of cars.
@@ -754,6 +790,230 @@ func _place_blockades() -> void:
 			var z: float = r[1]
 			_seg["blocked"].append([z - 6.0, z + 6.0])
 			info["blockades"].append({"node": _blockade(z), "at": float(e["blockade"])})
+
+
+## Holdout chapter: a steel security shutter across the street. It rolls up
+## when the last wave is beaten.
+func _shutter(z: float) -> Node3D:
+	var steel := Mat.surface("corrugated_iron_02", 1.5, Color(0.45, 0.45, 0.47), 0.6, 0.7)
+	var node := Props.box(root, Vector3(0, 3.0, z), Vector3(half_width * 2.0 + 0.4, 6.0, 0.4), steel, true)
+	node.name = "Shutter"
+	var hazard := Mat.flat(Color(0.85, 0.65, 0.1), 0.6)
+	for i in 8: # yellow hazard stripes along the bottom
+		var stripe := Props.box(node, Vector3(-half_width + 1.2 + i * 2.4, -2.6, 0.22), Vector3(1.0, 0.5, 0.04), hazard, false)
+		stripe.rotation.z = 0.6
+	var lamp := OmniLight3D.new()
+	lamp.light_color = Color(1.0, 0.6, 0.1)
+	lamp.light_energy = 2.5
+	lamp.omni_range = 10.0
+	lamp.position = Vector3(0, 3.4, 1.0)
+	lamp.set_script(preload("res://scripts/fx/flicker.gd"))
+	node.add_child(lamp)
+	return node
+
+
+## A white ambulance with a red stripe and a flashing light bar.
+func _ambulance(pos: Vector3, yaw: float) -> void:
+	var car := Props.car(root, pos, yaw, Color(0.88, 0.88, 0.86), false)
+	var red := Mat.emissive(Color(1.0, 0.1, 0.08), 4.0)
+	var blue := Mat.emissive(Color(0.2, 0.35, 1.0), 4.0)
+	Props.box(car, Vector3(0, 0.9, 0.6), Vector3(1.75, 1.1, 2.6), Mat.paint(Color(0.88, 0.88, 0.86)), false) # box body
+	Props.box(car, Vector3(0, 0.6, 0.6), Vector3(1.78, 0.18, 2.62), Mat.paint(Color(0.7, 0.08, 0.06)), false) # stripe
+	Props.box(car, Vector3(-0.4, 1.5, 0.0), Vector3(0.5, 0.12, 0.25), red, false)
+	Props.box(car, Vector3(0.4, 1.5, 0.0), Vector3(0.5, 0.12, 0.25), blue, false)
+	var l := OmniLight3D.new()
+	l.light_color = Color(1.0, 0.15, 0.1) if rng.randf() < 0.5 else Color(0.25, 0.35, 1.0)
+	l.light_energy = 2.0
+	l.omni_range = 7.0
+	l.position = Vector3(0, 1.8, 0)
+	var flick := preload("res://scripts/fx/flicker.gd")
+	l.set_script(flick)
+	l.set("mode", "faulty")
+	car.add_child(l)
+
+
+## Mercy General's stairwell tower at the end of the hospital chapter.
+##
+##   F = the tower's front face (local z). The street side has a door into a
+##   small lobby; behind it a stairwell shaft climbs 12 m to the roof in four
+##   switchback flights (each 3 m up over a 5 m run, about 31 degrees, which
+##   both players and the enemy navigation can walk). Two lanes sit side by
+##   side (A at x < 0, B at x > 0) with landings joining them at each end:
+##
+##     y=0  lobby -> flight 1 (lane A, going away) -> far landing  y=3
+##     y=3  -> flight 2 (lane B, coming back)      -> near landing y=6
+##     y=6  -> flight 3 (lane A, going away)       -> far landing  y=9
+##     y=9  -> flight 4 (lane B, coming back)      -> out onto the roof at y=12
+##
+##   The roof has a helipad with the evac helicopter (level.gd spawns it at
+##   info["heli_pad"]).
+func _hospital_tower() -> void:
+	var F: float = -float(_seg["len"]) - 0.5
+	var pad := _stair_tower(F, Color(0.8, 0.82, 0.84))
+	info["heli_pad"] = pad
+	info["heli_yaw"] = root.rotation.y + PI / 2.0 # parked sideways so the tail clears the parapet
+
+
+## A stairwell tower with a helipad on the roof; returns the pad's world position.
+func _stair_tower(F: float, tint: Color) -> Vector3:
+	var hw := half_width + 1.0
+	var H := 12.0
+	var shell := Mat.surface("plastered_wall_04", 4.0, tint)
+	var inner := Mat.surface("concrete_wall_008", 2.0, Color(0.55, 0.57, 0.58))
+	var stair_mat := Mat.surface("concrete_pavement", 1.5, Color(0.6, 0.6, 0.6))
+	var SH := 3.2 # shaft half-width
+	# Solid blocks around the hollow shaft (their tops form most of the roof).
+	Props.box(root, Vector3(-(hw + SH) * 0.5, H * 0.5, F - 8.0), Vector3(hw - SH, H, 16.0), shell, true)
+	Props.box(root, Vector3((hw + SH) * 0.5, H * 0.5, F - 8.0), Vector3(hw - SH, H, 16.0), shell, true)
+	Props.box(root, Vector3(0, H * 0.5, F - 13.5), Vector3(SH * 2.0, H, 5.0), shell, true)
+	# Front wall with the door.
+	Props.box(root, Vector3(-(SH + 1.1) * 0.5, H * 0.5, F - 0.15), Vector3(SH - 1.1, H, 0.3), shell, true)
+	Props.box(root, Vector3((SH + 1.1) * 0.5, H * 0.5, F - 0.15), Vector3(SH - 1.1, H, 0.3), shell, true)
+	Props.box(root, Vector3(0, 2.6 + (H - 2.6) * 0.5, F - 0.15), Vector3(2.2, H - 2.6, 0.3), shell, true)
+	Props.box(root, Vector3(0, 3.0, F + 0.05), Vector3(3.0, 0.5, 0.1), Mat.emissive(Color(0.3, 1.0, 0.5), 3.0), false) # green EXIT sign
+	# Stairs. A flight is a sloped slab (collision, walkable) with steps drawn on top.
+	var flights := [[-1.6, 0.0, -1.0], [1.6, 3.0, 1.0], [-1.6, 6.0, -1.0], [1.6, 9.0, 1.0]] # [x, start height, -1 away / +1 back]
+	var run := 5.0
+	var rise := 3.0
+	var slope := atan2(rise, run)
+	for f in flights:
+		var x: float = f[0]
+		var y0: float = f[1]
+		var away: bool = float(f[2]) < 0.0
+		var mid := Vector3(x, y0 + rise * 0.5 - 0.15, F - 5.5)
+		var ramp := Props.box(root, mid, Vector3(2.8, 0.3, sqrt(run * run + rise * rise) + 0.2), inner, true)
+		ramp.rotation.x = slope if away else -slope
+		for k in 15: # visual steps
+			var step_z := F - 3.0 - (k + 0.5) * run / 15.0 if away else F - 8.0 + (k + 0.5) * run / 15.0
+			var step_y := y0 + (k + 1) * rise / 15.0
+			Props.box(root, Vector3(x, step_y - 0.1, step_z), Vector3(2.8, 0.2, run / 15.0 + 0.02), stair_mat, false)
+	# Landings (y = top surface).
+	for l in [[3.0, F - 9.5], [6.0, F - 1.7], [9.0, F - 9.5]]:
+		var ly: float = l[0]
+		var lz: float = l[1]
+		var depth := 3.0 if lz < F - 5.0 else 2.6
+		Props.box(root, Vector3(0, ly - 0.15, lz), Vector3(SH * 2.0, 0.3, depth), stair_mat, true)
+		# Railing on the open edge of each landing.
+		var rail_z := lz + (depth * 0.5 if lz < F - 5.0 else -depth * 0.5)
+		Props.box(root, Vector3(0, ly + 0.5, rail_z), Vector3(0.1, 1.0, 0.06), inner, false)
+	# Wall between the two lanes (stops falls between flights).
+	Props.box(root, Vector3(0, H * 0.5, F - 5.5), Vector3(0.3, H, 5.0), inner, true)
+	# Roof slab over the shaft with a hole above flight 4 (lane B) to climb out.
+	Props.box(root, Vector3(-SH * 0.5, H - 0.15, F - 5.5), Vector3(SH, 0.3, 11.0), shell, true) # over lane A
+	Props.box(root, Vector3(SH * 0.5, H - 0.15, F - 9.6), Vector3(SH, 0.3, 2.8), shell, true) # lane B, far end
+	Props.box(root, Vector3(SH * 0.5, H - 0.15, F - 1.5), Vector3(SH, 0.3, 3.0), shell, true) # lane B, near end
+	# Lobby floor and lights up the shaft (failing fluorescents, red emergency lamps).
+	Props.box(root, Vector3(0, 0.01, F - 1.5), Vector3(SH * 2.0, 0.04, 3.0), Mat.surface("concrete_pavement", 1.0, Color(0.7, 0.72, 0.7)), false)
+	var flick := preload("res://scripts/fx/flicker.gd")
+	for ly in [2.6, 5.6, 8.6, 11.4]:
+		var lamp := OmniLight3D.new()
+		lamp.light_color = Color(0.85, 0.95, 1.0) if int(ly) % 2 == 0 else Color(1.0, 0.15, 0.1)
+		lamp.light_energy = 1.8
+		lamp.omni_range = 7.0
+		lamp.position = Vector3(0, ly, F - 5.5)
+		lamp.set_script(flick)
+		lamp.set("mode", "faulty")
+		root.add_child(lamp)
+	# Roof: parapet, helipad markings, floodlights.
+	for side in [-1.0, 1.0]:
+		Props.box(root, Vector3(side * (hw - 0.15), H + 0.5, F - 8.0), Vector3(0.3, 1.0, 16.0), shell, true)
+	Props.box(root, Vector3(0, H + 0.5, F - 15.85), Vector3(hw * 2.0, 1.0, 0.3), shell, true)
+	Props.box(root, Vector3(0, H + 0.5, F - 0.15), Vector3(hw * 2.0, 1.0, 0.3), shell, true)
+	var pad := Props.cylinder(root, Vector3(0, H + 0.02, F - 10.5), 4.5, 0.04, Mat.flat(Color(0.18, 0.2, 0.22), 0.7))
+	pad.rotation = Vector3.ZERO
+	var paint := Mat.emissive(Color(0.95, 0.9, 0.6), 0.8)
+	Props.box(root, Vector3(-1.0, H + 0.05, F - 10.5), Vector3(0.4, 0.02, 3.0), paint, false) # "H"
+	Props.box(root, Vector3(1.0, H + 0.05, F - 10.5), Vector3(0.4, 0.02, 3.0), paint, false)
+	Props.box(root, Vector3(0, H + 0.05, F - 10.5), Vector3(2.0, 0.02, 0.4), paint, false)
+	for corner in [Vector3(-hw + 1, H + 1.2, F - 1.5), Vector3(hw - 1, H + 1.2, F - 1.5), Vector3(-hw + 1, H + 1.2, F - 15), Vector3(hw - 1, H + 1.2, F - 15)]:
+		var flood := OmniLight3D.new()
+		flood.light_color = Color(1.0, 0.95, 0.85)
+		flood.light_energy = 2.5
+		flood.omni_range = 12.0
+		flood.position = corner
+		root.add_child(flood)
+	info["roof_corners"] = [root.transform * Vector3(-7, H, F - 3), root.transform * Vector3(7, H, F - 3), root.transform * Vector3(-7, H, F - 14.5), root.transform * Vector3(7, H, F - 14.5)]
+	return root.transform * Vector3(0, H, F - 10.5)
+
+
+## A block of rooftops between the hospital and Kestrel Tower: you fly over
+## it. Heights vary (6-24 m) so the pilot has to climb over the tall ones.
+func _rooftops() -> void:
+	var F: float = -float(_seg["len"]) - 0.5
+	var flick := preload("res://scripts/fx/flicker.gd")
+	var x := -40.0
+	while x < 70.0:
+		var z := F - 20.0
+		while z > F - 82.0:
+			var w := rng.randf_range(10.0, 15.0)
+			var d := rng.randf_range(10.0, 15.0)
+			if rng.randf() < 0.82:
+				var h := rng.randf_range(6.0, 24.0)
+				var c := Vector3(x + w * 0.5, h * 0.5, z - d * 0.5)
+				Props.box(root, c, Vector3(w - 1.5, h, d - 1.5), _facade_mat(), true)
+				for k in rng.randi_range(0, 3): # rooftop clutter: vents, AC units, water tanks
+					Props.box(root, Vector3(c.x + rng.randf_range(-w * 0.3, w * 0.3), h + 0.6, c.z + rng.randf_range(-d * 0.3, d * 0.3)), Vector3(1.4, 1.2, 1.4), Mat.surface("rusty_metal_02", 1.0, Color(0.4, 0.4, 0.4), 0.8, 0.6), false)
+				for k in rng.randi_range(0, 4): # a few lit windows
+					_window(_win_lit, Vector3(c.x - (w - 1.5) * 0.5 - 0.05, rng.randf_range(3.0, h - 1.0), c.z + rng.randf_range(-d * 0.3, d * 0.3)))
+				if h > 19.0:
+					var beacon := OmniLight3D.new()
+					beacon.light_color = Color(1.0, 0.1, 0.05)
+					beacon.light_energy = 2.5
+					beacon.omni_range = 9.0
+					beacon.position = Vector3(c.x, h + 0.8, c.z)
+					beacon.set_script(flick)
+					beacon.set("mode", "faulty")
+					root.add_child(beacon)
+			z -= d
+		x += rng.randf_range(10.0, 15.0)
+
+
+## Kestrel Tower's district, reachable only by helicopter: the tower (pad B on
+## its roof, stairwell down), a short walled street, and the shelter at the
+## end of it. Laid out like one more street segment (frame _district_xf).
+func _landing_district() -> void:
+	var L := 42.0
+	var node := Node3D.new()
+	node.name = "Kestrel"
+	node.transform = _district_xf
+	base.add_child(node)
+	var dseg := {"node": node, "len": L, "start": float(info["length"]), "blocked": [], "occupied": [], "first": false, "last": false}
+	_begin(dseg)
+	_street(dseg)
+	# Walls closing the gaps beside the tower and the shelter.
+	for z in [0.0, -L + 0.5]:
+		for side in [-1.0, 1.0]:
+			Props.box(root, Vector3(side * 19.0, 6.0, z), Vector3(18.0, 12.0, 1.5), _facade_mat(), true)
+	_end_room()
+	# The tower faces down the street: its own frame is turned around.
+	var tnode := Node3D.new()
+	tnode.name = "KestrelTower"
+	tnode.transform = _district_xf * Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO)
+	base.add_child(tnode)
+	root = tnode
+	var pad := _stair_tower(-0.5, Color(0.55, 0.58, 0.62))
+	info["pad_b"] = pad
+	info["pad_b_spawns"] = info["roof_corners"]
+	# Landing marker: green flares, a green light and a tall beam visible from the hospital.
+	var green := Mat.emissive(Color(0.2, 1.0, 0.35), 5.0)
+	for k in 6:
+		var a := TAU * k / 6.0
+		Props.cylinder(base, pad + Vector3(cos(a) * 4.6, 0.15, sin(a) * 4.6), 0.12, 0.3, green)
+	var gl := OmniLight3D.new()
+	gl.light_color = Color(0.3, 1.0, 0.4)
+	gl.light_energy = 4.0
+	gl.omni_range = 22.0
+	gl.position = pad + Vector3.UP * 2.0
+	base.add_child(gl)
+	var beam := Props.cylinder(base, pad + Vector3.UP * 45.0, 0.35, 90.0, Mat.emissive(Color(0.25, 1.0, 0.4), 2.5))
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Continue the route through the district so "how far along" keeps counting.
+	var path: Array = info["path"]
+	var last: Vector3 = path[path.size() - 1]
+	for p in [_district_xf * Vector3(0, 0, 0), _district_xf * Vector3(0, 0, -L)]:
+		info["length"] = float(info["length"]) + last.distance_to(p)
+		path.append(p)
+		last = p
 
 
 ## Escort chapter: piles of wrecked cars across the road that stop the truck
@@ -869,12 +1129,28 @@ func _street_props(length: float) -> void:
 				"highway":
 					for k in 3:
 						Props.jersey_barrier(root, Vector3(side * (2.5 + k * 3.0), 0, bz), PI / 2.0)
-				"downtown":
+				"downtown", "hospital":
 					Props.sandbags(root, Vector3(side * 4.8, 0, bz), 7.5, 0.0)
+				"industrial":
+					Props.container(root, Vector3(side * 4.2, 0, bz), PI / 2.0 + rng.randf_range(-0.2, 0.2), [Color(0.5, 0.2, 0.1), Color(0.15, 0.3, 0.45), Color(0.35, 0.4, 0.2)][rng.randi() % 3], rng.randf() < 0.3)
 				_:
 					Props.wood_barricade(root, Vector3(side * 4.8, 0, bz), 7.5, 0.0, rng)
 			occ.append([side * 4.5, bz, 4.0])
 		bz -= rng.randf_range(40.0, 65.0)
+	if style == "hospital": # ambulances abandoned along the kerb, light bars still flashing
+		for i in int(length / 45.0) + 1:
+			var side := -1.0 if rng.randf() < 0.5 else 1.0
+			var z := rng.randf_range(-length + 8.0, -8.0)
+			var x := side * (ROAD_HALF - 1.4)
+			if _is_free(x, z, 2.6):
+				_ambulance(Vector3(x, 0, z), (0.0 if side > 0.0 else PI) + rng.randf_range(-0.15, 0.15))
+				occ.append([x, z, 2.6])
+	if chapter["rain"]: # puddles that mirror the lights (drawn as one MultiMesh)
+		for i in int(length / 6.0):
+			var x := rng.randf_range(-ROAD_HALF + 0.8, ROAD_HALF - 0.8)
+			var z := rng.randf_range(-length + 2.0, -2.0)
+			var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(rng.randf_range(0.8, 2.4), 1.0, rng.randf_range(0.6, 1.6)))
+			_puddles.append(root.transform * Transform3D(basis, Vector3(x, 0.015, z)))
 	if style != "highway":
 		for i in int(length / 35.0) + 1:
 			var side := -1.0 if rng.randf() < 0.5 else 1.0
@@ -917,7 +1193,7 @@ func _lamps(length: float) -> void:
 	var side := 1.0
 	while z > -length + 3.0:
 		var r := rng.randf()
-		var condition := "on" if r < 0.5 else ("faulty" if r < 0.72 else "off") # more dead lamps = darker streets
+		var condition := "on" if r < 0.62 else ("faulty" if r < 0.8 else "off")
 		var x := side * (half_width - (0.4 if style == "highway" else 1.0))
 		Props.street_lamp(root, Vector3(x, 0, z), side, condition)
 		_seg["occupied"].append([x, z, 0.5])
@@ -975,6 +1251,16 @@ func _flush_multimeshes() -> void:
 	var board := BoxMesh.new()
 	board.size = Vector3(0.14, 1.55, 1.15)
 	_mm(_win_board, board, Mat.surface("weathered_planks", 1.0, Color(0.6, 0.5, 0.4)))
+	var puddle := CylinderMesh.new()
+	puddle.top_radius = 0.5
+	puddle.bottom_radius = 0.5
+	puddle.height = 0.01
+	puddle.radial_segments = 16
+	var water := StandardMaterial3D.new()
+	water.albedo_color = Color(0.02, 0.022, 0.025)
+	water.roughness = 0.04 # nearly a mirror: screen-space reflections show the lamps in it
+	water.metallic_specular = 0.9
+	_mm(_puddles, puddle, water)
 	var dash := BoxMesh.new()
 	dash.size = Vector3(0.14, 0.005, 2.4)
 	_mm(_dashes, dash, Mat.flat(Color(0.55, 0.5, 0.35), 0.8))

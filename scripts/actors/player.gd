@@ -145,6 +145,12 @@ var _corpse := false
 var _was_exhausted := false
 var _since_hurt := 99.0
 var melee_cooldown := 0.0
+var barricade_kits := 0 # B builds one (see level.request_barricade)
+var piloting := false # flying the helicopter (see heli.gd)
+var _heli = null
+var pilot_yaw := 0.0
+var pilot_pitch := -0.15
+var _build_cooldown := 0.0
 var third_person := false
 var _tp_amount := 0.0 # 0 = first person, 1 = fully third person
 var _tp_shown := false
@@ -210,9 +216,9 @@ func _ready() -> void:
 
 	flashlight = SpotLight3D.new()
 	flashlight.light_color = Color(1.0, 0.94, 0.82)
-	flashlight.spot_range = 45.0
-	flashlight.spot_angle = 30.0
-	flashlight.spot_attenuation = 0.9
+	flashlight.spot_range = 50.0
+	flashlight.spot_angle = 32.0
+	flashlight.spot_attenuation = 0.65 # lower = the beam stays bright further out
 	flashlight.light_cull_mask = 0xFFFFF & ~ViewModel.LAYER
 	head.add_child(flashlight)
 
@@ -247,7 +253,7 @@ func _setup_local() -> void:
 	camera.far = 400.0
 	camera.current = not (level and level.cinematic) # a cutscene keeps its own camera
 	head.add_child(camera)
-	flashlight.light_energy = 7.0
+	flashlight.light_energy = 9.0
 	flashlight.shadow_enabled = true
 	flashlight.position = Vector3(0.25, -0.2, 0.0)
 	body.set_shadow_only(true) # you see your shadow but not your own body
@@ -255,7 +261,10 @@ func _setup_local() -> void:
 	view_model.sleeve_mat = Mat.organic(LOOKS[look_index]["jacket"], 0.4, 0.05, 0.9, 0.0, 20 + look_index)
 	camera.add_child(view_model)
 	_load_loadout()
+	barricade_kits = int(level.chapter.get("barricades", 2))
 	third_person = Game.cmd.has("shot_tp") # dev flag
+	if Game.cmd.has("autobarricade") and is_multiplayer_authority(): # dev flag: build one right away
+		get_tree().create_timer(1.5).timeout.connect(_build_barricade)
 	if Game.cmd.has("weapon"): # dev flag: start holding this weapon
 		take_weapon(String(Game.cmd["weapon"]))
 
@@ -293,11 +302,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			return # the cursor jump when the mouse is first captured; not a real flick
 		# Slower turning while zoomed in, so aiming stays precise.
 		var sens: float = 0.0022 * float(Game.settings["mouse_sensitivity"]) * (camera.fov / _base_fov())
+		if piloting: # the mouse aims the helicopter instead of your body
+			pilot_yaw -= event.relative.x * sens
+			pilot_pitch = clampf(pilot_pitch - event.relative.y * sens, -1.3, 0.6)
+			return
 		rotate_y(-event.relative.x * sens)
 		head.rotate_x(-event.relative.y * sens)
 		head.rotation.x = clampf(head.rotation.x, deg_to_rad(-88), deg_to_rad(88))
 		view_model.on_mouse_motion(event.relative)
-	elif event is InputEventMouseButton and event.pressed and not downed:
+	elif event is InputEventMouseButton and event.pressed and not downed and not piloting:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_cycle_slot(-1)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
@@ -330,7 +343,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		if downed:
 			body.pose = Humanoid.Pose.DOWNED
-		elif crouched or sliding:
+		elif crouched or sliding or piloting or _remote_pilot():
 			body.pose = Humanoid.Pose.CROUCH
 		else:
 			body.pose = Humanoid.Pose.NORMAL
@@ -339,7 +352,10 @@ func _physics_process(delta: float) -> void:
 
 
 func _remote_physics(delta: float) -> void:
-	if global_position.distance_to(net_position) > 4.0:
+	if _remote_pilot(): # sit exactly in the moving cockpit instead of lagging behind it
+		global_position = level.heli.pilot_seat()
+		rotation.y = level.heli.global_rotation.y
+	elif global_position.distance_to(net_position) > 4.0:
 		global_position = net_position
 	else:
 		global_position = global_position.lerp(net_position, minf(delta * 15.0, 1.0))
@@ -400,6 +416,10 @@ func _local_physics(delta: float) -> void:
 		move_and_slide()
 		fx_state = 0
 		_sync_out()
+		return
+
+	if piloting:
+		_pilot_physics(delta)
 		return
 
 	# Arcade-style health regeneration up to REGEN_CAP.
@@ -540,6 +560,9 @@ func _local_physics(delta: float) -> void:
 			Sfx.play_ui("ui_click", -4.0)
 		if Input.is_action_just_pressed("camera_toggle"):
 			third_person = not third_person
+		_build_cooldown -= delta
+		if Input.is_action_just_pressed("barricade") and not downed:
+			_build_barricade()
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	if can_fight and captured:
 		match String(w.get("kind", "gun")):
@@ -1212,6 +1235,8 @@ func _find_interact_target() -> void:
 			continue
 		if it.action == "board" and level.truck and level.truck.is_aboard(self):
 			continue
+		if it.action == "heli_board" and level.heli and level.heli.is_aboard(self):
+			continue
 		var to: Vector3 = it.global_position - camera.global_position
 		var d := to.length()
 		if d > it.radius:
@@ -1275,6 +1300,12 @@ func _complete_interaction() -> void:
 				refill_ammo()
 			"weapon":
 				take_weapon(t.data["weapon"])
+			"heli_board":
+				if level.heli:
+					var ids := Net.players.keys()
+					ids.sort()
+					global_position = level.heli.seat(maxi(ids.find(peer_id), 0))
+					velocity = Vector3.ZERO
 			"board":
 				if level.truck:
 					global_position = level.truck.bed_point()
@@ -1288,7 +1319,7 @@ func _complete_interaction() -> void:
 
 @rpc("any_peer", "call_local", "reliable")
 func receive_damage(amount: float) -> void:
-	if Net.sender_id() != 1 or dead or (level and level.cinematic):
+	if Net.sender_id() != 1 or dead or (level and level.cinematic) or Game.cmd.has("god"): # --god: dev flag, take no damage
 		return
 	if downed:
 		health -= amount
@@ -1379,7 +1410,7 @@ func _melee() -> void:
 		reload_left = 0.0
 		view_model.cancel_reload()
 	charge = 0.0
-	view_model.on_swing()
+	view_model.on_melee()
 	Sfx.play_ui("sword_swing", -4.0, 0.1)
 	var forward := -global_transform.basis.z
 	var hits := 0
@@ -1506,7 +1537,7 @@ func _fire_rocket(w: Dictionary) -> void:
 	a[0] = int(a[0]) - 1
 	fire_cooldown = float(w["rate"])
 	view_model.on_fire()
-	Sfx.play_ui("launcher", 0.0, 0.05)
+	Sfx.play_ui("rocket_fire", 0.0, 0.05)
 	shake = maxf(shake, 2.5)
 	head.rotation.x = clampf(head.rotation.x + 0.06, deg_to_rad(-88), deg_to_rad(88))
 	var origin := _muzzle_pos()
@@ -1514,6 +1545,115 @@ func _fire_rocket(w: Dictionary) -> void:
 	_make_noise()
 	if int(a[0]) <= 0:
 		start_reload()
+
+
+# ---------------------------------------------------------------- helicopter pilot
+
+func _remote_pilot() -> bool:
+	return not is_local and level != null and level.heli != null and level.heli.pilot_id == peer_id
+
+
+## Called by heli.gd when we become the pilot.
+func start_piloting(h) -> void:
+	piloting = true
+	_heli = h
+	pilot_yaw = h.current_yaw()
+	pilot_pitch = -0.15
+	camera.top_level = true # the helicopter places the camera directly
+	view_model.visible = false
+	crouched = false
+	sliding = false
+	interact_target = null
+	level.hud.show_center("YOU'RE FLYING\nMouse steer  W/S forward/back  A/D strafe\nSpace/C up/down  Shift boost  LMB nose gun  T camera", 5.0)
+
+
+## Called by heli.gd when we leave the seat (or the seat is taken from us).
+func stop_piloting() -> void:
+	if not piloting:
+		return
+	piloting = false
+	camera.top_level = false
+	camera.transform = Transform3D.IDENTITY
+	if _heli and is_instance_valid(_heli):
+		# Step out of the cockpit door onto whatever is below.
+		global_position = _heli.global_transform * Vector3(-2.2, 0.3, -2.4)
+		rotation.y = _heli.current_yaw()
+	head.rotation.x = 0.0
+	velocity = Vector3.ZERO
+	body.set_shadow_only(not _tp_shown)
+	_heli = null
+
+
+## Each physics frame while flying: sit in the seat, read the controls,
+## send them to the host, place the camera (cockpit or chase).
+func _pilot_physics(delta: float) -> void:
+	if _heli == null or not is_instance_valid(_heli):
+		stop_piloting()
+		return
+	velocity = Vector3.ZERO
+	move_speed = 0.0
+	global_position = _heli.pilot_seat()
+	rotation.y = _heli.current_yaw()
+	# Keep the view within ~70 degrees of the nose; the helicopter turns to follow it.
+	var hy: float = _heli.current_yaw()
+	pilot_yaw = hy + clampf(wrapf(pilot_yaw - hy, -PI, PI), -1.2, 1.2)
+	var can := _can_act() and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	var move := Vector3.ZERO
+	if can:
+		move = Vector3(Input.get_axis("move_left", "move_right"),
+			(1.0 if Input.is_action_pressed("jump") else 0.0) - (1.0 if Input.is_action_pressed("crouch") else 0.0),
+			Input.get_axis("move_back", "move_forward"))
+		if Input.is_action_just_pressed("camera_toggle"):
+			third_person = not third_person
+		if Input.is_action_just_pressed("flashlight"):
+			flashlight_on = not flashlight_on
+	body.set_shadow_only(not third_person)
+	camera.global_transform = _heli.pilot_camera(pilot_yaw, pilot_pitch, third_person)
+	camera.fov = lerpf(camera.fov, _base_fov() + (6.0 if third_person else 0.0), minf(delta * 8.0, 1.0))
+	head.rotation.x = pilot_pitch
+	# The nose gun fires at whatever is under the crosshair.
+	var from := camera.global_position
+	var to := from - camera.global_transform.basis.z * 200.0
+	var q := PhysicsRayQueryParameters3D.create(from, to, LAYER_WORLD | LAYER_ZOMBIES, [_heli.get_rid(), get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if not hit.is_empty() and from.distance_to(hit["position"]) > 6.0:
+		to = hit["position"]
+	var aim: Vector3 = (to - _heli.nose_point()).normalized()
+	_heli.pilot_input.rpc_id(1, move, pilot_yaw, aim, can and Input.is_action_pressed("sprint"), can and Input.is_action_pressed("shoot"))
+	# Flight readout: height above the ground below, speed, and where the pad is
+	# (clock direction relative to the nose: 12 = straight ahead).
+	var ground_q := PhysicsRayQueryParameters3D.create(_heli.global_position + Vector3.UP * 0.5, _heli.global_position + Vector3.DOWN * 200.0, LAYER_WORLD, [_heli.get_rid()])
+	var g := get_world_3d().direct_space_state.intersect_ray(ground_q)
+	var alt: float = 0.0 if g.is_empty() else _heli.global_position.y - (g["position"] as Vector3).y
+	var to_pad: Vector3 = _heli.pad_b - _heli.global_position
+	var rel: float = wrapf(atan2(-to_pad.x, -to_pad.z) - hy, -PI, PI)
+	var clock := int(round(-rel / TAU * 12.0 + 12.0)) % 12
+	var readout := "ALT %d m   SPEED %d km/h   KESTREL PAD %d m at %d o'clock" % [int(alt), int(_heli.speed() * 3.6), int(Vector2(to_pad.x, to_pad.z).length()), 12 if clock == 0 else clock]
+	if _heli.grounded:
+		interact_prompt = readout + "\nPress E: leave the pilot seat   ·   T: cockpit / chase camera"
+		if can and Input.is_action_just_pressed("interact"):
+			_heli.request_leave.rpc_id(1)
+	else:
+		interact_prompt = readout
+	flashlight.visible = flashlight_on
+	_sync_out()
+
+
+## B: build a barricade 2 m in front of you, facing the way you look.
+func _build_barricade() -> void:
+	if _build_cooldown > 0.0:
+		return
+	if barricade_kits <= 0:
+		level.hud.show_center("No barricade kits left", 1.0)
+		return
+	if not is_on_floor():
+		return
+	_build_cooldown = 0.6
+	barricade_kits -= 1
+	var forward := -global_transform.basis.z
+	forward.y = 0.0
+	level.request_barricade.rpc_id(1, global_position + forward.normalized() * 2.0, rotation.y)
+	view_model.on_shove()
 
 
 ## Where the visible gun's muzzle is (first- or third-person model).
