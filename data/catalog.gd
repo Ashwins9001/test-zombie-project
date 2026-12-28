@@ -64,7 +64,7 @@ const WEAPONS := {
 	},
 	"sniper": {
 		"name": "Longwatch Rail Rifle", "slot": 0, "kind": "gun", "model": "sniper", "sound": "shot_sniper",
-		"damage": 160.0, "rate": 0.45, "auto": false, "mag": 10, "reserve": 120, "reload": 3.0,
+		"damage": 190.0, "rate": 1.15, "auto": false, "mag": 10, "bolt_action": true, "reserve": 120, "reload": 3.0,
 		"spread": 0.002, "move_spread": 0.04, "pellets": 1, "range": 220.0, "recoil": 0.035, "pierce": 5,
 		"ads_fov": 20.0, "scope": true, "hip_penalty": 3.0,
 	},

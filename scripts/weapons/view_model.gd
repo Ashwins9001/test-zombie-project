@@ -391,6 +391,12 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 		if k > float(cut[1][0]) and k < float(cut[3][0]) + 0.05:
 			_trail_pts.append([transform * (gun.transform * Vector3(0, 0.03, -1.1)), transform * (gun.transform * Vector3(0, 0.03, -0.35)), 0.0])
 
+	# Bolt-action: the rifle rolls over to the right so you see the bolt worked.
+	if weapon_id == "sniper" and _cycle >= 0.0:
+		var bc := _bump(clampf((_cycle - 0.18) / 0.8, 0.0, 1.0), 0.0, 1.0)
+		position += Vector3(-0.04, -0.03, 0.04) * bc
+		rotation += Vector3(0.12, 0.1, 0.45) * bc
+
 	# Melee: the gun is shoved down and right, out of the knife's way.
 	if not _reload_keys.is_empty():
 		position += Vector3(-0.08, 0.0, 0.03) * reload
@@ -1070,7 +1076,12 @@ func _animate_parts(delta: float, off: Dictionary) -> void:
 	var c := -1.0
 	if _cycle >= 0.0:
 		_cycle += delta
-		c = _cycle / 0.6
+		if weapon_id == "sniper":
+			c = clampf((_cycle - 0.22) / 0.7, 0.0, 1.0) # recoil settles in the scope first
+			if _cycle > 0.92:
+				c = 1.0
+		else:
+			c = _cycle / 0.6
 		if c >= 1.0:
 			_cycle = -1.0
 			c = -1.0

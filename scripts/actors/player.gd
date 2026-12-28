@@ -128,6 +128,7 @@ var damage_flash := 0.0
 var scare_flash := 0.0
 var aiming := false
 var scoped := false
+var bolt_t := 0.0 # bolt-action cycle time left after a shot
 var scope_kind := 0 # 0 sniper scope, 1 ACOG
 var _regen_wait := 0.0
 var _slide_t := 0.0
@@ -549,8 +550,13 @@ func _local_physics(delta: float) -> void:
 
 	# --- weapons
 	var can_fight := can_act and heal_progress <= 0.0
-	var wants_aim := can_fight and Input.is_action_pressed("aim") and not sliding and not downed
-	aiming = wants_aim and float(w.get("ads_fov", 0.0)) > 0.0 and reload_left <= 0.0
+	var wants_aim := can_fight and (Input.is_action_pressed("aim") or Game.cmd.has("dev_aim")) and not sliding and not downed
+	# Bolt-action: after the shot you come off the scope to work the bolt,
+	# then (still holding aim) go straight back in.
+	if bolt_t > 0.0:
+		bolt_t -= delta
+	var bolting := bolt_t > 0.0 and bolt_t < 0.95
+	aiming = wants_aim and float(w.get("ads_fov", 0.0)) > 0.0 and reload_left <= 0.0 and not bolting
 	if reload_left > 0.0:
 		reload_left -= delta
 		if reload_left <= 0.0:
@@ -844,7 +850,13 @@ func _fire() -> void:
 	fire_cooldown = w["rate"]
 	_sprint_block = 0.3
 	view_model.on_fire()
-	Sfx.play_ui(w["sound"], 1.0, 0.04)
+	Sfx.play_ui(w["sound"], 1.0 if not w.get("bolt_action", false) else 5.0, 0.04)
+	if w.get("bolt_action", false):
+		bolt_t = 1.12
+		shake = maxf(shake, 1.6)
+		if a[0] > 0:
+			for st in [[0.32, "bolt_up", -4.0], [0.44, "slide_back", -3.0], [0.66, "slide_fwd", -3.0], [0.78, "bolt_up", -6.0]]:
+				get_tree().create_timer(st[0]).timeout.connect(Sfx.play_ui.bind(st[1], st[2], 0.04))
 	if weapon_id == "shotgun":
 		get_tree().create_timer(0.35).timeout.connect(func(): Sfx.play_ui("pump", -8.0))
 	var ads: float = view_model.ads_amount()
