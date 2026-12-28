@@ -67,6 +67,8 @@ func _physics_process(delta: float) -> void:
 	var players: int = level.alive_player_count()
 	if players == 0:
 		return
+	if level.all_players_safe():
+		return # everyone is on a helipad roof: nothing spawns until they leave it
 	var alive := _alive_count()
 
 	# Horde members spawn a few per tick until the queue is empty.

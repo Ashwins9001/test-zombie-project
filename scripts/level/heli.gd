@@ -7,10 +7,11 @@ extends AnimatableBody3D
 ##      cockpit door) makes you the pilot; "Climb aboard" (E at the cabin)
 ##      puts you in the back. It can only lift off once every living survivor
 ##      is aboard.
-##   2. The pilot flies to pad B, on the roof of Kestrel Tower (green flares),
-##      and lands. The streets fill with the horde on the way.
-##   3. Landing on pad B: everyone gets out and fights down Kestrel Tower's
-##      stairwell to the shelter at the bottom (the normal chapter ending).
+##   2. The pilot flies to pad B, on the roof of Kestrel Tower (green flares,
+##      plus an on-screen waymarker), and lands. The streets fill with the
+##      horde on the way. Both roofs are safe zones (no enemy targets you there).
+##   3. Landing on pad B: everyone gets out, opens the stairwell door and works
+##      down past the infected loitering in the stairwell to the shelter.
 ##
 ## Controls (pilot), arcade-style like Halo vehicles:
 ##   mouse = where you look; the helicopter turns to follow your view
@@ -25,9 +26,9 @@ extends AnimatableBody3D
 ## physics carries everyone standing in the cabin along with it.
 ##
 ## Flight model (host, each physics frame):
-##   desired velocity  v* = R(yaw) * (strafe*9, climb*7, -forward*speed)
-##   actual velocity   v  = lerp(v, v*, 1 - e^(-1.6 dt))     floaty, frame-rate independent
-##   heading           yaw -> lerp_angle(yaw, view_yaw, 1 - e^(-2.5 dt))
+##   desired velocity  v* = R(yaw) * (strafe*6, climb*5, -forward*speed)   speed 10 m/s, 17 boosted
+##   actual velocity   v  = lerp(v, v*, 1 - e^(-1.3 dt))     floaty, frame-rate independent
+##   heading           yaw -> lerp_angle(yaw, view_yaw, 1 - e^(-1.6 dt))
 ##   tilt              nose dips with forward speed, banks with sideways speed
 ##   collision         test_move() the step; on contact slide along the surface
 ##                     (remove the velocity component into the surface normal)
@@ -43,10 +44,13 @@ enum State { PARKED, FLYING, ARRIVED }
 const LAYER_WORLD := 1
 const LAYER_ZOMBIES := 4
 const FLOOR_Y := 0.9 # cabin floor height above the skids
-const SPEED := 15.0
-const BOOST_SPEED := 26.0
-const STRAFE_SPEED := 9.0
-const CLIMB_SPEED := 7.0
+const SPEED := 10.0 # m/s (36 km/h): slow enough to look around and line up the landing
+const BOOST_SPEED := 17.0
+const STRAFE_SPEED := 6.0
+const CLIMB_SPEED := 5.0
+const TURN_RATE := 1.6 # how quickly the nose follows your view (1/s)
+const ACCEL := 1.3 # how quickly velocity follows the stick (1/s)
+const EYE := Vector3(-0.45, FLOOR_Y + 1.32, -3.0) # pilot's eye: forward, right behind the glass
 const MAX_ALT := 55.0
 const GUN_RATE := 0.085
 const GUN_DAMAGE := 38.0
@@ -82,6 +86,8 @@ var _side_walls: Array = []
 var _pilot_it: Node3D
 var _board_it: Node3D
 var _prev_pilot := 0
+var _glass: Array = [] # canopy panes: hidden in the pilot's own cockpit view (no haze or glare)
+var _cockpit_view := false
 
 
 func setup(lvl, pad_pos: Vector3, yaw: float, pad_b_pos: Vector3) -> void:
@@ -128,17 +134,30 @@ func current_yaw() -> float:
 ## Current speed in m/s (host simulates it; everyone else estimates it from movement).
 var _last_pos := Vector3.ZERO
 var _speed := 0.0
+var est_vel := Vector3.ZERO # velocity estimated from movement (works on every peer)
 func speed() -> float:
 	return _speed
+
+
+## The local pilot is looking from the cockpit: hide the canopy panes (from
+## inside they only add haze and reflections - the frame still reads as a
+## cockpit), and swap the interior light to a dim one that doesn't wash out
+## the view.
+func set_cockpit_view(on: bool) -> void:
+	if on == _cockpit_view:
+		return
+	_cockpit_view = on
+	for g in _glass:
+		g.visible = not on
 
 
 ## Camera for the pilot: cockpit eye, or a chase camera behind and above.
 func pilot_camera(view_yaw: float, view_pitch: float, chase: bool) -> Transform3D:
 	var look := Basis(Vector3.UP, view_yaw) * Basis(Vector3.RIGHT, view_pitch)
 	if not chase:
-		var eye := global_transform * Vector3(-0.45, FLOOR_Y + 1.25, -2.75)
+		var eye := global_transform * EYE
 		# Lean with the helicopter's roll a little so you feel the bank.
-		return Transform3D(look * Basis(Vector3.BACK, _tilt.y * 0.6), eye)
+		return Transform3D(look * Basis(Vector3.BACK, _tilt.y * 0.35), eye)
 	var center := global_position + Vector3.UP * 2.0
 	var want: Vector3 = center + Basis(Vector3.UP, view_yaw) * Basis(Vector3.RIGHT, clampf(view_pitch * 0.7 - 0.18, -1.2, 0.6)) * Vector3(0, 0, 12.5)
 	# Pull the camera in if a building is in the way.
@@ -176,37 +195,44 @@ func _build() -> void:
 	clear.roughness = 0.05
 	clear.metallic_specular = 0.8
 	clear.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Built for the view out (like a gunship's bubble canopy): thin frame,
+	# glass down past your knees, a low dash. From the pilot's eye (EYE)
+	# nothing solid sits in the band from ~55 degrees below the horizon to ~55
+	# above, so you can see the ground you're landing on.
 	_vis(Vector3(0, FLOOR_Y - 0.4, -2.8), Vector3(2.0, 0.6, 1.9), hull) # cockpit floor
 	for x in [-1.0, 1.0]:
-		_vis(Vector3(x, FLOOR_Y + 0.15, -2.8), Vector3(0.06, 0.5, 1.9), hull) # low side walls
-		_vis(Vector3(x * 0.98, FLOOR_Y + 1.15, -2.85), Vector3(0.03, 1.5, 1.7), clear).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var pillar := _vis(Vector3(x * 0.92, FLOOR_Y + 1.15, -3.55), Vector3(0.07, 1.4, 0.07), frame) # A-pillars
-		pillar.rotation.x = -0.35
-		_vis(Vector3(x * 0.98, FLOOR_Y + 1.92, -2.85), Vector3(0.06, 0.06, 1.7), frame) # roof rails
-	_vis(Vector3(0, FLOOR_Y + 2.0, -2.6), Vector3(2.0, 0.08, 1.5), hull) # cockpit roof
-	var canopy := _vis(Vector3(0, FLOOR_Y + 1.15, -3.62), Vector3(1.9, 1.45, 0.03), clear)
-	canopy.rotation.x = -0.35
-	canopy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var center_strut := _vis(Vector3(0, FLOOR_Y + 1.15, -3.6), Vector3(0.05, 1.4, 0.05), frame)
-	center_strut.rotation.x = -0.35
-	_vis(Vector3(0, FLOOR_Y + 1.85, -3.35), Vector3(1.9, 0.07, 0.07), frame) # top of the windscreen
-	_vis(Vector3(0, FLOOR_Y - 0.05, -3.75), Vector3(1.8, 0.5, 0.4), hull) # chin
-	# Dash: kept low so the view out is open.
-	var panel := _vis(Vector3(0, FLOOR_Y + 0.38, -3.3), Vector3(1.75, 0.3, 0.32), Mat.flat(Color(0.16, 0.17, 0.18), 0.6, 0.3))
-	panel.rotation.x = 0.6
-	var screen := Mat.emissive(Color(0.35, 0.85, 1.0), 1.1)
-	var amber := Mat.emissive(Color(1.0, 0.65, 0.25), 1.0)
+		_vis(Vector3(x, FLOOR_Y - 0.02, -2.8), Vector3(0.06, 0.16, 1.9), hull) # low sills
+		_glass.append(_vis(Vector3(x * 0.98, FLOOR_Y + 0.95, -2.85), Vector3(0.03, 1.8, 1.7), clear)) # side windows
+		var pillar := _vis(Vector3(x * 0.92, FLOOR_Y + 1.0, -3.6), Vector3(0.045, 1.7, 0.045), frame) # A-pillars
+		pillar.rotation.x = 0.35 # raked back like the windscreen
+		_vis(Vector3(x * 0.98, FLOOR_Y + 1.92, -2.85), Vector3(0.04, 0.04, 1.7), frame) # roof rails
+	_vis(Vector3(0, FLOOR_Y + 2.0, -2.45), Vector3(2.0, 0.08, 1.2), hull) # cockpit roof (behind your head)
+	var canopy := _vis(Vector3(0, FLOOR_Y + 1.0, -3.66), Vector3(1.9, 1.75, 0.03), clear)
+	canopy.rotation.x = 0.35 # top leans back towards you, bottom runs out over the nose
+	_glass.append(canopy)
+	var chin_glass := _vis(Vector3(0, FLOOR_Y - 0.12, -3.98), Vector3(1.7, 0.45, 0.03), clear) # chin bubble
+	chin_glass.rotation.x = 0.9
+	_glass.append(chin_glass)
+	for g in _glass:
+		g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_vis(Vector3(0, FLOOR_Y + 1.88, -3.3), Vector3(1.9, 0.05, 0.05), frame) # top of the windscreen
+	_vis(Vector3(0, FLOOR_Y - 0.4, -3.85), Vector3(1.6, 0.25, 0.35), hull) # nose under the chin glass
+	# Dash: a thin, low shelf with the instruments; nothing above knee height.
+	var panel := _vis(Vector3(0, FLOOR_Y + 0.18, -3.42), Vector3(1.75, 0.16, 0.26), Mat.flat(Color(0.16, 0.17, 0.18), 0.6, 0.3))
+	panel.rotation.x = 0.55
+	var screen := Mat.emissive(Color(0.35, 0.85, 1.0), 0.8)
+	var amber := Mat.emissive(Color(1.0, 0.65, 0.25), 0.8)
 	for x in [-0.45, 0.45]: # two flight screens, one per seat
-		var mfd := _vis(Vector3(x, FLOOR_Y + 0.5, -3.22), Vector3(0.34, 0.22, 0.02), screen)
-		mfd.rotation.x = 0.6
+		var mfd := _vis(Vector3(x, FLOOR_Y + 0.25, -3.36), Vector3(0.3, 0.17, 0.02), screen)
+		mfd.rotation.x = 0.55
 	for i in 4: # small warning lamps
-		var lamp := _vis(Vector3(-0.15 + i * 0.1, FLOOR_Y + 0.47, -3.25), Vector3(0.05, 0.04, 0.02), amber)
-		lamp.rotation.x = 0.6
-	var cockpit_light := OmniLight3D.new()
+		var lamp := _vis(Vector3(-0.15 + i * 0.1, FLOOR_Y + 0.24, -3.38), Vector3(0.05, 0.035, 0.02), amber)
+		lamp.rotation.x = 0.55
+	var cockpit_light := OmniLight3D.new() # soft fill from behind the seats: lights the frame, not the glass
 	cockpit_light.light_color = Color(0.75, 0.9, 1.0)
-	cockpit_light.light_energy = 0.7
-	cockpit_light.omni_range = 2.4
-	cockpit_light.position = Vector3(0, FLOOR_Y + 1.7, -2.7)
+	cockpit_light.light_energy = 0.35
+	cockpit_light.omni_range = 2.2
+	cockpit_light.position = Vector3(0, FLOOR_Y + 1.6, -2.1)
 	add_child(cockpit_light)
 	_vis(Vector3(-0.45, FLOOR_Y + 0.1, -2.95), Vector3(0.05, 0.6, 0.05), dark) # control stick
 	for x in [-0.45, 0.45]: # seats
@@ -266,9 +292,9 @@ func _build() -> void:
 		nav.position = Vector3(side[0], FLOOR_Y + 0.5, -3.2)
 		add_child(nav)
 	var search := SpotLight3D.new()
-	search.light_energy = 10.0
-	search.spot_range = 70.0
-	search.spot_angle = 20.0
+	search.light_energy = 14.0
+	search.spot_range = 80.0
+	search.spot_angle = 26.0
 	search.position = Vector3(0, FLOOR_Y - 0.7, -3.4)
 	search.rotation = Vector3(-0.9, 0, 0)
 	add_child(search)
@@ -371,7 +397,8 @@ func _physics_process(delta: float) -> void:
 		_prev_pilot = pilot_id
 		_pilot_changed(old, pilot_id)
 	_gun_fx(delta)
-	_speed = lerpf(_speed, global_position.distance_to(_last_pos) / maxf(delta, 0.001), 0.2)
+	est_vel = est_vel.lerp((global_position - _last_pos) / maxf(delta, 0.001), 0.2)
+	_speed = est_vel.length()
 	_last_pos = global_position
 
 
@@ -410,13 +437,13 @@ func _simulate(delta: float) -> void:
 			level.tell_player(pilot_id, "Wait - everyone still alive has to be aboard before you lift off.")
 	if state == State.PARKED:
 		move = Vector3.ZERO
-	_yaw = lerp_angle(_yaw, view_yaw, 1.0 - exp(-2.5 * delta))
+	_yaw = lerp_angle(_yaw, view_yaw, 1.0 - exp(-TURN_RATE * delta))
 	var yaw_basis := Basis(Vector3.UP, _yaw)
 	var speed := BOOST_SPEED if boost else SPEED
 	var desired := yaw_basis * Vector3(move.x * STRAFE_SPEED, 0.0, -move.z * speed) + Vector3.UP * move.y * CLIMB_SPEED
 	if pilot_id == 0:
 		desired = Vector3.ZERO # nobody at the stick: hover in place
-	_vel = _vel.lerp(desired, 1.0 - exp(-1.6 * delta))
+	_vel = _vel.lerp(desired, 1.0 - exp(-ACCEL * delta))
 	# Move, sliding along anything we bump into.
 	var motion := _vel * delta
 	var col := KinematicCollision3D.new()

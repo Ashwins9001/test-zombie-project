@@ -10,6 +10,8 @@ const Catalog = preload("res://data/catalog.gd")
 const UI = preload("res://scripts/ui/ui_theme.gd")
 const Crosshair = preload("res://scripts/ui/crosshair.gd")
 const SettingsPanel = preload("res://scripts/ui/settings_panel.gd")
+const HeliHud = preload("res://scripts/ui/heli_hud.gd")
+const Waymarker = preload("res://scripts/ui/waymarker.gd")
 
 var level = null
 
@@ -98,6 +100,12 @@ void fragment() {
 	var main_root := root
 	root = hud_root # build the rest of the HUD inside hud_root
 
+	var marker := Waymarker.new()
+	marker.level = level
+	root.add_child(marker)
+	var heli_hud := HeliHud.new()
+	heli_hud.level = level
+	root.add_child(heli_hud)
 	crosshair = Crosshair.new()
 	root.add_child(crosshair)
 
@@ -404,7 +412,7 @@ func _update_local(p, delta: float) -> void:
 	items_label.text = "   ".join(parts)
 
 	var ads: float = p.view_model.ads_amount() if p.view_model else 0.0
-	crosshair.visible = not p.dead and not menu.visible and ads < 0.5
+	crosshair.visible = not p.dead and not menu.visible and ads < 0.5 and not p.piloting # pilots get the helmet display's reticle
 	crosshair.spread = clampf(p.move_speed / 6.0, 0.0, 1.0) * (1.0 - ads)
 	prompt_label.text = p.interact_prompt if not p.dead else ""
 	var frac: float = p.interact_fraction()

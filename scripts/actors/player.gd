@@ -150,6 +150,8 @@ var piloting := false # flying the helicopter (see heli.gd)
 var _heli = null
 var pilot_yaw := 0.0
 var pilot_pitch := -0.15
+var pilot_aim_point := Vector3.ZERO # where the nose gun's rounds land (drawn by heli_hud.gd)
+var pilot_alt := 0.0 # height above whatever is below the helicopter
 var _build_cooldown := 0.0
 var third_person := false
 var _tp_amount := 0.0 # 0 = first person, 1 = fully third person
@@ -1564,7 +1566,7 @@ func start_piloting(h) -> void:
 	crouched = false
 	sliding = false
 	interact_target = null
-	level.hud.show_center("YOU'RE FLYING\nMouse steer  W/S forward/back  A/D strafe\nSpace/C up/down  Shift boost  LMB nose gun  T camera", 5.0)
+	level.hud.show_center("YOU'RE FLYING - follow the green marker\nMouse steer  W/S forward/back  A/D strafe\nSpace/C up/down  Shift boost  LMB nose gun  T camera", 5.0)
 
 
 ## Called by heli.gd when we leave the seat (or the seat is taken from us).
@@ -1575,8 +1577,18 @@ func stop_piloting() -> void:
 	camera.top_level = false
 	camera.transform = Transform3D.IDENTITY
 	if _heli and is_instance_valid(_heli):
-		# Step out of the cockpit door onto whatever is below.
-		global_position = _heli.global_transform * Vector3(-2.2, 0.3, -2.4)
+		_heli.set_cockpit_view(false)
+		# Step out of the cockpit door - onto solid roof at the helicopter's
+		# level, not into a stairwell opening: try each side, then the back.
+		var out: Vector3 = _heli.global_transform * Vector3(-2.2, 0.3, -2.4)
+		for off in [Vector3(-2.2, 0.3, -2.4), Vector3(2.2, 0.3, -2.4), Vector3(-2.4, 0.3, 0.6), Vector3(2.4, 0.3, 0.6), Vector3(0, 0.3, 3.0)]:
+			var spot: Vector3 = _heli.global_transform * off
+			var q := PhysicsRayQueryParameters3D.create(spot + Vector3.UP * 1.0, spot + Vector3.DOWN * 1.5, LAYER_WORLD, [_heli.get_rid()])
+			var g := get_world_3d().direct_space_state.intersect_ray(q)
+			if not g.is_empty() and absf((g["position"] as Vector3).y - _heli.global_position.y) < 0.4 and (g["normal"] as Vector3).y > 0.9:
+				out = (g["position"] as Vector3) + Vector3.UP * 0.1
+				break
+		global_position = out
 		rotation.y = _heli.current_yaw()
 	head.rotation.x = 0.0
 	velocity = Vector3.ZERO
@@ -1608,8 +1620,9 @@ func _pilot_physics(delta: float) -> void:
 		if Input.is_action_just_pressed("flashlight"):
 			flashlight_on = not flashlight_on
 	body.set_shadow_only(not third_person)
+	_heli.set_cockpit_view(not third_person)
 	camera.global_transform = _heli.pilot_camera(pilot_yaw, pilot_pitch, third_person)
-	camera.fov = lerpf(camera.fov, _base_fov() + (6.0 if third_person else 0.0), minf(delta * 8.0, 1.0))
+	camera.fov = lerpf(camera.fov, _base_fov() + 6.0, minf(delta * 8.0, 1.0)) # a little wider in the air
 	head.rotation.x = pilot_pitch
 	# The nose gun fires at whatever is under the crosshair.
 	var from := camera.global_position
@@ -1619,22 +1632,19 @@ func _pilot_physics(delta: float) -> void:
 	if not hit.is_empty() and from.distance_to(hit["position"]) > 6.0:
 		to = hit["position"]
 	var aim: Vector3 = (to - _heli.nose_point()).normalized()
+	pilot_aim_point = to
 	_heli.pilot_input.rpc_id(1, move, pilot_yaw, aim, can and Input.is_action_pressed("sprint"), can and Input.is_action_pressed("shoot"))
-	# Flight readout: height above the ground below, speed, and where the pad is
-	# (clock direction relative to the nose: 12 = straight ahead).
+	# Height above whatever is below us (for the helmet display).
 	var ground_q := PhysicsRayQueryParameters3D.create(_heli.global_position + Vector3.UP * 0.5, _heli.global_position + Vector3.DOWN * 200.0, LAYER_WORLD, [_heli.get_rid()])
 	var g := get_world_3d().direct_space_state.intersect_ray(ground_q)
-	var alt: float = 0.0 if g.is_empty() else _heli.global_position.y - (g["position"] as Vector3).y
-	var to_pad: Vector3 = _heli.pad_b - _heli.global_position
-	var rel: float = wrapf(atan2(-to_pad.x, -to_pad.z) - hy, -PI, PI)
-	var clock := int(round(-rel / TAU * 12.0 + 12.0)) % 12
-	var readout := "ALT %d m   SPEED %d km/h   KESTREL PAD %d m at %d o'clock" % [int(alt), int(_heli.speed() * 3.6), int(Vector2(to_pad.x, to_pad.z).length()), 12 if clock == 0 else clock]
+	pilot_alt = 0.0 if g.is_empty() else _heli.global_position.y - (g["position"] as Vector3).y
+	# (Speed, altitude, heading and the pad's direction are on the helmet display, heli_hud.gd.)
 	if _heli.grounded:
-		interact_prompt = readout + "\nPress E: leave the pilot seat   ·   T: cockpit / chase camera"
+		interact_prompt = "Press E: leave the pilot seat   ·   T: cockpit / chase camera"
 		if can and Input.is_action_just_pressed("interact"):
 			_heli.request_leave.rpc_id(1)
 	else:
-		interact_prompt = readout
+		interact_prompt = ""
 	flashlight.visible = flashlight_on
 	_sync_out()
 
@@ -1680,7 +1690,8 @@ func _update_third_person(delta: float, w: Dictionary, ads: float) -> void:
 	# Scoped weapons always aim in first person.
 	var want_tp := third_person and not dead and not (bool(w.get("scope", false)) and aiming)
 	_tp_amount = move_toward(_tp_amount, 1.0 if want_tp else 0.0, delta * 5.0)
-	var shown := _tp_amount > 0.5
+	# In a cutscene the camera is elsewhere: show your whole body (it's in shot).
+	var shown: bool = _tp_amount > 0.5 or (level != null and level.cinematic)
 	if shown != _tp_shown:
 		_tp_shown = shown
 		body.set_shadow_only(not shown)

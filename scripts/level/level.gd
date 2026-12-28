@@ -104,6 +104,9 @@ var _holdout_wave_t := 0.0
 var _lightning_t := 12.0
 var _flash := 0.0
 var _moon_energy := 0.3
+var stair_door_open := false # Kestrel Tower: the door between the roof and the stairwell
+var _lurkers: Array = [] # Kestrel Tower: infected loitering behind that door
+var _lurk_t := 0.0
 
 
 func _ready() -> void:
@@ -385,7 +388,27 @@ func _bake_navigation() -> void:
 	nav_region.navigation_mesh = nm
 	if not nav_region.bake_finished.is_connected(_on_nav_baked):
 		nav_region.bake_finished.connect(_on_nav_baked)
+	# The helicopter moves: keep it out of the baked navmesh. (Parked on a
+	# roof, it otherwise turns into part of the "level" and can cut the
+	# stairwell under it out of the mesh.) The geometry is gathered during
+	# this call, so its layer can be restored right after.
+	# The Kestrel stairwell door is left out too: the navmesh always has the
+	# doorway, and the closed door just blocks bodies physically. Opening it
+	# then needs no rebake.
+	var movers: Array = []
+	if heli:
+		movers.append(heli)
+	if info.get("stair_door") != null:
+		movers.append(info["stair_door"])
+	var layers: Array = []
+	for m in movers:
+		layers.append(m.collision_layer)
+		m.collision_layer = 0
 	nav_region.bake_navigation_mesh(true)
+	for i in movers.size():
+		if movers[i] == info.get("stair_door") and stair_door_open:
+			continue # opened meanwhile: stays off
+		movers[i].collision_layer = layers[i]
 
 
 ## --debug: check that the stairwells connect (roof -> street) in the navmesh.
@@ -400,7 +423,7 @@ func _debug_nav_check() -> void:
 	for c in checks:
 		var pts := NavigationServer3D.map_get_path(map, c[1], c[2], true)
 		var end_gap := INF if pts.is_empty() else (pts[pts.size() - 1] as Vector3).distance_to(NavigationServer3D.map_get_closest_point(map, c[2]))
-		print("[Debug] nav %s: %d points, ends %.1f m from target" % [c[0], pts.size(), end_gap])
+		print("[Debug] nav %s: %d points, ends %.1f m from target  (from snaps %.1f m, to snaps %.1f m)" % [c[0], pts.size(), end_gap, (c[1] as Vector3).distance_to(NavigationServer3D.map_get_closest_point(map, c[1])), (c[2] as Vector3).distance_to(NavigationServer3D.map_get_closest_point(map, c[2]))])
 
 
 func _on_nav_baked() -> void:
@@ -486,6 +509,55 @@ func _play_ending() -> void:
 			_complete())
 
 
+## The chapter's closing scene in the shelter, after the beacon is lit: the
+## camera drifts through the safe room over the squad while the radio (and
+## whatever the survivors find in there) tells the next part of the story.
+## Lines come from the chapter's "outro". The host ends the chapter when it's
+## over; every peer plays the same length, so they finish together.
+@rpc("authority", "call_local", "reliable")
+func _play_outro() -> void:
+	var lines: Array = chapter.get("outro", [])
+	var headless := DisplayServer.get_name() == "headless" and not Game.cmd.has("forcecutscene") # --forcecutscene: run it headless too (tests)
+	var skip: bool = lines.is_empty() or Game.cmd.has("skipcutscene") or headless
+	print("[Level] chapter outro (%d lines%s)" % [lines.size(), ", skipped" if skip else ""])
+	if skip or info.get("beacon", {}).is_empty():
+		if multiplayer.is_server():
+			_complete()
+		return
+	var beacon: Vector3 = info["beacon"]["node"].global_position
+	var zone: AABB = info["end_zone"]
+	var c := zone.get_center()
+	var into := Vector3(c.x - beacon.x, 0.0, c.z - beacon.z).normalized() # from the beacon towards the door
+	var side := Vector3(-into.z, 0, into.x)
+	var squad := c + into * 0.5
+	var n := 0
+	var sum := Vector3.ZERO
+	for p in get_players():
+		if not p.dead:
+			sum += p.global_position
+			n += 1
+	if n > 0:
+		squad = sum / n
+	var total := maxf(12.0, 5.0 * lines.size())
+	var shots := [
+		{"from": beacon + into * 0.6 + side * 1.8 + Vector3.UP * 2.5, "to": beacon + into * 1.2 - side * 1.2 + Vector3.UP * 2.2,
+			"look": squad + Vector3.UP * 1.2, "look_to": squad + Vector3.UP * 1.0, "time": total * 0.4},
+		{"from": squad + into * 2.6 - side * 1.4 + Vector3.UP * 1.5, "to": squad + into * 2.0 + side * 1.0 + Vector3.UP * 1.6,
+			"look": beacon + Vector3.UP * 1.3, "look_to": squad + Vector3.UP * 1.3, "time": total * 0.35},
+		{"from": squad + Vector3.UP * 3.2 + side * 0.3, "to": squad + Vector3.UP * 3.8 - into * 1.0,
+			"look": squad, "look_to": beacon + Vector3.UP * 0.5, "time": total * 0.25},
+	]
+	# Keep every camera position inside the room (rooms are turned in 90°
+	# steps, so the zone's box fits the room snugly).
+	for shot in shots:
+		for k in ["from", "to"]:
+			var v: Vector3 = shot[k]
+			shot[k] = Vector3(clampf(v.x, zone.position.x + 0.3, zone.end.x - 0.3), v.y, clampf(v.z, zone.position.z + 0.3, zone.end.z - 0.3))
+	cutscene.play(shots, lines, "", "", func():
+		if multiplayer.is_server():
+			_complete())
+
+
 # ---------------------------------------------------------------- spawning
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -535,6 +607,12 @@ func _try_spawn_players(force: bool = false) -> void:
 		get_tree().create_timer(2.0).timeout.connect(func(): request_interact("Door"))
 	if Game.cmd.has("testhorde"): # dev/test flag: send a horde right away
 		get_tree().create_timer(6.0).timeout.connect(func(): director.start_horde(15))
+	if Game.cmd.has("autoshelter"): # dev/test flag: jump everyone into the shelter and light the beacon (tests the outro)
+		get_tree().create_timer(5.0).timeout.connect(func():
+			var ez: AABB = info["end_zone"]
+			for p in get_players():
+				p.global_position = ez.get_center() + Vector3(randf_range(-0.8, 0.8), -ez.size.y * 0.5 + 1.2, randf_range(-0.8, 0.8))
+			get_tree().create_timer(1.0).timeout.connect(func(): request_interact("Beacon")))
 
 
 func _spawn_player(data: Dictionary) -> Node:
@@ -610,6 +688,40 @@ func nearest_player(pos: Vector3):
 	var best_d := INF
 	for p in get_players():
 		if p.dead:
+			continue
+		var d := pos.distance_squared_to(p.global_position)
+		if d < best_d:
+			best_d = d
+			best = p
+	return best
+
+
+## Safe zones (helipad roofs): enemies never pick a target standing in one,
+## the director doesn't spawn while every survivor is in one, and wandering
+## infected turn back at their edge. So the launch pad is a calm place to
+## board, and you arrive on Kestrel Tower without a welcoming party.
+func is_safe(pos: Vector3) -> bool:
+	for z in info.get("safe_zones", []):
+		if (z as AABB).has_point(pos):
+			return true
+	return false
+
+
+func all_players_safe() -> bool:
+	if info.get("safe_zones", []).is_empty():
+		return false
+	for p in get_players():
+		if not p.dead and not is_safe(p.global_position):
+			return false
+	return true
+
+
+## The nearest survivor an enemy may go after (not one in a safe zone).
+func nearest_target(pos: Vector3):
+	var best = null
+	var best_d := INF
+	for p in get_players():
+		if p.dead or is_safe(p.global_position):
 			continue
 		var d := pos.distance_squared_to(p.global_position)
 		if d < best_d:
@@ -723,6 +835,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_tick_molotovs(delta)
 	_tick_holdout(delta)
+	_tick_lurkers(delta)
 	_truck_nag_t -= delta
 	if not cinematic:
 		_tick_events(delta)
@@ -795,6 +908,7 @@ func _complete() -> void:
 	if _finished:
 		return
 	_finished = true
+	print("[Level] chapter complete")
 	var alive_ids := []
 	for p in get_players():
 		if not p.dead:
@@ -1027,6 +1141,43 @@ func all_alive_aboard_heli() -> bool:
 	return true
 
 
+## Where the on-screen waymarker points for the local player right now:
+## {"pos": Vector3, "label": String, "color": Color}, or {} for none.
+## Helicopter chapter: stairwell -> helicopter -> Kestrel pad -> stairwell door
+## -> shelter. Every chapter: the shelter beacon once you're close to it.
+func waypoint() -> Dictionary:
+	var me = local_player
+	if me == null or not is_instance_valid(me) or me.dead:
+		return {}
+	var green := Color(0.35, 1.0, 0.5)
+	var amber := Color(1.0, 0.75, 0.3)
+	if heli:
+		match heli.state:
+			HeliScript.State.PARKED:
+				if me.piloting or heli.is_aboard(me):
+					return {"pos": heli.pad_b + Vector3.UP * 2.0, "label": "KESTREL TOWER", "color": green}
+				var pad: Vector3 = info["heli_pad"]
+				var roof: AABB = info["safe_zones"][0] # the hospital tower's footprint
+				var mp: Vector3 = me.global_position
+				var in_tower := mp.x > roof.position.x and mp.x < roof.end.x and mp.z > roof.position.z and mp.z < roof.end.z
+				if in_tower or mp.y > pad.y - 2.0:
+					return {"pos": heli.global_position + Vector3.UP * 2.0, "label": "BOARD THE HELICOPTER", "color": green}
+				if me.global_position.distance_to(pad) < 70.0:
+					return {"pos": info["tower_door"], "label": "STAIRWELL TO THE ROOF", "color": amber}
+				return {}
+			HeliScript.State.FLYING:
+				return {"pos": heli.pad_b + Vector3.UP * 1.0, "label": "LAND HERE", "color": green}
+			HeliScript.State.ARRIVED:
+				if not stair_door_open:
+					return {"pos": info["stair_door_pos"], "label": "STAIRWELL DOOR", "color": amber}
+	var b: Dictionary = info.get("beacon", {})
+	if not b.is_empty() and b["node"].enabled:
+		var bp: Vector3 = b["node"].global_position
+		if heli or me.global_position.distance_to(bp) < 45.0:
+			return {"pos": bp, "label": "SHELTER", "color": Color(1.0, 0.35, 0.25)}
+	return {}
+
+
 ## Host: show a message to one player.
 func tell_player(peer: int, text: String) -> void:
 	if peer != 0:
@@ -1045,35 +1196,106 @@ func on_heli_takeoff() -> void:
 func _heli_flying() -> void:
 	heli_active = true
 	Sfx.play_ui("radio", -4.0)
-	hud.show_line("VESPER", "Easy on the stick... that's it, you're flying! Kestrel Tower - the green flares, north-east. Gunners, keep them off the skids!")
+	hud.show_line("VESPER", "Easy on the stick... that's it, you're flying! Follow the green marker to Kestrel Tower and take it slow. Gunners, keep them off the skids!")
 	set_objective_text("Fly to the green flares on Kestrel Tower and land on its helipad")
 
 
-## Host: closing in on Kestrel Tower: its roof is crawling with them.
+## Host: closing in on Kestrel Tower. The roof is clear (it's a safe zone),
+## but the stairwell and the street below are full of infected wandering
+## about, not yet aware of you. They're spawned now, idle, behind the
+## stairwell door.
 func on_heli_near_pad_b() -> void:
-	_radio.rpc("VESPER", "Pad's crawling! Gunners - clear that roof before we set down!")
-	var spots: Array = info.get("pad_b_spawns", [])
-	for i in 5 + 2 * alive_player_count():
-		if spots.is_empty():
-			break
-		var p: Vector3 = spots[i % spots.size()]
-		spawn_zombie("husk", p + Vector3(randf_range(-1.5, 1.5), 0.05, randf_range(-1.5, 1.5)), true)
+	_radio.rpc("VESPER", "Roof looks clear - set her down gently on the green flares. Something's moving in the stairwell, though...")
+	var spots: Array = info.get("lurk_points", [])
+	var count := mini(spots.size(), 10 + 2 * alive_player_count())
+	for i in count:
+		var p: Vector3 = spots[i]
+		var id := _zombie_id + 1
+		spawn_zombie("husk", p + Vector3(randf_range(-0.4, 0.4), 0.05, randf_range(-0.4, 0.4)), false)
+		_lurkers.append("Z%d" % id)
 
 
-## Host: landed on Kestrel Tower.
+## Host: landed on Kestrel Tower. No horde: the director stays quiet while
+## everyone is on the (safe) roof; below the door the loiterers wait.
 func on_heli_arrived() -> void:
 	heli_active = false
 	director.crescendo = false
+	director._horde_queue = 0
+	director.horde_t = maxf(director.horde_t, 150.0)
 	_heli_landed.rpc()
-	get_tree().create_timer(6.0).timeout.connect(func(): director.start_horde(8 + 3 * alive_player_count()))
+	if Game.cmd.has("autostairdoor"):
+		get_tree().create_timer(3.0).timeout.connect(func():
+			if not stair_door_open:
+				_open_stair_door.rpc()
+				# Test: the pilot climbs out onto the roof, and the nav check re-runs.
+				get_tree().create_timer(2.0).timeout.connect(func():
+					heli.pilot_id = 0
+					var kt := find_child("KestrelTower", true, false) as Node3D
+					get_tree().create_timer(0.5).timeout.connect(func():
+						if local_player and kt:
+							local_player.global_position = kt.global_transform * Vector3(-5.0, 12.3, -13.0)))
+				if Game.cmd.has("debug"):
+					get_tree().create_timer(5.0).timeout.connect(_debug_nav_check))
+
+
+@rpc("authority", "call_local", "reliable")
+func _open_stair_door() -> void:
+	stair_door_open = true
+	# The Kestrel roof stops being a safe zone: the loiterers can now come up
+	# after you (one at a time, see _tick_lurkers). Zone 0 is the hospital roof.
+	var zones: Array = info.get("safe_zones", [])
+	if zones.size() > 1:
+		zones.remove_at(1)
+	var it = info["interactables"].get("StairDoor")
+	if it:
+		it.enabled = false
+		it.visible = false
+	var d: Node3D = info.get("stair_door")
+	if d:
+		# Off the world layer (no collision; the navmesh already has the
+		# doorway, see _bake_navigation), then the panel slides into the wall.
+		(d as CollisionObject3D).collision_layer = 0
+		var tween := create_tween()
+		tween.tween_property(d, "position:x", d.position.x + 2.9, 1.4).set_trans(Tween.TRANS_SINE)
+		Sfx.play_3d("door", d.global_position, 4.0)
+	hud.show_line("VESPER", "Quietly now. They don't know you're there yet - the longer you keep it that way, the better.")
+	set_objective_text("Get down Kestrel Tower's stairwell to the shelter")
+
+
+## Host: after the stairwell door opens, the loiterers notice one by one and
+## come up - a trickle, not a wave.
+func _tick_lurkers(delta: float) -> void:
+	if not stair_door_open or _lurkers.is_empty():
+		return
+	_lurk_t -= delta
+	if _lurk_t > 0.0:
+		return
+	_lurk_t = randf_range(5.0, 8.0)
+	var door: Vector3 = info.get("stair_door_pos", Vector3.ZERO)
+	var best = null
+	var best_d := INF
+	for n in _lurkers.duplicate():
+		var z = zombies_root.get_node_or_null(n)
+		if z == null or z.is_dead():
+			_lurkers.erase(n)
+			continue
+		if z.state != z.State.IDLE:
+			continue
+		var d: float = z.global_position.distance_to(door)
+		if d < best_d:
+			best_d = d
+			best = z
+	if best:
+		_lurkers.erase(String(best.name))
+		best.aggro()
 
 
 @rpc("authority", "call_local", "reliable")
 func _heli_landed() -> void:
 	heli_active = false
 	Sfx.play_ui("radio", -4.0)
-	hud.show_line("VESPER", "Touchdown! Shelter's at the bottom of the tower - take the stairs. I'll keep the rotors warm for the next run. Go!")
-	set_objective_text("Fight down Kestrel Tower's stairwell to the shelter")
+	hud.show_line("VESPER", "Touchdown. Nice flying. Shelter's at the bottom of the tower - stairwell door is by the roof hatch. Catch your breath first; nothing up here but us.")
+	set_objective_text("Open the stairwell door on Kestrel Tower's roof")
 
 
 # ---------------------------------------------------------------- holdout waves (Depot 9)
@@ -1395,12 +1617,15 @@ func request_interact(node_name: String) -> void:
 		"beacon":
 			if _all_alive_in_end_zone():
 				_beacon_lit.rpc()
-				get_tree().create_timer(2.5).timeout.connect(_complete)
+				get_tree().create_timer(2.0).timeout.connect(func(): _play_outro.rpc())
 			else:
 				_tell.rpc_id(sender, "Everyone still alive has to be inside first.")
 		"heli_pilot":
 			if heli:
 				heli.request_pilot(sender)
+		"stair_door":
+			if not stair_door_open:
+				_open_stair_door.rpc()
 		"wreck":
 			_interact_done.rpc(node_name)
 			_charge_planted.rpc(node_name)
@@ -1778,6 +2003,23 @@ func _process(delta: float) -> void:
 				print("[Debug] holdout wave=%d in_wave=%s breather=%.0f queue=%d barricades=%d" % [holdout_wave, holdout_in_wave, holdout_breather, director._horde_queue, get_tree().get_nodes_in_group("barricades").size()])
 			if heli:
 				print("[Debug] heli state=%d pilot=%d grounded=%s pos=%s pad_b=%s" % [heli.state, heli.pilot_id, heli.grounded, heli.global_position.snapped(Vector3.ONE * 0.1), heli.pad_b.snapped(Vector3.ONE * 0.1)])
+				var in_safe := 0
+				var chasing_safe := 0
+				for z in zombies_root.get_children():
+					if z.is_dead():
+						continue
+					if is_safe(z.global_position):
+						in_safe += 1
+					if z.state == z.State.CHASE and z.target != null and is_instance_valid(z.target) and is_safe(z.target.global_position):
+						chasing_safe += 1
+				var near := INF
+				var chasing := 0
+				for z in zombies_root.get_children():
+					if not z.is_dead() and local_player:
+						near = minf(near, z.global_position.distance_to(local_player.global_position))
+						if z.state == z.State.CHASE:
+							chasing += 1
+				print("[Debug] safe: players_safe=%s enemies_in_safe_zones=%d chasing_safe_player=%d lurkers_waiting=%d chasing=%d nearest_enemy=%.1f stair_door_open=%s waypoint=%s" % [all_players_safe(), in_safe, chasing_safe, _lurkers.size(), chasing, near, stair_door_open, waypoint().get("label", "-")])
 			if truck:
 				print("[Debug] truck state=%d dist=%.0f hp=%.0f stops=%s pos=%s" % [truck.state, truck.net_dist, truck.hp, str(truck.stops), truck.global_position.snapped(Vector3.ONE)])
 	var cam := get_viewport().get_camera_3d()

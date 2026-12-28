@@ -39,6 +39,8 @@ Godot_v4.8-stable_win64.exe --path . -- --join=127.0.0.1 --name=Guest
 | `--god` | You take no damage (for automated tests) |
 | `--weapon=ID` | Start holding a weapon |
 | `--autoheli`, `--autowreck`, `--autoclear`, `--autobarricade` | Test robots: autopilot to Kestrel Tower / plant wreck charges / kill each holdout wave / build a barricade on spawn |
+| `--autostairdoor` | After the autopilot lands: open Kestrel Tower's stairwell door and step out onto the roof |
+| `--autoshelter`, `--forcecutscene` | Jump everyone into the shelter and light the beacon / play cutscenes even in a headless test run |
 | `--shot=C:/x.png --shot_delay=S --shot_quit`, `--shot_tp` | Save a screenshot after S seconds (optionally third person) |
 
 ## Controls
@@ -60,7 +62,9 @@ Godot_v4.8-stable_win64.exe --path . -- --join=127.0.0.1 --name=Guest
 | Frag grenade / firebomb | G / F |
 | Menu (settings, graphics) / fullscreen | Esc / F11 |
 
-**Flying the helicopter** (press E at the cockpit door): the mouse steers (the helicopter turns to follow your view), W/S forward/back, A/D strafe, Space climb, C/Ctrl descend, Shift boost, left click fires the nose chaingun, T switches between the cockpit and a chase camera, E leaves the seat once you've landed. Everyone else presses E at the cabin to ride as a door gunner. Under the crosshair you see altitude, speed and the pad's distance and clock direction.
+**Flying the helicopter** (press E at the cockpit door): the mouse steers (the helicopter turns to follow your view), W/S forward/back, A/D strafe, Space climb, C/Ctrl descend, Shift boost, left click fires the nose chaingun, T switches between the cockpit and a chase camera, E leaves the seat once you've landed. Everyone else presses E at the cabin to ride as a door gunner. It flies at a steady 36 km/h (61 with boost). The pilot gets a green helmet display: gun reticle, horizon and pitch ladder, a heading tape, speed, altitude and climb rate, a flight-path marker, and landing cues. In the cockpit view the canopy glass is hidden from the inside so nothing hazes the view.
+
+**Waymarker:** a pulsing diamond with a label and distance shows where to go (stairwell → helicopter → Kestrel pad → stairwell door → shelter, and in every chapter the shelter once you're close). Off screen, it sticks to the edge with an arrow.
 
 Health slowly regenerates up to 60 when you avoid damage for a few seconds. Trauma kits heal the rest. Stims give +40 health and 6 seconds of unlimited stamina.
 
@@ -75,7 +79,7 @@ Each map is a route of streets joined by intersections where the road turns. The
 | 3 | Depot 9 | Industrial yards, refinery fires | **Holdout:** survive 4 waves at a steel shutter (the Shrieker joins the last one). Build barricades with **B** between waves. |
 | 4 | The Overpass | A jammed highway in a lightning storm | **The Behemoth** charges in straight lines. Make it hit a wall, then unload. |
 | 5 | The Run | Downtown at night | Ride in the back of Rook's armoured truck and keep it alive. Blow up the wrecks blocking the road. |
-| 6 | Mercy General | Hospital district, storm | Climb the hospital stairwell to the roof. One player **flies the helicopter** over the city to Kestrel Tower while the others shoot from the doors. Land, then fight down the tower's stairs to the shelter. |
+| 6 | Mercy General | Hospital district, storm | Climb the hospital stairwell to the roof. Both rooftop helipads are safe: enemies ignore anyone on them. One player **flies the helicopter** over the city to Kestrel Tower while the others shoot from the doors. Land, open the stairwell door, and work down past the infected loitering in the stairwell (they notice you one at a time) to the shelter. |
 | 7 | Pier Six | The harbour, the quarantine fleet overhead | Restart three pumps while everything in the city comes for you, then board the Marigold. |
 
 Chapters open with a camera fly-through cutscene (Space skips it in solo), and bosses get an intro shot. To finish a chapter, get everyone into the shelter and **light the beacon** (hold E). If the whole team goes down, the chapter restarts with the cash and gear you had at its start.
@@ -151,7 +155,7 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 
 **`catalog.gd`** is pure data: every weapon (damage, fire rate, magazine, spread, range, sound, model kind), the shop, enemy types (health, speed, damage, attack range, scale) and money rewards. Rebalancing means editing numbers here.
 
-**`campaign.gd`** is the story: 7 chapters, each a dictionary with its route (`[{len, turn, side}]` segments), seed, street style, sky/ambient/moon colours, skyline landmarks (`backdrop`), fog, rain, lightning, which special enemies appear (`specials` weights), cutscene and radio lines, and timed events by distance along the route: `line`, `scare`, `boss`, `holdout`, `finale`. Flags turn on the special set pieces: `truck` (escort) and `helicopter` (hospital roof + Kestrel Tower).
+**`campaign.gd`** is the story: 7 chapters, each a dictionary with its route (`[{len, turn, side}]` segments), seed, street style, sky/ambient/moon colours, skyline landmarks (`backdrop`), fog, rain, lightning, which special enemies appear (`specials` weights), the opening `cutscene`, the closing `outro` (dialogue in the shelter: the radio, plus the recovered logs of Dr. Ilse Maren from the Saint Veyra, which reveal what the Bloom is a piece at a time), radio lines, and timed events by distance along the route: `line`, `scare`, `boss`, `holdout`, `finale`. Flags turn on the special set pieces: `truck` (escort) and `helicopter` (hospital roof + Kestrel Tower).
 
 ### scripts/level/
 
@@ -163,13 +167,18 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 * **Holdout** (`_start_holdout`/`_tick_holdout`) is a small state machine: breather (countdown, kits handed out) → wave (`director.start_horde(8 + 4·wave + 3·players)` plus specials from wave 2) → the wave ends when the queue is empty and ≤ 2 enemies remain (or after 90 s) → breather... After the last wave the shutter slides up with a `Tween` and the navigation is rebaked.
 * **Barricades:** `request_barricade` (host) raycasts down to find the ground, refuses spots overlapping another barricade or a player, then `_spawn_barricade.rpc` builds it on every machine. Hits and breaks are RPCs too.
 * **Wrecks** (The Run): the fixed crash came from reading a wreck that had already exploded; the code now checks `is_instance_valid` before touching it.
+* **Safe zones** (`is_safe`, `nearest_target`, `all_players_safe`): axis-aligned boxes over the helipad roofs. Enemies pick targets with `nearest_target`, which skips anyone inside a zone; a target that steps into one stops being valid; idle wanderers turn back at a zone's edge; the director spawns nothing while every survivor is inside one. Kestrel's zone is removed when its stairwell door opens.
+* **Kestrel Tower's loiterers:** when the helicopter gets within 80 m, `on_heli_near_pad_b` spawns idle infected on the stairwell landings, the lobby and the street. No horde comes on landing. Once the door is open, `_tick_lurkers` wakes the one nearest the door every 5-8 s, so they come up a trickle at a time.
+* **`waypoint()`** decides what the on-screen marker points at for the local player (see `waymarker.gd`).
+* **Outro** (`_play_outro`): after the beacon is lit, a three-shot camera move through the shelter (beacon → squad → overhead) plays the chapter's `outro` dialogue on every machine; the host ends the chapter when it finishes.
+* **Navigation bake:** the moving helicopter and Kestrel's stairwell door are left out of the bake (their collision layer is cleared for the moment the geometry is gathered). The navmesh always contains the doorway, and the closed door just blocks bodies, so opening it needs no rebake.
 
 **`level_builder.gd`** builds the map from the chapter data, deterministically from the seed.
 * `_layout()` walks the route: each segment gets its own `Node3D` frame where the street runs from z = 0 to z = -len. Between segments the heading turns ±90°: the forward vector is `(-sin(yaw), 0, -cos(yaw))`, an intersection square sits `len + width/2` ahead, and the next segment starts half a width past it.
 * Streets get sidewalks, buildings with windows, alleys, cars, barricades, lamps, pickups, spawn points and puddles. Styles change facades and props: residential, downtown, highway, harbor, **industrial** (corrugated iron, shipping containers) and **hospital** (white plaster, ambulances with flashing light bars).
 * Windows, puddles and road dashes are collected as transforms and drawn with one `MultiMeshInstance3D` each: one draw call for thousands of objects.
-* **`_stair_tower()`** builds Mercy General and Kestrel Tower. Inside is a stairwell with four switchback flights, each rising 3 m over a 5 m run (atan(3/5) ≈ 31°, walkable for players and for the navigation mesh), in two side-by-side lanes joined by landings at each end, up to a 12 m roof with a hole above the last flight, a parapet and a helipad. Each flight is one tilted slab for collision plus 15 visual steps.
-* **`_rooftops()`** fills the gap between the two towers with buildings 6-24 m tall, so the pilot has to climb over some. **`_landing_district()`** builds Kestrel Tower's walled courtyard street and the shelter. They can only be reached by air. The route polyline is extended through them so progress keeps counting.
+* **`_stair_tower()`** builds Mercy General and Kestrel Tower. Inside is a stairwell with four switchback flights, each rising 3 m over a 5 m run (atan(3/5) ≈ 31°, walkable for players and for the navigation mesh), in two side-by-side lanes joined by landings at each end, up to a 12 m roof with a hole above the last flight, a parapet and a helipad. Each flight is one tilted slab for collision plus 15 visual steps. A guard rail on the lane wall beside the opening stops the navmesh from linking the top of the ramp to a ledge enemies can't climb. Kestrel's version adds a steel door at the foot of the last flight and the loiter points behind it. Each roof is recorded as a safe zone.
+* **`_rooftops()`** fills the gap between the two towers with buildings 6-24 m tall, so the pilot has to climb over some. `_hits_district()` converts each block's corners into Kestrel's frame (`_district_xf⁻¹ · p`) and skips any block that would overlap the tower or its street. Before this check, two tall blocks speared straight through Kestrel Tower. **`_landing_district()`** builds Kestrel Tower's walled courtyard street and the shelter. They can only be reached by air. The route polyline is extended through them so progress keeps counting.
 * `_shutter()` is Depot 9's gate; `_place_wrecks()` the truck chapter's car piles.
 
 **`director.gd`** (host) decides when and where enemies appear, the core of the pacing.
@@ -185,16 +194,16 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 **`truck.gd`** is Rook's escort truck in The Run. It's an `AnimatableBody3D`: we move it from code and the physics engine carries everyone standing on the bed. Its state is just `dist`, the distance along the route: position = `point_at(path, dist)`, heading = direction to a point 6 m ahead, smoothed with `lerp_angle`. It drives only when at least half the living players are aboard (bed-box test in the truck's local space), stops at wrecks, loses health while enemies claw it and slowly repairs while driving. The host advances `dist`; other machines get it through a synchronizer and compute the same position.
 
 **`heli.gd`** is the pilotable helicopter. The host simulates the flight from the pilot's controls (sent 60×/s with an unreliable RPC):
-* desired velocity `v* = R(yaw)·(strafe·9, climb·7, -forward·15)` (26 with boost);
-* actual velocity eases toward it, `v = lerp(v, v*, 1 - e^(-1.6·dt))`, which gives the floaty helicopter feel;
-* the heading eases toward where the pilot looks;
+* desired velocity `v* = R(yaw)·(strafe·6, climb·5, -forward·10)` m/s (17 with boost): deliberately slow so you can look around and line up landings;
+* actual velocity eases toward it, `v = lerp(v, v*, 1 - e^(-1.3·dt))`, which gives the floaty helicopter feel;
+* the heading eases toward where the pilot looks (`1 - e^(-1.6·dt)` per tick);
 * the nose dips with forward speed and banks with sideways speed and turning.
 
-`test_move()` checks each step against the world. On contact the motion *slides* along the surface (`v - (v·n)·n` removes the part pointing into it), and a short downward test detects landing. Invisible waist-high walls in the doors are only active in the air. Other machines smoothly chase the replicated position, heading and tilt. The nose gun is a host raycast along the pilot's crosshair direction; everyone draws the tracers. The cockpit has a see-through canopy and glowing screens. The chase camera sits behind and above, and is pulled in by a raycast if a building is in the way. A small autopilot (a proportional-derivative steer toward pad B: aim for the offset, damped by velocity) drives the automated test.
+`test_move()` checks each step against the world. On contact the motion *slides* along the surface (`v - (v·n)·n` removes the part pointing into it), and a short downward test detects landing. Invisible waist-high walls in the doors are only active in the air. Other machines smoothly chase the replicated position, heading and tilt. The nose gun is a host raycast along the pilot's crosshair direction; everyone draws the tracers. The cockpit is built for the view out: a raked windscreen, a chin window, thin pillars, a dash kept below knee height. From the pilot's eye (pushed forward, right behind the glass) nothing solid blocks roughly 55° above to 55° below the horizon. `set_cockpit_view()` hides the glass panes while you look from inside, so there's no haze or glare. `est_vel` estimates velocity from frame-to-frame movement on every machine; the helmet display uses it. The chase camera sits behind and above, and is pulled in by a raycast if a building is in the way. A small autopilot (a proportional-derivative steer toward pad B: aim for the offset, damped by velocity) drives the automated test.
 
 **`barricade.gd`** is the B barricade: a `StaticBody3D` box on the world layer (3.2 × 1.25 m) with planks, posts and a scrap sheet. The navigation mesh is not rebaked when one goes up, so enemies keep pathing straight into it and attack it instead of calmly walking around. Planks fall away as health drops: plank i disappears below `(i+1)/(n+1)` of max health.
 
-**`cutscene.gd`** moves the camera between shots: position lerps `from→to` and the look target lerps `look→look_to`, both eased with smoothstep `3t² - 2t³` (starts and ends gently). It draws letterbox bars, subtitles and title cards. `level.cinematic` freezes players and enemies meanwhile.
+**`cutscene.gd`** plays the opening fly-throughs, boss reveals, each shelter's closing dialogue and the ending. It moves the camera between shots: position lerps `from→to` and the look target lerps `look→look_to`, both eased with smoothstep `3t² - 2t³` (starts and ends gently). It draws letterbox bars, subtitles and title cards. `level.cinematic` freezes players and enemies meanwhile.
 
 **`interactable.gd`** is anything you press E on: a `Node3D` marker with an action name, prompt, hold time, radius and a `local_only` flag (handled on your machine, like ammo; otherwise the host decides).
 
@@ -209,11 +218,14 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 * **Shooting** is a raycast from the camera with random spread rotated around the camera's axes. Hitting an enemy sends `server_hit.rpc_id(1, …)` to the host. Headshots: the hit height above the enemy's feet > `head_height()`. Damage falls off to 40% at max range.
 * **Specials:** beams accumulate damage per enemy; the flamethrower sprays short-range cones; the charge laser scales damage with hold time; rockets spawn a throwable.
 * **Third person:** the camera is offset behind the head and pulled in by a raycast if a wall is behind you.
-* **Piloting:** the mouse turns a "view yaw" kept within 70° of the nose. The camera is placed by `heli.pilot_camera()`. Controls are sent to the host every tick. The flight readout gives height (ray to the ground below), speed, and the pad's bearing as a clock position: `round(-angle/2π·12)`.
+* **Piloting:** the mouse turns a "view yaw" kept within 70° of the nose. The camera is placed by `heli.pilot_camera()`. Controls are sent to the host every tick. Height above the ground (a ray straight down) and the gun's aim point are stored for the helmet display. Leaving the seat tries five spots around the helicopter and picks the first with level ground at the helicopter's height (a ray down), so you never step into the stair opening.
+* **Cutscenes:** while one plays, your own body is shown (it's in shot) and the first-person gun is hidden.
 * **B** asks the host for a barricade 2 m ahead.
 
 **`zombie.gd`** is every enemy. The host runs a state machine (`IDLE, CHASE, STAGGER, WINDUP, LUNGE, RETREAT, DORMANT, CHARGE, DEAD`).
 * **Chasing** uses a `NavigationAgent3D`: ask for the next point on the navmesh path and steer toward it.
+* **Attacking** needs the target to be within reach sideways *and* roughly level (height difference < 1.6 m × size), so nothing claws you through a floor or ceiling (for example from the stairwell under a roof).
+* **Targets** come from `level.nearest_target()`, which ignores anyone in a safe zone; idle wanderers turn around at a zone's edge.
 * **Spitters** keep their distance. Their lobbed projectiles use the ballistic formula: flight time `t = horizontal distance / speed`, horizontal velocity `= flat / t`, and vertical velocity `vy = (Δy + ½·g·t²) / t`, which lands exactly on the target under gravity g.
 * **Bosses** have special attacks (Behemoth charge, Matriarch brood, Shrieker scream).
 * **Barricade check:** each barricade transforms the enemy's position into its own frame (`affine_inverse()`). If the enemy is within its width, less than ~0.9 m from its face, and its target is on the other side (opposite sign of local z), it stops and attacks the barricade.
@@ -255,7 +267,9 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 ### scripts/ui/
 
 * **`hud.gd`** draws team health, ammo and weapon, barricade kits, objective, money, prompts, the interaction bar, radio subtitles, centre messages, a countdown timer (holdout breathers), the boss bar, truck armour, the scope overlay and jump-scare flashes.
-* **`crosshair.gd`** is a crosshair that spreads with movement, plus hit markers.
+* **`crosshair.gd`** is a crosshair that spreads with movement, plus hit markers. It is hidden while you fly (the helmet display has its own reticle).
+* **`heli_hud.gd`** is the pilot's green helmet display. The pitch ladder rungs are real directions, `flat_forward·cos θ + up·sin θ` for θ = -30°..30°, projected with `Camera3D.unproject_position`; the rung's on-screen direction is taken from projecting a second point 25 m to the side, so the ladder tilts with the bank by itself. Heading = `atan2(f.x, -f.z)` in degrees (north = -Z) on a tape at 5 px per degree, with a diamond at the waypoint's bearing. Speed, altitude and climb rate sit in boxes either side; the flight-path marker is the velocity direction projected 200 m ahead.
+* **`waymarker.gd`** draws the objective diamond, label and distance. Off screen (or behind you, where the projection comes out mirrored, so it's flipped) it's pushed from the centre along the direction to the target until it touches the margin box: `k = min(half_w/|dx|, half_h/|dy|)`, edge point = `centre + k·(dx, dy)`, with an arrow pointing on.
 * **`menu.gd`** is the main menu: a camera drifting down a rainy street, Solo / Playtest: Helicopter / Host / Join, the lobby and settings. It also handles the command-line shortcuts.
 * **`shop.gd`** is the between-chapter shop, with a Ready check for every player.
 * **`settings_panel.gd`** builds the sliders and toggles from the settings dictionary.

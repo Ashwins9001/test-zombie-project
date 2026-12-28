@@ -464,7 +464,7 @@ func _server_tick(delta: float) -> void:
 	if retarget_t <= 0.0:
 		retarget_t = 0.8
 		if state != State.LUNGE and state != State.CHARGE:
-			target = level.nearest_player(global_position)
+			target = level.nearest_target(global_position) # nobody standing in a safe zone
 
 	var speed := 0.0
 	match state:
@@ -518,7 +518,7 @@ func _sync_out() -> void:
 
 
 func _valid_target() -> bool:
-	return target != null and is_instance_valid(target) and not target.dead
+	return target != null and is_instance_valid(target) and not target.dead and not level.is_safe(target.global_position)
 
 
 func _tick_idle(delta: float) -> float:
@@ -526,6 +526,8 @@ func _tick_idle(delta: float) -> float:
 	if wander_t <= 0.0:
 		wander_t = randf_range(2.0, 6.0)
 		wander_dir = Vector3.ZERO if randf() < 0.5 else Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized()
+	if wander_dir != Vector3.ZERO and level.is_safe(global_position + wander_dir * 1.5):
+		wander_dir = -wander_dir # turn back at the edge of a safe zone
 	var spd: float = float(stats["walk"]) * speed_mul if wander_dir != Vector3.ZERO else 0.0
 	velocity.x = wander_dir.x * spd + knockback.x
 	velocity.z = wander_dir.z * spd + knockback.z
@@ -611,7 +613,9 @@ func _tick_chase(delta: float) -> float:
 	if flying:
 		return _fly_toward(delta, tpos + Vector3.UP * WISP_HEIGHT, float(stats["run"]))
 
-	if dist < attack_range:
+	# In reach: close sideways AND roughly level (not a floor above or below,
+	# e.g. you on the roof with them in the stairwell underneath).
+	if dist < attack_range and absf(tpos.y - global_position.y) < 1.6 * scale_f:
 		velocity.x = knockback.x
 		velocity.z = knockback.z
 		_face(tpos, delta, 10.0)

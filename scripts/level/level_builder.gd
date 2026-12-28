@@ -61,7 +61,8 @@ func build(parent: Node3D, ch: Dictionary) -> Dictionary:
 	helicopter = ch.has("helicopter")
 	info = {"spawn_points": [], "player_spawns": [], "end_zone": AABB(), "start_zone": AABB(),
 		"path": [], "length": 0.0, "interactables": {}, "start_door": null, "scare_points": [],
-		"blockades": [], "finale": {}, "bounds": AABB(), "beacon": {}, "wrecks": []}
+		"blockades": [], "finale": {}, "bounds": AABB(), "beacon": {}, "wrecks": [],
+		"safe_zones": [], "lurk_points": []}
 	_layout()
 	_ground()
 	_place_blockades()
@@ -851,11 +852,16 @@ func _hospital_tower() -> void:
 	var F: float = -float(_seg["len"]) - 0.5
 	var pad := _stair_tower(F, Color(0.8, 0.82, 0.84))
 	info["heli_pad"] = pad
+	info["tower_door"] = root.transform * Vector3(0, 1.4, F) # where the waymarker points before the climb
 	info["heli_yaw"] = root.rotation.y + PI / 2.0 # parked sideways so the tail clears the parapet
 
 
 ## A stairwell tower with a helipad on the roof; returns the pad's world position.
-func _stair_tower(F: float, tint: Color) -> Vector3:
+## The roof is added to info["safe_zones"]: enemies never target anyone up
+## there (see level.is_safe). door = true (Kestrel Tower) closes the bottom of
+## the last flight with a door, so the infected wandering the stairwell below
+## can't reach the roof until the survivors open it.
+func _stair_tower(F: float, tint: Color, door: bool = false) -> Vector3:
 	var hw := half_width + 1.0
 	var H := 12.0
 	var shell := Mat.surface("plastered_wall_04", 4.0, tint)
@@ -902,6 +908,14 @@ func _stair_tower(F: float, tint: Color) -> Vector3:
 	Props.box(root, Vector3(-SH * 0.5, H - 0.15, F - 5.5), Vector3(SH, 0.3, 11.0), shell, true) # over lane A
 	Props.box(root, Vector3(SH * 0.5, H - 0.15, F - 9.6), Vector3(SH, 0.3, 2.8), shell, true) # lane B, far end
 	Props.box(root, Vector3(SH * 0.5, H - 0.15, F - 1.5), Vector3(SH, 0.3, 3.0), shell, true) # lane B, near end
+	# Guard rail along the inner side of the roof opening (on top of the lane
+	# wall). Besides stopping falls it keeps the navmesh honest: without it the
+	# wall top sits within one "step" of the top of the ramp, and the infected
+	# would path onto a ledge they can't physically climb. (A second rail on
+	# the outer side made the navmesh bake drop the whole stairwell, so the
+	# outer edge is left open.)
+	var rail := Mat.surface("rusty_metal_02", 1.0, Color(0.75, 0.7, 0.3), 0.7, 0.6)
+	Props.box(root, Vector3(0, H + 0.55, F - 5.6), Vector3(0.12, 1.1, 5.2), rail, true)
 	# Lobby floor and lights up the shaft (failing fluorescents, red emergency lamps).
 	Props.box(root, Vector3(0, 0.01, F - 1.5), Vector3(SH * 2.0, 0.04, 3.0), Mat.surface("concrete_pavement", 1.0, Color(0.7, 0.72, 0.7)), false)
 	var flick := preload("res://scripts/fx/flicker.gd")
@@ -933,6 +947,28 @@ func _stair_tower(F: float, tint: Color) -> Vector3:
 		flood.position = corner
 		root.add_child(flood)
 	info["roof_corners"] = [root.transform * Vector3(-7, H, F - 3), root.transform * Vector3(7, H, F - 3), root.transform * Vector3(-7, H, F - 14.5), root.transform * Vector3(7, H, F - 14.5)]
+	# Safe zone: the roof (a world-space box around the rotated tower top).
+	var zone := AABB(root.transform * Vector3(-hw, H - 0.6, F), Vector3.ZERO)
+	for cx in [-hw, hw]:
+		for cy in [H - 0.6, H + 12.0]:
+			for cz in [F + 0.5, F - 16.5]:
+				zone = zone.expand(root.transform * Vector3(cx, cy, cz))
+	info["safe_zones"].append(zone)
+	if door:
+		# A steel door across the foot of flight 4 (lane B, on the y = 9 landing).
+		var steel := Mat.surface("rusty_metal_02", 1.5, Color(0.55, 0.22, 0.18), 0.8, 0.6)
+		var d := Props.box(root, Vector3(1.65, 9.0 + 1.3, F - 8.12), Vector3(2.9, 2.6, 0.12), steel, true)
+		d.name = "StairDoor"
+		info["stair_door"] = d
+		Props.box(root, Vector3(1.65, 11.65, F - 8.12), Vector3(3.1, 0.1, 0.2), inner, false) # lintel (visual: a solid one confused the navmesh bake)
+		Props.box(root, Vector3(1.65, 11.85, F - 7.95), Vector3(1.0, 0.18, 0.06), Mat.emissive(Color(1.0, 0.2, 0.1), 3.0), false) # red sign
+		var it := _interactable("StairDoor", Vector3(1.65, 10.4, F - 7.3), "stair_door", "Open the stairwell door", 0.8)
+		it.radius = 2.2
+		info["stair_door_pos"] = root.transform * Vector3(1.65, 10.2, F - 7.6)
+		# Where the infected loiter behind it: the landings and the lobby.
+		for lp in [Vector3(-1.8, 9.1, F - 9.6), Vector3(1.6, 9.1, F - 10.2), Vector3(-1.5, 6.1, F - 1.7), Vector3(1.5, 6.1, F - 1.6),
+				Vector3(1.8, 3.1, F - 9.6), Vector3(-1.8, 3.1, F - 9.4), Vector3(-1.5, 0.1, F - 1.5), Vector3(1.5, 0.1, F - 2.0)]:
+			info["lurk_points"].append(root.transform * lp)
 	return root.transform * Vector3(0, H, F - 10.5)
 
 
@@ -947,9 +983,9 @@ func _rooftops() -> void:
 		while z > F - 82.0:
 			var w := rng.randf_range(10.0, 15.0)
 			var d := rng.randf_range(10.0, 15.0)
-			if rng.randf() < 0.82:
-				var h := rng.randf_range(6.0, 24.0)
-				var c := Vector3(x + w * 0.5, h * 0.5, z - d * 0.5)
+			var h := rng.randf_range(6.0, 24.0)
+			var c := Vector3(x + w * 0.5, h * 0.5, z - d * 0.5)
+			if rng.randf() < 0.82 and not _hits_district(c, Vector3(w - 1.5, h, d - 1.5)):
 				Props.box(root, c, Vector3(w - 1.5, h, d - 1.5), _facade_mat(), true)
 				for k in rng.randi_range(0, 3): # rooftop clutter: vents, AC units, water tanks
 					Props.box(root, Vector3(c.x + rng.randf_range(-w * 0.3, w * 0.3), h + 0.6, c.z + rng.randf_range(-d * 0.3, d * 0.3)), Vector3(1.4, 1.2, 1.4), Mat.surface("rusty_metal_02", 1.0, Color(0.4, 0.4, 0.4), 0.8, 0.6), false)
@@ -966,6 +1002,22 @@ func _rooftops() -> void:
 					root.add_child(beacon)
 			z -= d
 		x += rng.randf_range(10.0, 15.0)
+
+
+## Would a rooftop block (centre c, size sz, in the current frame) overlap
+## Kestrel Tower or its street? Checked in the district's own frame, where
+## the tower covers z 0..+17 and the street z 0..-42 (plus a margin).
+func _hits_district(c: Vector3, sz: Vector3) -> bool:
+	var inv := _district_xf.affine_inverse()
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for sx in [-0.5, 0.5]:
+		for sz2 in [-0.5, 0.5]:
+			var p: Vector3 = inv * (root.transform * (c + Vector3(sx * sz.x, 0.0, sz2 * sz.z)))
+			lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.z))
+			hi = Vector2(maxf(hi.x, p.x), maxf(hi.y, p.z))
+	var m := half_width + 6.0
+	return hi.x > -m and lo.x < m and hi.y > -46.0 and lo.y < 22.0
 
 
 ## Kestrel Tower's district, reachable only by helicopter: the tower (pad B on
@@ -991,9 +1043,11 @@ func _landing_district() -> void:
 	tnode.transform = _district_xf * Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO)
 	base.add_child(tnode)
 	root = tnode
-	var pad := _stair_tower(-0.5, Color(0.55, 0.58, 0.62))
+	var pad := _stair_tower(-0.5, Color(0.55, 0.58, 0.62), true)
 	info["pad_b"] = pad
-	info["pad_b_spawns"] = info["roof_corners"]
+	# More loiterers in the street between the tower and the shelter.
+	for k in 8:
+		info["lurk_points"].append(_district_xf * Vector3(rng.randf_range(-5.0, 5.0), 0.1, rng.randf_range(-8.0, -34.0)))
 	# Landing marker: green flares, a green light and a tall beam visible from the hospital.
 	var green := Mat.emissive(Color(0.2, 1.0, 0.35), 5.0)
 	for k in 6:

@@ -106,6 +106,11 @@ func _ready() -> void:
 	visible = false
 
 
+func _exit_tree() -> void:
+	if camera and camera.get_parent() == null:
+		camera.free() # never used (no cutscene played): it isn't in the tree, so free it ourselves
+
+
 func is_running() -> bool:
 	return _running
 

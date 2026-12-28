@@ -23,6 +23,9 @@ extends RefCounted
 ## "truck" = escort chapter; "helicopter" = the chapter ends on a hospital roof.
 ##
 ## "cutscene" lines play over the camera fly-through at the start of a chapter.
+## "outro" lines play in the shelter once the beacon is lit (level._play_outro):
+## the radio, and the recovered research logs of Dr. Ilse Maren from the Saint
+## Veyra, which tell what the Bloom is a piece at a time.
 
 const TITLE := "HARROW BAY"
 const TAGLINE := "Tethys Colony. Day nine of the Bloom. Keep moving."
@@ -36,6 +39,12 @@ const CHAPTERS := [
 			["NARRATOR", "Nine days ago the research ship Saint Veyra fell out of orbit onto Harrow Bay, the biggest city on Tethys colony."],
 			["NARRATOR", "Whatever it was carrying is alive. It grows in the dark and it glows. It got into people. We call them the Bloomed."],
 			["COMMAND", "...all remaining personnel: the evac hydrofoil Marigold is holding at Pier Six. Quarantine fleet fires on the city at dawn."],
+		],
+		"outro": [
+			["COMMAND", "Beacon received. Shelter four is yours. Lock the door and catch your breath - you've got minutes, not hours."],
+			["MAREN LOG", "\"Saint Veyra research log, Dr. Ilse Maren. The sample from the Tethys trench is warm to the touch. It turns towards the lab lamps like a flower.\""],
+			["MARIGOLD", "Marigold here, I've got your beacon on my board. The only road to the harbour runs through downtown - and something has nested right across it."],
+			["COMMAND", "Then you go through it. Dawn is at oh-six-hundred. The fleet won't wait, and neither will I."],
 		],
 		"objective": "Reach the shelter at the end of Kestrel Avenue",
 		"seed": 1301,
@@ -72,6 +81,12 @@ const CHAPTERS := [
 			["MARIGOLD", "This is the Marigold. Your route downtown is blocked. Something has grown across the street like a wall of flesh."],
 			["COMMAND", "Saint Veyra's logs called it a 'matriarch node'. Kill the node and the growth it feeds dies with it."],
 		],
+		"outro": [
+			["MARIGOLD", "The growth is dying back all over downtown! Whatever that node was, it was feeding the whole district."],
+			["MAREN LOG", "\"Day four. It isn't one organism, it's a colony - and the big ones are mothers. Kill a mother and the children starve.\""],
+			["COMMAND", "Next leg is Depot 9. The Route 9 security shutter needs a manual override. It takes time, and it is loud."],
+			["MARIGOLD", "Grab whatever scrap you can carry from that shelter. You're going to want something to hide behind."],
+		],
 		"objective": "Find a way through downtown",
 		"seed": 2207,
 		"route": [
@@ -106,6 +121,12 @@ const CHAPTERS := [
 		"cutscene": [
 			["COMMAND", "Route 9 is sealed behind a security shutter at Depot 9. The override takes time, and the noise will draw everything in the yards."],
 			["COMMAND", "There's scrap everywhere. Build barricades - press B - and hold that yard until the shutter opens."],
+		],
+		"outro": [
+			["COMMAND", "Shutter's open and you're all still breathing. I'll admit I had money on the other outcome."],
+			["MAREN LOG", "\"Day six. Noise draws them. Light draws them. And they learn. The crew in hold C stopped answering this morning.\""],
+			["MARIGOLD", "Route 9 runs over the maglev yards. Thermal shows the overpass jammed solid with cars... and one very large heat signature."],
+			["COMMAND", "Stay out of the open lanes and keep moving. Lose the overpass and you lose the harbour."],
 		],
 		"objective": "Reach the Depot 9 security shutter",
 		"seed": 6603,
@@ -144,6 +165,12 @@ const CHAPTERS := [
 			["NARRATOR", "Route 9 is the only road over the maglev yards. It is jammed with the cars of everyone who ran before you."],
 			["COMMAND", "Thermal shows something huge moving between the wrecks. It used to be a transit driver. The Bloom kept feeding it."],
 		],
+		"outro": [
+			["ROOK", "...anybody on this channel? This is Rook, Harbour Freight. I've got an armoured truck, half a tank, and nobody left to drive for."],
+			["MARIGOLD", "Rook, Marigold. There's a squad sheltering under the off-ramp. Pick them up and get them to the harbour."],
+			["MAREN LOG", "\"Day eight. The ship says we're falling. I've sealed the vault. If anyone finds this: it isn't a disease. It's a garden, and we are the soil.\""],
+			["ROOK", "Fine. But they ride in the back, and they shoot anything that climbs on. Sunrise waits for nobody."],
+		],
 		"objective": "Cross the Route 9 overpass",
 		"seed": 3119,
 		"route": [
@@ -180,6 +207,12 @@ const CHAPTERS := [
 			["ROOK", "I drive, you shoot. If they tear this thing apart, we all walk - and nobody walks out of here."],
 			["ROOK", "Road's choked with wrecks. When I stop, you hop off and clear them. Fast."],
 		],
+		"outro": [
+			["VESPER", "Mayday, mayday - evac flight two, down on Mercy General's roof. Took a needle through the shoulder. Is anyone on this channel?"],
+			["COMMAND", "Vesper, Command. I have a squad two blocks from you. Hold tight - they're coming up to you."],
+			["MAREN LOG", "\"Day nine. The crew who went down to the trench came back... smiling. All of them asked to be taken to a hospital.\""],
+			["COMMAND", "...Rook's transponder just went dark. Mercy General was our first quarantine ward. Whatever is in there has been waiting since day one."],
+		],
 		"objective": "Ride Rook's truck to Mercy General - keep it alive",
 		"seed": 5521,
 		"route": [
@@ -215,6 +248,12 @@ const CHAPTERS := [
 			["COMMAND", "Mercy General was the first quarantine ward. Whatever they brought in from the Saint Veyra... it never left."],
 			["VESPER", "Climb the stairwell. One of you flies - I'll talk you through it - the rest of you man the doors. We hop to Kestrel Tower; the shelter's at the bottom."],
 		],
+		"outro": [
+			["VESPER", "Kestrel shelter, sealed. I'll keep the bird warm on the roof as long as I can - but I'm losing a lot of blood."],
+			["MAREN LOG", "\"Final entry. They'll burn the city. Good. But it's already in the water - and burning Harrow Bay won't be enough.\""],
+			["MARIGOLD", "Marigold to Kestrel. Pier Six, end of the harbour road. That growth has choked my bilge pumps - I can't sail until someone restarts them."],
+			["COMMAND", "Last leg. Ninety minutes to dawn. Get to that boat."],
+		],
 		"objective": "Get into Mercy General and climb to the helicopter on the roof",
 		"seed": 7717,
 		"route": [
@@ -238,7 +277,7 @@ const CHAPTERS := [
 			{"type": "scare", "at": 30.0, "kind": "window"},
 			{"type": "line", "at": 60.0, "speaker": "VESPER", "text": "I see your lights. The ambulance bay is crawling with them. Don't stop."},
 			{"type": "scare", "at": 110.0, "kind": "lights"},
-			{"type": "line", "at": 150.0, "speaker": "VESPER", "text": "Stairwell door is straight ahead. Four flights. They'll follow you up - keep moving!"},
+			{"type": "line", "at": 150.0, "speaker": "VESPER", "text": "Stairwell door is straight ahead. Four flights. Once you're up on the roof with me they lose interest - keep moving!"},
 		],
 	},
 	{
