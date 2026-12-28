@@ -40,7 +40,8 @@ var level = null
 var path: Array = []
 var dist := 0.0
 var speed := 0.0
-var max_speed := 6.0
+var max_speed := 8.5
+var _wheels: Array = []
 var end_dist := 0.0
 var stops: Array = [] # distances of wrecks that still block the road
 var _yaw := 0.0
@@ -55,7 +56,7 @@ func setup(lvl, route_path: Array, cfg: Dictionary, length: float) -> void:
 	name = "Truck"
 	dist = float(cfg.get("start", 20.0))
 	net_dist = dist
-	max_speed = float(cfg.get("speed", 6.0))
+	max_speed = float(cfg.get("speed", 8.5))
 	stops = (cfg.get("stops", []) as Array).duplicate()
 	end_dist = length - 16.0
 	NetUtil.add_synchronizer(self, ["net_dist", "hp", "state"], 0.05)
@@ -72,70 +73,56 @@ func _ready() -> void:
 # ---------------------------------------------------------------- model
 
 func _build() -> void:
-	var armour := Mat.surface("rusty_metal_02", 1.2, Color(0.62, 0.64, 0.56), 0.55, 0.35)
-	var dark := Mat.flat(Color(0.07, 0.07, 0.08), 0.6, 0.4)
-	var hazard := Mat.surface("rusty_metal_02", 1.0, Color(0.75, 0.55, 0.12), 0.6, 0.5)
-	var glass := Mat.glass()
-	# Chassis and the flatbed you stand on.
-	_solid(Vector3(0, 0.55, 0), Vector3(WIDTH - 0.2, 0.5, LENGTH), dark)
-	_solid(Vector3(0, BED_HEIGHT - 0.1, 1.0), Vector3(WIDTH, 0.2, 4.6), armour) # bed floor
-	# Low side rails (you can jump over them) and a front wall behind the cab.
+	var dark := Mat.flat(Color(0.03, 0.03, 0.035), 0.6, 0.4)
+	var hazard := Mat.flat(Color(0.1, 0.1, 0.11), 0.4, 0.7)
+	var model := Humanoid.kit("res://assets/models/carrier.glb")
+	# Collision: chassis, bay floor, bay walls to the firing band, front wall,
+	# roof over the bay, a ramp at the back. The visible hull is the Blender
+	# carrier (tools/blender/vehicles.py): an all-black armoured troop carrier.
+	_solid(Vector3(0, 0.55, 0), Vector3(WIDTH - 0.2, 0.5, LENGTH), null)
+	_solid(Vector3(0, BED_HEIGHT - 0.1, 1.0), Vector3(WIDTH, 0.2, 4.6), null)
 	for side in [-1.0, 1.0]:
-		_solid(Vector3(side * (WIDTH * 0.5 - 0.06), BED_HEIGHT + 0.28, 1.0), Vector3(0.12, 0.56, 4.6), armour)
-		_vis(Vector3(side * (WIDTH * 0.5 - 0.0), BED_HEIGHT + 0.5, 1.0), Vector3(0.04, 0.06, 4.6), hazard)
-	_solid(Vector3(0, BED_HEIGHT + 0.5, -1.3), Vector3(WIDTH, 1.0, 0.15), armour)
-	# Ramp off the back so you can run up onto the bed.
+		_solid(Vector3(side * (WIDTH * 0.5 - 0.08), BED_HEIGHT + 0.55, 1.0), Vector3(0.16, 1.1, 4.6), null)
+	_solid(Vector3(0, BED_HEIGHT + 1.0, -1.3), Vector3(WIDTH, 2.0, 0.15), null)
+	_solid(Vector3(0, BED_HEIGHT + 2.02, 1.0), Vector3(WIDTH, 0.14, 4.7), null)
 	var ramp := _solid(Vector3(0, BED_HEIGHT * 0.5 - 0.05, 4.4), Vector3(1.6, 0.12, 2.4), hazard)
 	ramp.rotation.x = -atan2(BED_HEIGHT, 2.3)
-	# Cab: one invisible collision box, built visually as a shell with open windows.
 	_solid(Vector3(0, 1.45, -2.45), Vector3(WIDTH - 0.1, 1.5, 2.2), null)
-	_vis(Vector3(0, 1.0, -2.45), Vector3(WIDTH - 0.1, 0.6, 2.2), armour) # lower body
-	_vis(Vector3(0, 2.15, -2.45), Vector3(WIDTH - 0.05, 0.12, 2.3), armour) # roof
-	_vis(Vector3(0, 1.6, -1.38), Vector3(WIDTH - 0.1, 1.2, 0.08), armour) # back wall
-	for x in [-1.0, 1.0]:
-		for z in [-3.52, -1.42]:
-			_vis(Vector3(x * (WIDTH * 0.5 - 0.1), 1.75, z), Vector3(0.1, 0.75, 0.1), armour) # pillars
-		_vis(Vector3(x * (WIDTH * 0.5 - 0.08), 1.75, -2.45), Vector3(0.04, 0.12, 2.1), Mat.flat(Color(0.6, 0.6, 0.6), 0.3, 1.0)) # window bars
-	_vis(Vector3(0, 1.75, -3.56), Vector3(WIDTH - 0.5, 0.55, 0.03), glass)
+	if model.has("Carrier_Body"):
+		var body := MeshInstance3D.new()
+		body.mesh = model["Carrier_Body"]
+		add_child(body)
+		for z in [-2.4, 0.2, 2.4]:
+			for side in [-1.0, 1.0]:
+				var wmi := MeshInstance3D.new()
+				wmi.mesh = model["Wheel_0"]
+				wmi.position = Vector3(side * (WIDTH * 0.5 - 0.1), 0.56, z)
+				wmi.scale = Vector3(side, 1, 1)
+				add_child(wmi)
+				_wheels.append(wmi)
+	else:
+		_vis(Vector3(0, 1.4, 0), Vector3(WIDTH, 2.0, LENGTH), dark)
+	# Headlights: hard white beams; cyan glow strips light the bay.
+	for x in [-0.85, 0.85]:
+		var hl := SpotLight3D.new()
+		hl.position = Vector3(x, 1.0, -3.8)
+		hl.light_energy = 7.0
+		hl.spot_range = 40.0
+		hl.spot_angle = 28.0
+		hl.shadow_enabled = true
+		add_child(hl)
+	var work := OmniLight3D.new()
+	work.light_color = Color(0.4, 0.85, 1.0)
+	work.light_energy = 1.4
+	work.omni_range = 6.0
+	work.position = Vector3(0, BED_HEIGHT + 1.7, 1.0)
+	add_child(work)
 	var dash := OmniLight3D.new() # dim dashboard glow so you can see the driver
 	dash.light_color = Color(0.4, 0.9, 0.7)
 	dash.light_energy = 0.8
 	dash.omni_range = 2.0
 	dash.position = Vector3(-0.4, 1.5, -3.1)
 	add_child(dash)
-	_vis(Vector3(0, 0.95, -3.62), Vector3(WIDTH - 0.2, 0.5, 0.2), dark) # bull bar
-	for x in [-0.9, 0.0, 0.9]:
-		_vis(Vector3(x, 0.95, -3.75), Vector3(0.12, 0.6, 0.12), armour)
-	# Wheels.
-	for z in [-2.4, 0.2, 2.4]:
-		for side in [-1.0, 1.0]:
-			var w := Props.cylinder(self, Vector3(side * (WIDTH * 0.5 - 0.15), 0.45, z), 0.45, 0.35, dark, Vector3(0, 0, PI / 2.0))
-			w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	# Headlights and a roof spotlight.
-	for x in [-0.95, 0.95]:
-		_vis(Vector3(x, 1.0, -3.6), Vector3(0.3, 0.18, 0.05), Mat.emissive(Color(1.0, 0.95, 0.8), 6.0))
-		var hl := SpotLight3D.new()
-		hl.position = Vector3(x, 1.0, -3.7)
-		hl.light_energy = 6.0
-		hl.spot_range = 35.0
-		hl.spot_angle = 30.0
-		hl.shadow_enabled = true
-		add_child(hl)
-	_vis(Vector3(0, BED_HEIGHT + 0.25, 3.35), Vector3(2.2, 0.1, 0.05), Mat.emissive(Color(1.0, 0.1, 0.05), 3.0)) # tail lights
-	var work := OmniLight3D.new() # work light over the bed so the crew can see each other
-	work.light_color = Color(1.0, 0.85, 0.6)
-	work.light_energy = 1.6
-	work.omni_range = 8.0
-	work.position = Vector3(0, BED_HEIGHT + 2.4, 1.0)
-	add_child(work)
-	var beacon := OmniLight3D.new()
-	beacon.position = Vector3(0, 2.4, -2.4)
-	beacon.light_color = Color(1.0, 0.55, 0.1)
-	beacon.light_energy = 2.0
-	beacon.omni_range = 10.0
-	beacon.set_script(preload("res://scripts/fx/flicker.gd"))
-	add_child(beacon)
-	_vis(Vector3(0, 2.25, -2.4), Vector3(0.25, 0.12, 0.25), Mat.emissive(Color(1.0, 0.55, 0.1), 4.0))
 	# Rook, the driver.
 	var rook := Humanoid.new()
 	rook.build({"zombie": false,
@@ -166,7 +153,7 @@ func _build() -> void:
 	_engine.unit_size = 8.0
 	_engine.autoplay = true
 	add_child(_engine)
-	_bed_zone = AABB(Vector3(-WIDTH * 0.5, BED_HEIGHT - 0.3, -1.3), Vector3(WIDTH, 2.5, 4.9))
+	_bed_zone = AABB(Vector3(-WIDTH * 0.5, BED_HEIGHT - 0.3, -1.3), Vector3(WIDTH, 2.3, 4.9))
 
 
 func _solid(pos: Vector3, size: Vector3, mat: Material) -> Node3D:
@@ -233,6 +220,8 @@ func _physics_process(delta: float) -> void:
 		dist = lerpf(dist, net_dist, minf(delta * 8.0, 1.0))
 	_place(false)
 	_engine.pitch_scale = lerpf(_engine.pitch_scale, 0.3 + speed * 0.05, delta * 3.0)
+	for wmi in _wheels:
+		wmi.rotate_object_local(Vector3.RIGHT, -speed * delta / 0.56)
 
 
 func _server_drive(delta: float) -> void:

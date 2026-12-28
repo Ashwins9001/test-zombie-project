@@ -257,7 +257,7 @@ const CHAPTERS := [
 		"burning": 4,
 		"lamp_spacing": 24.0,
 		"vehicle": true, # keep the middle of the road clear for the truck
-		"truck": {"start": 20.0, "speed": 6.0, "stops": [95.0, 228.0]},
+		"truck": {"start": 20.0, "speed": 8.5, "stops": [95.0, 228.0]},
 		"rack": ["rocket", "torch", "rifle", "akimbo_smg", "akimbo_revolver"],
 		"events": [
 			{"type": "line", "at": 40.0, "speaker": "ROOK", "text": "Keep them off the sides! Every claw on this armour is coming out of my paycheck!"},
