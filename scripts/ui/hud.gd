@@ -70,8 +70,36 @@ func _ready() -> void:
 	sh.code = """
 shader_type canvas_item;
 uniform vec2 screen = vec2(1920.0, 1080.0);
+uniform int kind = 0;
+float seg(vec2 p, vec2 a, vec2 b, float w) {
+	vec2 pa = p - a, ba = b - a;
+	float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+	return 1.0 - smoothstep(w * 0.6, w, length(pa - ba * h));
+}
 void fragment() {
 	vec2 p = (UV - 0.5) * screen / screen.y;
+	if (kind == 1) {
+		// ACOG: a wide eyepiece with a soft dark ring and the housing's
+		// shadow, an illuminated chevron and a bullet-drop ladder below it.
+		float r = length(p);
+		float ring = smoothstep(0.36, 0.47, r);
+		float housing = smoothstep(0.47, 0.5, r);
+		float shade = ring * 0.92 + housing;
+		float chev = seg(p, vec2(-0.022, 0.024), vec2(0.0, 0.0), 0.0035) + seg(p, vec2(0.022, 0.024), vec2(0.0, 0.0), 0.0035);
+		chev += seg(p, vec2(0.0, 0.0), vec2(0.0, -0.002), 0.003);
+		float ladder = seg(p, vec2(0.0, 0.03), vec2(0.0, 0.17), 0.0015) * 0.0;
+		for (int i = 1; i <= 4; i++) {
+			float y = 0.035 * float(i) + 0.01;
+			float w = 0.018 - 0.003 * float(i);
+			ladder += seg(p, vec2(-w, y), vec2(w, y), 0.0016);
+		}
+		ladder += seg(p, vec2(0.0, 0.03), vec2(0.0, 0.155), 0.0014);
+		ladder += seg(p, vec2(-0.3, 0.0), vec2(-0.1, 0.0), 0.0016) + seg(p, vec2(0.1, 0.0), vec2(0.3, 0.0), 0.0016);
+		vec4 c = vec4(0.0, 0.0, 0.0, clamp(shade + ladder * 0.85, 0.0, 1.0));
+		c = mix(c, vec4(1.0, 0.15, 0.08, 1.0), clamp(chev, 0.0, 1.0));
+		COLOR = c;
+		return;
+	}
 	float r = length(p);
 	float edge = smoothstep(0.42, 0.435, r);
 	float line = (abs(p.x) < 0.0012 || abs(p.y) < 0.0012) ? 1.0 : 0.0;
@@ -415,6 +443,7 @@ func _update_local(p, delta: float) -> void:
 	if dark:
 		var vs := get_viewport().get_visible_rect().size
 		(scope.material as ShaderMaterial).set_shader_parameter("screen", vs)
+		(scope.material as ShaderMaterial).set_shader_parameter("kind", p.scope_kind)
 	scare_rect.color.a = clampf(p.scare_flash, 0.0, 1.0) * 0.45
 	stamina_bar.visible = p.stamina < 99.0 and not p.dead
 	stamina_bar.value = p.stamina

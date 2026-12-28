@@ -60,6 +60,8 @@ var _ads := 0.0
 var _charge := 0.0
 var _sawing := false
 var _swing := 0.0
+var _swing_combo := 3 # so the first click plays swing 0
+var _swing_gap := 9.0 # seconds since the last swing ended
 var _grinding := false # chain biting into something: violent shake, pushed in
 var _gore := 0.0 # 0..1 how much blood is on the blade
 var _gore_mats: Array = [] # [material, clean colour] that blood darkens
@@ -82,6 +84,14 @@ var _arm: Node3D # left arm that reaches up to the helmet switch
 var _arm_t := -1.0
 # Left hand during reloads (modelled gloves only)
 var _lh: Node3D
+var gun2: Node3D # akimbo: the left-hand gun
+var flash2: Node3D
+var flash2_light: OmniLight3D
+var _flash2_time := 0.0
+var _akimbo_side := 0
+var _kick1 := 0.0 # akimbo per-gun recoil
+var _kick2 := 0.0
+var _model_children := 0 # how many of gun's children are the weapon itself (before the hands)
 var _lh_rest_pos := Vector3.ZERO
 var _lh_rest_rot := Vector3.ZERO
 var _l_elbow := Vector3.ZERO
@@ -117,11 +127,31 @@ func set_weapon(id: String) -> void:
 	_spent = false
 	_inspect = -1.0
 	_cycle = -1.0
-	_build(id)
+	if gun2:
+		gun2.queue_free()
+		gun2 = null
+	flash2 = null
+	if id.begins_with("akimbo_"):
+		_build(id.substr(7))
+		_build_akimbo(id.substr(7))
+	else:
+		_build(id)
 
 
 func on_fire() -> void:
-	_kick = 1.0
+	if gun2:
+		# Akimbo: the guns take turns, each kicking on its own.
+		_akimbo_side = 1 - _akimbo_side
+		_kick = 0.35
+		if _akimbo_side == 1:
+			_kick2 = 1.0
+			_flash2_time = 0.05
+			if flash2:
+				flash2.rotation.z = randf() * TAU
+			return
+		_kick1 = 1.0
+	else:
+		_kick = 1.0
 	_flash_time = 0.05
 	_blowback = 1.0
 	_inspect = -1.0
@@ -152,6 +182,47 @@ func on_shove() -> void:
 
 func on_swing() -> void:
 	_swing = 1.0
+	if weapon_id in ["chainsword", "breaker"]:
+		# Chain the next swing of the combo if you keep clicking; a pause resets it.
+		_swing_combo = (_swing_combo + 1) % SWINGS.size() if _swing_gap < 0.5 else 0
+		_swing_gap = 0.0
+		_trail_pts.clear()
+
+
+## Which swing of the combo is playing (0..3): the player uses it for damage.
+func swing_index() -> int:
+	return _swing_combo
+
+
+# Greatsword combo, offsets of the whole weapon over one swing (0..1):
+# wind up, a fast cut with a long follow-through, then recover.
+const SWINGS := [
+	[ # 0: right-to-left horizontal cleave
+		[0.0, Vector3.ZERO, Vector3.ZERO],
+		[0.22, Vector3(0.3, 0.1, -0.1), Vector3(0.15, -0.7, -0.5)],
+		[0.42, Vector3(-0.3, -0.05, -0.2), Vector3(-0.1, 1.2, 0.9)],
+		[0.62, Vector3(-0.38, -0.12, -0.12), Vector3(-0.25, 1.35, 1.1)],
+		[1.0, Vector3.ZERO, Vector3.ZERO]],
+	[ # 1: backhand rising slash, left to right
+		[0.0, Vector3.ZERO, Vector3.ZERO],
+		[0.2, Vector3(-0.25, -0.12, -0.1), Vector3(-0.35, 0.8, 1.1)],
+		[0.42, Vector3(0.28, 0.15, -0.2), Vector3(0.4, -1.1, -0.8)],
+		[0.62, Vector3(0.35, 0.2, -0.12), Vector3(0.5, -1.25, -1.0)],
+		[1.0, Vector3.ZERO, Vector3.ZERO]],
+	[ # 2: overhead chop straight down
+		[0.0, Vector3.ZERO, Vector3.ZERO],
+		[0.26, Vector3(-0.05, 0.15, -0.1), Vector3(1.0, 0.15, 0.15)],
+		[0.46, Vector3(-0.08, -0.28, -0.25), Vector3(-0.9, 0.1, 0.1)],
+		[0.66, Vector3(-0.08, -0.32, -0.2), Vector3(-1.05, 0.1, 0.1)],
+		[1.0, Vector3.ZERO, Vector3.ZERO]],
+	[ # 3: finisher - a big diagonal down-left with the whole body behind it
+		[0.0, Vector3.ZERO, Vector3.ZERO],
+		[0.3, Vector3(0.25, 0.2, -0.05), Vector3(0.8, -0.8, -0.9)],
+		[0.5, Vector3(-0.3, -0.25, -0.25), Vector3(-0.8, 1.1, 1.0)],
+		[0.72, Vector3(-0.36, -0.32, -0.18), Vector3(-0.95, 1.25, 1.15)],
+		[1.0, Vector3.ZERO, Vector3.ZERO]],
+]
+const SWING_TIME := [0.5, 0.5, 0.55, 0.7] # seconds per swing
 
 
 ## Quick melee (G): a combat knife combo - a backhand slash, then an
@@ -249,7 +320,10 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 	if _hitstop > 0.0:
 		_hitstop -= delta # the blade sticks in for a beat
 	else:
-		_swing = move_toward(_swing, 0.0, delta * 3.2)
+		var big := weapon_id in ["chainsword", "breaker"]
+		_swing = move_toward(_swing, 0.0, delta * (1.0 / float(SWING_TIME[_swing_combo]) if big else 3.2))
+		if _swing == 0.0:
+			_swing_gap += delta
 	if _gore > 0.0 and not _gore_mats.is_empty():
 		_gore = maxf(0.0, _gore - delta * 0.008)
 		if Engine.get_process_frames() % 30 == 0:
@@ -285,6 +359,9 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 		roll = 0.5
 	var shove_curve := sin(_shove * PI)
 	var swing_curve := sin(_swing * PI)
+	var big_swing := weapon_id in ["chainsword", "breaker"]
+	if big_swing:
+		swing_curve = 0.0 # the combo track below drives it instead
 	var melee_k := 1.0 - _melee # 0 -> 1 through the slash
 	var melee_dip := sin(_melee * PI) # gun ducks out of the way
 
@@ -304,6 +381,15 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 		_kick * (0.12 - ads_e * 0.08) - reload * dip_x + _sway.y + _retract * 0.6 - _sprint * 0.3 + cp * 0.5 - swing_curve * 0.9,
 		_sway.x + shove_curve * 0.5 + _sprint * 0.6 + swing_curve * 1.4 - cp * 0.3,
 		reload * roll + shove_curve * 0.6 + sin(_bob * 0.5) * 0.02 * bob_amt + raise * 0.22 + _slide * 0.35 + _crouch * 0.05)
+
+	if big_swing and _swing > 0.0:
+		var sw := _sample(SWINGS[_swing_combo], 1.0 - _swing, {})
+		position += sw[0]
+		rotation += sw[1]
+		var k := 1.0 - _swing
+		var cut: Array = SWINGS[_swing_combo]
+		if k > float(cut[1][0]) and k < float(cut[3][0]) + 0.05:
+			_trail_pts.append([transform * (gun.transform * Vector3(0, 0.03, -1.1)), transform * (gun.transform * Vector3(0, 0.03, -0.35)), 0.0])
 
 	# Melee: the gun is shoved down and right, out of the knife's way.
 	if not _reload_keys.is_empty():
@@ -333,6 +419,18 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 		flash.visible = show_flash
 	if flash_light:
 		flash_light.visible = show_flash
+	if gun2:
+		_flash2_time -= delta
+		flash2.visible = _flash2_time > 0.0
+		flash2_light.visible = _flash2_time > 0.0
+		_kick1 = move_toward(_kick1, 0.0, delta * 9.0)
+		_kick2 = move_toward(_kick2, 0.0, delta * 9.0)
+		var ka := sin(_kick1 * PI * 0.5)
+		var kb := sin(_kick2 * PI * 0.5)
+		gun.position = Vector3(0, ka * 0.02, ka * 0.07)
+		gun.rotation = Vector3(ka * 0.22, 0, 0)
+		gun2.position = AKIMBO_LEFT + Vector3(0, kb * 0.02, kb * 0.07)
+		gun2.rotation = Vector3(kb * 0.22, 0, 0)
 	_animate_specials(delta)
 
 
@@ -573,8 +671,11 @@ func _build(id: String) -> void:
 				sight_height = 0.04
 			"smg":
 				sight_height = 0.058
+			"rifle":
+				sight_height = 0.095 # ACOG axis
 			"rocket":
 				sight_height = 0.13
+	_model_children = gun.get_child_count()
 	muzzle = Node3D.new()
 	muzzle.position = Vector3(0, 0.02, -length)
 	gun.add_child(muzzle)
@@ -667,6 +768,11 @@ func _build_knife() -> void:
 		_blob(Vector3(0, -0.01, 0.03), Vector3(0.05, 0.065, 0.09), glove) # gloved fist
 	gun = body_node
 	_knife.visible = false
+	if _trail_mesh == null:
+		_build_trail()
+
+
+func _build_trail() -> void:
 	_trail_mesh = ImmediateMesh.new()
 	_trail = MeshInstance3D.new()
 	_trail.mesh = _trail_mesh
@@ -1175,13 +1281,14 @@ const MELEE_STAB := [
 
 
 func _update_knife(delta: float, k: float) -> void:
-	if _knife == null:
-		return
-	_knife.visible = _melee > 0.0
 	for p in _trail_pts:
 		p[2] += delta
 	while not _trail_pts.is_empty() and float(_trail_pts[0][2]) > 0.12:
 		_trail_pts.pop_front()
+	if _knife == null:
+		_draw_trail(Color(1.0, 0.75, 0.6) if _gore > 0.2 else Color(0.85, 0.95, 1.0))
+		return
+	_knife.visible = _melee > 0.0
 	if _knife_sleeve:
 		_knife_sleeve.visible = _melee > 0.0
 	if _melee > 0.0:
@@ -1192,14 +1299,22 @@ func _update_knife(delta: float, k: float) -> void:
 			_aim_limb(_knife_sleeve, _knife.transform * Vector3(0.0, -0.01, 0.1), Vector3(0.32, -0.62, 0.45))
 		if k > 0.18 and k < 0.72:
 			_trail_pts.append([_knife.transform * Vector3(0, 0, -0.25), _knife.transform * Vector3(0, 0, -0.07), 0.0])
+	_draw_trail(Color(0.85, 0.95, 1.0))
+
+
+func _draw_trail(c: Color) -> void:
+	if _trail_mesh == null:
+		if _trail_pts.is_empty() or display:
+			return
+		_build_trail()
 	_trail_mesh.clear_surfaces()
 	if _trail_pts.size() >= 2:
 		_trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 		for p in _trail_pts:
 			var a := clampf(1.0 - float(p[2]) / 0.12, 0.0, 1.0)
-			_trail_mesh.surface_set_color(Color(0.85, 0.95, 1.0, a * 0.55))
+			_trail_mesh.surface_set_color(Color(c, a * 0.55))
 			_trail_mesh.surface_add_vertex(p[0])
-			_trail_mesh.surface_set_color(Color(0.85, 0.95, 1.0, 0.0))
+			_trail_mesh.surface_set_color(Color(c, 0.0))
 			_trail_mesh.surface_add_vertex(p[1])
 		_trail_mesh.surface_end()
 
@@ -1421,3 +1536,62 @@ func _reload_track(id: String) -> Array:
 		[0.85, rk + pull + Vector3(-0.01, 0.0, 0.01), rrot, {}, "slide_fwd"],
 		[1.0, fore, Z]])
 	return keys
+
+
+# ---------------------------------------------------------------- akimbo
+
+const AKIMBO_LEFT := Vector3(-0.4, 0.0, 0.03) # left gun, relative to the right one
+
+
+## Akimbo: a copy of the gun in the left hand. The usual support hand comes off
+## the right gun and grips the second one instead; each gun gets its own flash.
+func _build_akimbo(base: String) -> void:
+	gun2 = Node3D.new()
+	add_child(gun2)
+	gun2.position = AKIMBO_LEFT
+	for i in _model_children:
+		gun2.add_child(gun.get_child(i).duplicate())
+	if _lh:
+		for n in [_lh, _l_fore_limb, _l_sleeve, _l_upper]:
+			if n:
+				n.queue_free()
+		_lh = null
+		_held = {}
+		_l_fore_limb = null
+		_l_sleeve = null
+		_l_upper = null
+	var grip := Vector3(0, -0.08, 0.025) if base == "pistol" else (Vector3(0, -0.09, 0.0) if base == "revolver" else Vector3(0, -0.07, 0.06))
+	var glove := Mat.organic(Color(0.07, 0.065, 0.06), 0.4, 0.0, 0.65, 0.0, 3)
+	var sleeve: Material = sleeve_mat if sleeve_mat else Mat.organic(Color(0.2, 0.22, 0.16), 0.5, 0.1, 0.9, 0.0, 4)
+	var keep := gun
+	gun = gun2
+	if display:
+		pass
+	elif glb().has("Hand_Grip"):
+		var lh := _model_mesh("Hand_Grip", {"Glove": glove, "GlovePad": Mat.flat(Color(0.05, 0.055, 0.05), 0.6, 0.3)}, gun2)
+		lh.transform = Transform3D(Basis.from_euler(Vector3(0.25, 0, 0)).scaled(Vector3(-1, 1, 1)), grip)
+	else:
+		_blob(grip, Vector3(0.05, 0.07, 0.09), glove)
+	if not display:
+		var hand := grip + Vector3(-0.012, -0.01, 0.0)
+		var elbow := hand + Vector3(-0.09, -0.16, 0.22)
+		_limb(hand + Vector3(0, -0.02, 0.03), elbow, 0.035, glove)
+		_limb(elbow, elbow + Vector3(-0.22, -0.42, 0.75), 0.055, sleeve)
+		_limb(hand + Vector3(0, -0.01, 0.06), elbow, 0.045, sleeve)
+	gun = keep
+	# Second muzzle flash.
+	var m2 := Node3D.new()
+	m2.position = muzzle.position
+	gun2.add_child(m2)
+	var keep_m := muzzle
+	var keep_f := flash
+	var keep_l := flash_light
+	muzzle = m2
+	_build_flash()
+	flash2 = flash
+	flash2_light = flash_light
+	muzzle = keep_m
+	flash = keep_f
+	flash_light = keep_l
+	flash2.visible = false
+	flash2_light.visible = false

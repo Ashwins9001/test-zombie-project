@@ -272,14 +272,23 @@ def build_rifle():
     ps.append(rcyl((0, 0.0, 0.13), (0, 0.0, 0.3), 0.015, METAL, v=16))
     ps.append(loft("stock", col, [(0.2, 0.022, -0.05, 0.035), (0.33, 0.024, -0.075, 0.03)], POLY, ring=12, power=3.5))
     ps.append(rbox((0, -0.02, 0.338), (0.046, 0.11, 0.015), RUBBER, 0.006))
-    # Red-dot sight: tube housing, lens and the dot.
-    ps.append(rbox((0, 0.05, -0.06), (0.03, 0.01, 0.06), METAL, 0.002)) # mount
-    for z in (-0.09, -0.03):
-        ps.append(rcyl((0, 0.07, z - 0.008), (0, 0.07, z + 0.008), 0.022, METAL, v=24))
-    ps.append(rbox((0, 0.07, -0.06), (0.04, 0.004, 0.06), METAL, 0.001))
-    ps.append(rcyl((0, 0.07, -0.098), (0, 0.07, -0.1), 0.018, LENS, v=24))
-    ps.append(rbox((0, 0.07, -0.09), (0.004, 0.004, 0.002), DOT, 0.0))
-    ps.append(rcyl((0.024, 0.07, -0.06), (0.032, 0.07, -0.06), 0.008, METAL, v=10)) # brightness knob
+    # 4x prism scope (ACOG-style) on a tall mount: a forged housing that
+    # narrows towards the eyepiece, objective bell, eyepiece with rubber cup,
+    # windage/elevation turrets and a fibre-optic illuminator on top. The
+    # sight axis is at y = 0.095.
+    ps.append(rbox((0, 0.052, -0.06), (0.032, 0.014, 0.07), METAL, 0.003)) # mount base
+    ps.append(rbox((0, 0.064, -0.06), (0.022, 0.014, 0.05), METAL, 0.003)) # riser
+    ps.append(rcyl((0, 0.095, -0.12), (0, 0.095, -0.03), 0.021, METAL, r2=0.017, v=24)) # housing
+    ps.append(rbox((0, 0.082, -0.075), (0.036, 0.022, 0.07), METAL, 0.008)) # forged body
+    ps.append(rcyl((0, 0.095, -0.15), (0, 0.095, -0.12), 0.024, METAL, v=24)) # objective bell
+    ps.append(rcyl((0, 0.095, -0.151), (0, 0.095, -0.153), 0.02, LENS, v=24)) # objective lens
+    ps.append(rcyl((0, 0.095, -0.03), (0, 0.095, -0.005), 0.016, METAL, v=24)) # eyepiece
+    ps.append(rcyl((0, 0.095, -0.005), (0, 0.095, 0.008), 0.017, RUBBER, v=24)) # eye cup
+    ps.append(rcyl((0, 0.095, 0.0), (0, 0.095, 0.002), 0.013, LENS, v=24)) # ocular lens
+    ps.append(rcyl((0.0, 0.118, -0.08), (0.0, 0.128, -0.08), 0.008, METAL, v=12)) # elevation turret
+    ps.append(rcyl((0.022, 0.095, -0.08), (0.032, 0.095, -0.08), 0.008, METAL, v=12)) # windage turret
+    ps.append(rcyl((0, 0.116, -0.13), (0, 0.116, -0.04), 0.005, DOT, v=8)) # fibre optic
+    ps.append(rbox((0, 0.116, -0.135), (0.012, 0.008, 0.012), METAL, 0.002)) # fibre cap
     # Foregrip and flashlight
     ps.append(rcyl((0, -0.03, -0.32), (0, -0.09, -0.33), 0.015, POLY, v=12))
     ps.append(rcyl((0.035, 0.012, -0.36), (0.035, 0.012, -0.42), 0.012, METAL, v=14))

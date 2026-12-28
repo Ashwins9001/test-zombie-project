@@ -128,6 +128,7 @@ var damage_flash := 0.0
 var scare_flash := 0.0
 var aiming := false
 var scoped := false
+var scope_kind := 0 # 0 sniper scope, 1 ACOG
 var _regen_wait := 0.0
 var _slide_t := 0.0
 var _slide_speed := 0.0
@@ -634,7 +635,9 @@ func _local_physics(delta: float) -> void:
 	var wall_dist := _wall_distance()
 	view_model.update(delta, move_speed, sprinting, is_on_floor(), wall_dist, aiming, sliding, crouched)
 	var ads: float = view_model.ads_amount()
-	scoped = bool(w.get("scope", false)) and ads > 0.85
+	var sc = w.get("scope", false)
+	scoped = (sc is bool and sc or sc is String) and ads > 0.85
+	scope_kind = 1 if sc is String and sc == "acog" else 0
 	_update_third_person(delta, w, ads)
 	view_model.visible = not dead and not scoped and not _tp_shown
 	flashlight.visible = flashlight_on
@@ -1487,28 +1490,43 @@ func _chainsword_tick(delta: float, w: Dictionary, revving: bool) -> void:
 		return
 	view_model.set_grinding(false)
 	if Input.is_action_pressed("shoot") and fire_cooldown <= 0.0:
-		fire_cooldown = float(w["rate"])
 		view_model.on_swing()
-		Sfx.play_ui("chainsword_swing", -1.0, 0.06)
-		var hits := 0
-		for z in get_tree().get_nodes_in_group("zombies"):
-			if z.is_dead():
-				continue
-			var to: Vector3 = z.global_position - global_position
-			to.y = 0.0
-			if to.length() < float(w["range"]) * (1.3 if z.is_boss else 1.0) and forward.dot(to.normalized()) > 0.2:
-				z.server_knock.rpc_id(1, (to.normalized() + forward).normalized(), float(w["force"]), float(w["damage"]), peer_id)
-				Fx.gore(level.fx_root, z.global_position + Vector3.UP * 1.2 * z.size_scale(), -forward + Vector3.UP * 0.5)
-				hits += 1
-		if hits > 0:
-			level.hud.show_hit(false)
-			Sfx.play_ui("hit_flesh", -1.0)
-			Sfx.play_ui("saw_grind", -4.0, 0.08)
-			shake = maxf(shake, 2.2)
-			view_model.add_gore(0.12)
-			view_model.hitstop(0.07)
-			level.hud.blood_splat(0.25 + 0.1 * hits)
-		_make_noise()
+		var combo: int = view_model.swing_index()
+		var times: Array = view_model.SWING_TIME
+		fire_cooldown = float(times[combo]) * 0.85
+		Sfx.play_ui("chainsword_swing", -1.0 if combo < 3 else 1.5, 0.06)
+		# The blade connects at the cut, not on the click.
+		var cut: float = float(view_model.SWINGS[combo][2][0]) * float(times[combo]) * 0.75
+		get_tree().create_timer(cut).timeout.connect(_chainsword_hit.bind(w, combo))
+
+
+## The moment a greatsword swing connects. Each swing of the combo has its own
+## arc; the finisher hits hardest, knocks them flying and shakes the screen.
+func _chainsword_hit(w: Dictionary, combo: int) -> void:
+	if dead or weapon_id != "chainsword":
+		return
+	var forward := -global_transform.basis.z
+	var arc: float = [0.15, 0.15, 0.55, 0.05][combo] # overhead chop is narrow, sweeps are wide
+	var mult: float = [1.0, 1.0, 1.35, 1.8][combo]
+	var hits := 0
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z.is_dead():
+			continue
+		var to: Vector3 = z.global_position - global_position
+		to.y = 0.0
+		if to.length() < float(w["range"]) * (1.3 if z.is_boss else 1.0) and forward.dot(to.normalized()) > arc:
+			z.server_knock.rpc_id(1, (to.normalized() + forward).normalized(), float(w["force"]) * mult, float(w["damage"]) * mult, peer_id)
+			Fx.gore(level.fx_root, z.global_position + Vector3.UP * 1.2 * z.size_scale(), -forward + Vector3.UP * 0.5)
+			hits += 1
+	if hits > 0:
+		level.hud.show_hit(false)
+		Sfx.play_ui("hit_flesh", -1.0)
+		Sfx.play_ui("saw_grind", -4.0, 0.08)
+		shake = maxf(shake, 2.2 * mult)
+		view_model.add_gore(0.12)
+		view_model.hitstop(0.05 + 0.04 * combo)
+		level.hud.blood_splat(0.25 + 0.1 * hits)
+	_make_noise()
 
 
 ## Helion Charge Laser: hold to charge, release to fire. Damage and piercing grow with charge.
@@ -1728,7 +1746,7 @@ func _aim_dir(origin: Vector3) -> Vector3:
 
 func _update_third_person(delta: float, w: Dictionary, ads: float) -> void:
 	# Scoped weapons always aim in first person.
-	var want_tp := third_person and not dead and not (bool(w.get("scope", false)) and aiming)
+	var want_tp := third_person and not dead and not (str(w.get("scope", false)) != "false" and aiming)
 	_tp_amount = move_toward(_tp_amount, 1.0 if want_tp else 0.0, delta * 5.0)
 	# In a cutscene the camera is elsewhere: show your whole body (it's in shot).
 	var shown: bool = _tp_amount > 0.5 or (level != null and level.cinematic)

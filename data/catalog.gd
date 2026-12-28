@@ -24,6 +24,20 @@ const WEAPONS := {
 		"spread": 0.004, "move_spread": 0.03, "pellets": 1, "range": 100.0, "recoil": 0.04, "pierce": 3,
 		"ads_fov": 58.0,
 	},
+	"akimbo_revolver": {
+		"name": "Twin Hammers", "slot": 1, "kind": "gun", "model": "revolver", "sound": "shot_magnum",
+		"damage": 80.0, "rate": 0.17, "auto": false, "mag": 12, "reserve": -1, "reload": 2.6,
+		"spread": 0.012, "move_spread": 0.035, "pellets": 1, "range": 90.0, "recoil": 0.03, "pierce": 3,
+		"ads_fov": 0.0, "akimbo": true,
+		"desc": "A magnum in each hand. Click as fast as you like; they take turns.",
+	},
+	"akimbo_smg": {
+		"name": "Twin Wasps", "slot": 0, "kind": "gun", "model": "smg", "sound": "shot_smg",
+		"damage": 19.0, "rate": 0.04, "auto": true, "mag": 100, "reserve": 800, "reload": 2.6,
+		"spread": 0.035, "move_spread": 0.05, "pellets": 1, "range": 60.0, "recoil": 0.005, "pierce": 1,
+		"ads_fov": 0.0, "akimbo": true,
+		"desc": "Two PDWs, hip fire only. A wall of lead at close range.",
+	},
 	"smg": {
 		"name": "Wasp PDW", "slot": 0, "kind": "gun", "model": "smg", "sound": "shot_smg",
 		"damage": 20.0, "rate": 0.065, "auto": true, "mag": 50, "reserve": 650, "reload": 2.0,
@@ -40,7 +54,7 @@ const WEAPONS := {
 		"name": "AR-77 Pulse Carbine", "slot": 0, "kind": "gun", "model": "rifle", "sound": "shot_rifle",
 		"damage": 33.0, "rate": 0.09, "auto": true, "mag": 40, "reserve": 360, "reload": 2.3,
 		"spread": 0.009, "move_spread": 0.035, "pellets": 1, "range": 120.0, "recoil": 0.01, "pierce": 2,
-		"ads_fov": 50.0,
+		"ads_fov": 34.0, "scope": "acog",
 	},
 	"auto_shotgun": {
 		"name": "Riot Cannon", "slot": 0, "kind": "gun", "model": "auto_shotgun", "sound": "shot_shotgun",
@@ -103,7 +117,7 @@ const WEAPONS := {
 }
 
 ## Guns on the rack in the chapter 1 shelter. Take one, swap any time.
-const STARTER_WEAPONS := ["chainsword", "smg", "shotgun", "sniper", "rifle", "torch", "helion", "rocket"]
+const STARTER_WEAPONS := ["chainsword", "smg", "akimbo_smg", "shotgun", "sniper", "rifle", "torch", "helion", "rocket"]
 ## Specials that can turn up in side alleys and boss arenas.
 const SPECIAL_WEAPONS := ["lance", "ripsaw", "furnace", "breaker"]
 
@@ -119,6 +133,8 @@ const SHOP_ITEMS := [
 	{"id": "helion", "kind": "weapon", "price": 1000, "desc": "Charge-up laser that pierces everything."},
 	{"id": "rocket", "kind": "weapon", "price": 1300, "desc": "Rocket launcher. Huge blast radius."},
 	{"id": "revolver", "kind": "weapon", "price": 500, "desc": "Replaces your pistol. Slow, brutal, unlimited ammo."},
+	{"id": "akimbo_revolver", "kind": "weapon", "price": 900, "desc": "Two magnums at once. Replaces your sidearm."},
+	{"id": "akimbo_smg", "kind": "weapon", "price": 800, "desc": "Two PDWs, hip fire only. Shreds anything close."},
 	{"id": "medkit", "kind": "item", "name": "Trauma Kit", "price": 250, "max": 1, "desc": "Hold H for 3 seconds to heal most of your missing health. Can also get you back up."},
 	{"id": "pills", "kind": "item", "name": "Combat Stim", "price": 150, "max": 1, "desc": "Press Q: +40 health and 6 seconds of unlimited stamina. Can also get you back up."},
 	{"id": "grenade", "kind": "item", "name": "Frag Grenade", "price": 200, "max": 2, "desc": "Press X to throw. Explodes after 2 seconds."},

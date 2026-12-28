@@ -55,6 +55,10 @@ Godot_v4.8-stable_win64.exe --path . -- --join=127.0.0.1 --name=Guest
 | `--shot=C:/x.png --shot_delay=S --shot_quit`, `--shot_tp` | Save a screenshot after S seconds (optionally third person) |
 | `--shot_at=M`, `--shot_turn=R` | Before the screenshot, move to M metres along the route, facing along it (plus R radians) |
 
+## Menu
+
+The game opens on a title screen with nothing but the flickering DARK MATTER title, a heartbeat, the piano score and a **PLAY** button. PLAY cuts through static to the setup screen: callsign, chapter, Go In Alone, Host / Join Co-op, Settings and Controls.
+
 ## Controls
 
 | Action | Key |
@@ -104,8 +108,10 @@ Chapters open with a camera fly-through cutscene (Space skips it in solo). Every
 
 **Enemies (the Bloomed):** Husks (the horde), **Sporers** (lob spore sacs), **Needlers** (bone-needle volleys), **Stalkers** (lunge and retreat), **Wisps** (floating orb-shooters), **Screamers** (hide dormant, then shriek for the horde), **Phasers** (blink short distances), **Berserkers** (tough and relentless, a flurry of fast hits). In daylight chapters, **swarm runners** are husks 40% faster. Bosses: the Shrieker, the Matriarch and the Behemoth.
 
-**Heavy starter weapons:** **Revenant Chainsword** (click to cleave, hold right click to rev; the chain teeth visibly run around the blade), **Hellfire Projector** (flamethrower), **Helion Charge Laser** (hold to charge), **Grimhammer Rocket Launcher**.
-**Weapons:** VK-9 Sidearm, Hammer Magnum, Wasp PDW, Breacher Shotgun, AR-77 Pulse Carbine, Riot Cannon and the Longwatch Rail Rifle (scoped). All guns can aim down sights.
+**Heavy starter weapons:** **Revenant Chainsword** (click repeatedly for a four-swing combo: cleave, backhand, overhead chop and a heavy finisher, each with a blade trail and a short hit-stop; hold right click to rev. The engine idles while you hold it and bogs down as the chain bites. Anything caught on the teeth is held in place, blood sprays onto the blade and your visor, and kills dismember: the head comes off and tumbles while the neck pumps), **Hellfire Projector** (flamethrower), **Helion Charge Laser** (hold to charge), **Grimhammer Rocket Launcher**.
+**Weapons:** VK-9 Sidearm, Hammer Magnum, **Twin Hammers** (akimbo magnums) and **Twin Wasps** (akimbo PDWs; the two guns fire in turn and kick independently, hip fire only), Wasp PDW, Breacher Shotgun, AR-77 Pulse Carbine (4x ACOG-style prism scope with an illuminated chevron and bullet-drop ladder), Riot Cannon and the Longwatch Rail Rifle (scoped). Every gun is a Blender model with gloved hands, its own inspect routine (V) and a hand-animated reload with matching foley.
+
+**Cars** (Blender sedans, hatchbacks and pickups) are solid: jump on the bonnet, then the roof. Shoot one and it starts smoking and burning below a third of its health, then blows a few seconds later (or at once if you keep shooting). The blast kills infected within 8 m and hurts players within 5 m. The body jumps and lands charred with the hood thrown open, and nearby cars chain-react. Grenades, rockets and gunship missiles set them off too.
 **Special weapons** (found in the world, slot 3): **Lumen Lance** (piercing beam), **Ripsaw** (grenade launcher with a chainsaw), **Furnace** (flamethrower), **Breaker Blade** (charge, then launch enemies).
 
 ## Settings and graphics
@@ -131,6 +137,8 @@ Set `HARROW_EXPORT=0` to build without exporting. `common.py` holds the shared h
 | `gunship.py` | `gunship.glb` | Vesper's gunship Corvid: armoured hull (boolean-cut cabin and doors), tandem open cockpit, wire-frame glazing, wing pods, chin turret, 4 rail missiles, 5-blade rotor and tail rotor as separate parts the game spins |
 | `characters.py` | `zombie_kit.glb`, `armor_kit.glb` | Parts that attach to the procedural rig (below): gaunt skulls, a fanged jaw, sinewy arms, hooked claws, ribs and a spine ridge for the infected; helmet, visor, cuirass, pauldrons, gauntlets, knee pads and pack for survivors |
 | `props.py` | `palms.glb`, `rocks.glb`, `wrecks.glb`, `bloom.glb`, `lifeguard.glb` | Palm trees, weathered sandstone rocks, three wrecked cars, glowing Bloom growths (metaballs) and a lifeguard tower |
+| `weapons.py` | `weapons.glb` | Every gun (pistol, revolver, PDW, both shotguns, carbine with ACOG, sniper, rocket launcher) with moving parts as separate nodes (`<gun>__mag`, `__slide`, `__bolt`, `__pump`, `__cylinder`...), plus the knife, gloved hands (grip, support and pointing poses), a bracer, a 12-gauge shell and a speedloader |
+| `cars.py` | `cars.glb` | Sedan, hatchback and pickup, each with a separately pivoted hood so it can blow open; paint is recoloured per car and charred when it explodes |
 | `landmarks.py` | `ferris.glb`, `carrier.glb`, `cathedral.glb` | Skyline landmarks: the Brightwater Ferris wheel (the wheel turns), the crashed carrier broken in two, a gothic cathedral |
 
 The techniques: lofted superellipse sections for hulls and limbs (`|x/a|^p + |y/b|^p = 1`; p = 2 is an ellipse, larger p is boxier), Exact booleans for cut-outs, a wireframe modifier for window frames, metaballs for organic growths, displacement noise for rocks, and smooth-by-angle shading.
@@ -336,6 +344,8 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 * Film grain (hashed noise per pixel and frame), chromatic aberration, vignette (darkens with distance from the screen centre), and red/green screen effects for damage and spore gas.
 
 **`ink_outline.gdshader`** draws the heavy outlines: a full-screen pass that compares each pixel's depth and normal with its neighbours (a Sobel-like edge test) and darkens edges, fading with distance. **`smog.gdshader`** is a low `FogVolume` of drifting noise that hugs the ground (chapter keys `smog`, `smog_height`, `smog_color`). **`thermal.gdshader`** is the infrared overlay (`material_overlay`) worn by enemies and teammates while the sight is on: additive white heat, strongest where the surface faces you (`N·V`), so bodies read as glowing figures through the smog. **`ocean.gdshader`**: two crossing sine swells displace the vertices (`0.22·sin(0.11x + 0.9t) + 0.16·sin(0.07z - 0.05x + 0.6t)`), the normal comes from finite differences of that height, a scrolling noise normal map adds chop, the colour mixes deep → shallow by a fresnel term `(1 - N·V)³`, and white foam rides the crests, strongest within 25 m of the shore.
+
+**`tools/gen_sfx.py`** designs the gunshots, foley, chainsaw and zombie voices offline with numpy/scipy (see the docstring for the layers each sound is built from). **`tools/gen_music.py`** writes the background score: a slow, out-of-tune piano in C minor built on the music box's falling figure, with additive piano strings (three detuned strings per note, stretched partials, felt hammer), a long hall and tape hiss. It loops seamlessly and plays on the menu and, quietly, in every chapter. **`tools/viewmodel_preview.tscn`** renders view-model poses (idle, inspect, reload, melee, chainsword swings, akimbo, ADS) to PNGs for checking animations: `--vm_out=DIR --vm_only=<id|swings|akimbo>`.
 
 **`tools/character_preview.gd`** lines up every character for inspection (`--close --shot` for close-up screenshots). **`tools/gen_voices.py`** collects every spoken line (cutscenes, outros, radio events and boss intros from `data/`, and `show_line`/`_radio` calls with literal text in `scripts/`), maps each speaker to a Windows voice with its own pitch and rate (NARRATOR Richard, COMMAND/RADIO David, MARIGOLD Linda, ROOK Mark, VESPER Zira, MAREN LOG Zira pitched down, SURVIVOR Mark pitched up, bosses Richard deep), and calls **`tools/tts.ps1`**, which renders SSML with the offline Windows speech synthesiser. It only records missing lines and deletes WAVs no line uses any more. Re-run it after editing any dialogue: `python tools/gen_voices.py`.
 

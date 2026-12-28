@@ -50,11 +50,14 @@ func _frames(n: int) -> void:
 		await get_tree().process_frame
 
 
+var ads := false
+
+
 func _step(seconds: float) -> void:
 	# Advance the view model by fixed steps so poses are repeatable.
 	var t := 0.0
 	while t < seconds:
-		vm.update(1.0 / 60.0, 0.0, false, true, 5.0)
+		vm.update(1.0 / 60.0, 0.0, false, true, 5.0, ads)
 		t += 1.0 / 60.0
 
 
@@ -70,6 +73,44 @@ func _run() -> void:
 		if a.begins_with("--vm_only="):
 			only = a.substr(10)
 	var ids := ["pistol", "revolver", "smg", "shotgun", "auto_shotgun", "rifle", "sniper", "rocket", "chainsword"]
+	if only == "akimbo":
+		for id in ["akimbo_smg", "akimbo_revolver"]:
+			vm.set_weapon(id)
+			_step(1.0)
+			await _shot(id + "_idle")
+			vm.on_fire()
+			_step(0.02)
+			await _shot(id + "_fire1")
+			_step(0.3)
+			vm.on_fire()
+			_step(0.02)
+			await _shot(id + "_fire2")
+			_step(0.5)
+			vm.on_reload(2.5)
+			_step(0.8)
+			await _shot(id + "_reload")
+			_step(2.5)
+		vm.set_weapon("rifle")
+		_step(1.0)
+		ads = true
+		_step(1.0)
+		await _shot("rifle_ads")
+		get_tree().quit()
+		return
+	if only == "swings":
+		vm.set_weapon("chainsword")
+		_step(1.0)
+		for c in 4:
+			vm.on_swing()
+			var tt: float = vm.SWING_TIME[vm.swing_index()]
+			var prev := 0.0
+			for f in [0.2, 0.42, 0.62]:
+				_step((f - prev) * tt)
+				prev = f
+				await _shot("swing%d_%.2f" % [c, f])
+			_step((1.0 - prev) * tt + 0.05)
+		get_tree().quit()
+		return
 	for id in ids:
 		if only != "" and id != only:
 			continue
