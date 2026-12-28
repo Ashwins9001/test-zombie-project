@@ -8,6 +8,7 @@ extends Node3D
 ##   --join=127.0.0.1             join a host
 ##   --name=Bob                   player name
 
+const SettingsPanel = preload("res://scripts/ui/settings_panel.gd")
 const Campaign = preload("res://data/campaign.gd")
 const Builder = preload("res://scripts/level/level_builder.gd")
 const Humanoid = preload("res://scripts/actors/humanoid.gd")
@@ -189,25 +190,10 @@ func _build_ui() -> void:
 	join_row.add_child(ip_edit)
 	join_row.add_child(UI.button("Join Co-op", _on_join, 150))
 	main_panel.add_child(join_row)
-	var fs := CheckButton.new()
-	fs.text = "Fullscreen (F11)"
-	fs.button_pressed = Game.settings["fullscreen"]
-	fs.toggled.connect(func(on: bool):
-		Game.settings["fullscreen"] = on
-		Game.apply_settings()
-		Game.save_settings())
-	main_panel.add_child(fs)
-	main_panel.add_child(UI.label("VOLUME", 15, Color(0.6, 0.6, 0.58)))
-	var vol := HSlider.new()
-	vol.min_value = 0.0
-	vol.max_value = 1.0
-	vol.step = 0.05
-	vol.value = float(Game.settings["volume"])
-	vol.value_changed.connect(func(v: float):
-		Game.settings["volume"] = v
-		Game.apply_settings()
-		Game.save_settings())
-	main_panel.add_child(vol)
+	var settings_panel := SettingsPanel.new()
+	settings_panel.visible = false
+	main_panel.add_child(UI.button("Settings & Graphics", func(): settings_panel.visible = true))
+	ui.add_child.call_deferred(settings_panel)
 	main_panel.add_child(UI.button("Quit", func(): get_tree().quit()))
 
 	lobby_panel = VBoxContainer.new()
@@ -237,7 +223,7 @@ func _build_ui() -> void:
 	help.offset_top = -330
 	help.offset_right = -40
 	help.offset_bottom = -40
-	var help_text := UI.label("CONTROLS\n\nWASD move   SHIFT sprint   SPACE jump\nMOUSE aim   LEFT CLICK shoot   R reload\nRIGHT CLICK / V shove   E use / revive\n1 / 2 / wheel switch weapons\nH first aid   Q pills   G grenade   F molotov\nESC menu   F11 fullscreen\n\nStick together. Reach the safe room.", 17, Color(0.8, 0.78, 0.74))
+	var help_text := UI.label("CONTROLS\n\nWASD move   SHIFT sprint (uses stamina)   SPACE jump\nC / CTRL crouch  -  while sprinting: SLIDE\n(jump or sprint during a slide to slide-cancel)\nLEFT CLICK shoot   RIGHT CLICK aim down sights   R reload\nV shove   E use / revive\n1 / 2 / 3 / wheel switch weapons (3 = special)\nH trauma kit   Q combat stim   G grenade   F firebomb\nESC menu   F11 fullscreen\n\nStick together. Reach the next shelter.", 17, Color(0.8, 0.78, 0.74))
 	help.add_child(help_text)
 
 

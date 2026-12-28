@@ -2,12 +2,16 @@ extends CharacterBody3D
 ## A survivor. Every peer has one Player node per connected player.
 ##
 ## Authority: the peer that owns this survivor (peer_id) is its "authority". Only
-## the authority reads input, moves it, fires its guns and tracks its health
-## and ammo. Other peers just display the replicated state (position, aim,
-## health, downed/dead) and play effects when told to via RPC.
+## the authority reads input, moves it, fires its weapons and tracks its health,
+## stamina and ammo. Other peers display the replicated state (position, aim,
+## crouch/slide, health, downed/dead) and play effects when told to via RPC.
 ##
-## Damage flow:   zombie (on host) -> receive_damage.rpc_id(owner) -> owner updates health
-## Shooting flow: owner raycasts locally -> zombie.server_hit.rpc_id(1) -> host applies damage
+## Damage flow:   enemy (on host) -> receive_damage.rpc_id(owner) -> owner updates health
+## Shooting flow: owner raycasts locally -> enemy.server_hit.rpc_id(1) -> host applies damage
+##
+## Movement: walk, sprint (drains stamina), crouch, jump, and SLIDE (crouch while
+## sprinting). During a slide, jump or crouch/sprint again to "slide cancel":
+## you pop out of the slide keeping your speed, so chained slides are fast.
 
 const Catalog = preload("res://data/catalog.gd")
 const Humanoid = preload("res://scripts/actors/humanoid.gd")
@@ -16,12 +20,28 @@ const Fx = preload("res://scripts/fx/fx.gd")
 const Mat = preload("res://scripts/fx/materials.gd")
 const NetUtil = preload("res://scripts/net/net_util.gd")
 
-const WALK_SPEED := 5.2
-const SPRINT_SPEED := 7.4
-const JUMP_VELOCITY := 5.0
+const WALK_SPEED := 5.0
+const SPRINT_SPEED := 7.8
+const CROUCH_SPEED := 2.6
+const ADS_SPEED_MULT := 0.6
+const SLIDE_SPEED := 11.5
+const SLIDE_DECEL := 8.5
+const SLIDE_TIME := 0.9
+const JUMP_VELOCITY := 5.2
 const GRAVITY := 16.0
 const EYE_HEIGHT := 1.62
+const CROUCH_EYE := 1.0
+const SLIDE_EYE := 0.75
 const DOWNED_EYE_HEIGHT := 0.65
+const STAND_HEIGHT := 1.8
+const CROUCH_HEIGHT := 1.1
+const MAX_STAMINA := 100.0
+const SPRINT_DRAIN := 12.0
+const STAMINA_REGEN := 35.0
+const REGEN_DELAY := 0.8
+const JUMP_COST := 10.0
+const SLIDE_COST := 18.0
+const EXHAUSTED_UNTIL := 30.0
 const LAYER_WORLD := 1
 const LAYER_PLAYERS := 2
 const LAYER_ZOMBIES := 4
@@ -30,8 +50,11 @@ const SELF_REVIVE_TIME := 5.0
 const HEAL_TIME := 3.0
 const BLEED_RATE := 2.0 # downed "health" lost per second
 const MAX_DOWNS := 2 # going down a third time kills you
-const PIN_ESCAPE_SHOVES := 6
+const REGEN_AFTER := 4.0 # seconds without taking damage before health regenerates
+const REGEN_RATE := 3.0 # health per second
+const REGEN_CAP := 60.0 # regeneration stops here; medkits heal the rest
 
+const VISORS := [Color(0.35, 0.9, 1.0), Color(1.0, 0.55, 0.2), Color(0.5, 1.0, 0.45), Color(1.0, 0.3, 0.35)]
 const LOOKS := [
 	{"jacket": Color(0.24, 0.26, 0.17), "pants": Color(0.12, 0.12, 0.13), "skin": Color(0.72, 0.55, 0.43), "hair": Color(0.12, 0.09, 0.07)},
 	{"jacket": Color(0.36, 0.1, 0.09), "pants": Color(0.16, 0.17, 0.2), "skin": Color(0.45, 0.31, 0.22), "hair": Color(0.05, 0.04, 0.04)},
@@ -47,8 +70,10 @@ var weapon_id := "pistol"
 var health := 100.0
 var downed := false
 var dead := false
-var pinned := false
 var move_speed := 0.0
+var crouched := false
+var sliding := false
+var fx_state := 0 # 0 none, 1 laser beam, 2 flamethrower, 3 chainsaw
 
 # ---- Set at spawn
 var peer_id := 1
@@ -63,15 +88,21 @@ var head: Node3D
 var camera: Camera3D
 var view_model
 var body
+var collision: CollisionShape3D
+var capsule: CapsuleShape3D
 var flashlight: SpotLight3D
 var name_label: Label3D
-var tp_gun: Node3D
+var tp_gun
 var tp_gun_id := ""
-var ammo := {} # weapon id -> [in magazine, reserve (-1 = unlimited)]
-var slots := ["", "pistol"] # [primary, secondary]
+var ammo := {} # weapon id -> [in magazine, reserve (-1 = unlimited)]; specials: [ammo, fuel]
+var slots := ["", "pistol", ""] # [primary, sidearm, special]
 var slot := 1
 var downs := 0
 var armor := false
+var stamina := MAX_STAMINA
+var exhausted := false
+var adrenaline := 0.0
+var charge := 0.0 # Breaker Blade charge 0..1
 var fire_cooldown := 0.0
 var reload_left := 0.0
 var shove_cooldown := 0.0
@@ -81,14 +112,29 @@ var heal_progress := 0.0
 var interact_target = null
 var interact_progress := 0.0
 var interact_prompt := ""
-var pin_escape := 0
 var footstep_t := 0.0
 var shake := 0.0
 var gas_time := 0.0
 var damage_flash := 0.0
+var scare_flash := 0.0
+var aiming := false
+var scoped := false
+var _regen_wait := 0.0
+var _slide_t := 0.0
+var _slide_speed := 0.0
+var _slide_dir := Vector3.ZERO
+var _slide_cd := 0.0
+var _momentum_t := 0.0
+var _sprint_block := 0.0
+var _special_tick := 0.0
+var _beam_acc := {} # enemy -> damage accumulated this tick
+var _beam: Node3D
+var _loop: AudioStreamPlayer3D
 var _scan_t := 0.0
 var _remote_flash := 0.0
 var _corpse := false
+var _was_exhausted := false
+var _since_hurt := 99.0
 
 
 ## Called by the level's spawn function before the node enters the tree.
@@ -103,7 +149,7 @@ func setup(data: Dictionary, lvl) -> void:
 	net_yaw = rotation.y
 	level = lvl
 	NetUtil.add_synchronizer(self, ["net_position", "net_yaw", "net_pitch", "weapon_id",
-		"health", "downed", "dead", "pinned", "move_speed"], 0.0)
+		"health", "downed", "dead", "move_speed", "crouched", "sliding", "fx_state"], 0.0)
 
 
 func _enter_tree() -> void:
@@ -117,13 +163,13 @@ func _ready() -> void:
 	floor_max_angle = deg_to_rad(50)
 	floor_snap_length = 0.3
 
-	var cs := CollisionShape3D.new()
-	var capsule := CapsuleShape3D.new()
+	collision = CollisionShape3D.new()
+	capsule = CapsuleShape3D.new()
 	capsule.radius = 0.38
-	capsule.height = 1.8
-	cs.shape = capsule
-	cs.position.y = 0.9
-	add_child(cs)
+	capsule.height = STAND_HEIGHT
+	collision.shape = capsule
+	collision.position.y = STAND_HEIGHT * 0.5
+	add_child(collision)
 
 	head = Node3D.new()
 	head.position.y = EYE_HEIGHT
@@ -139,6 +185,9 @@ func _ready() -> void:
 		"shoes": Mat.flat(Color(0.06, 0.05, 0.05), 0.7),
 		"hair": Mat.organic(look["hair"], 0.3, 0.0, 0.8, 0.0, 40 + look_index),
 		"eyes": Mat.flat(Color(0.05, 0.05, 0.05), 0.2),
+		"armor": Mat.surface("rusty_metal_02", 0.8, (look["jacket"] as Color).lightened(0.35), 0.45, 0.65),
+		"visor": Mat.emissive(VISORS[look_index], 3.0),
+		"model": "res://assets/models/survivor.glb", # drop a Blender export here to replace the placeholder
 	})
 	add_child(body)
 
@@ -149,6 +198,12 @@ func _ready() -> void:
 	flashlight.spot_attenuation = 0.9
 	flashlight.light_cull_mask = 0xFFFFF & ~ViewModel.LAYER
 	head.add_child(flashlight)
+
+	_loop = AudioStreamPlayer3D.new()
+	_loop.unit_size = 6.0
+	_loop.max_distance = 60.0
+	_loop.position.y = 1.4
+	add_child(_loop)
 
 	is_local = is_multiplayer_authority()
 	if is_local:
@@ -170,10 +225,10 @@ func _ready() -> void:
 
 func _setup_local() -> void:
 	camera = Camera3D.new()
-	camera.fov = 78.0
+	camera.fov = _base_fov()
 	camera.near = 0.02
 	camera.far = 400.0
-	camera.current = true
+	camera.current = not (level and level.cinematic) # a cutscene keeps its own camera
 	head.add_child(camera)
 	flashlight.light_energy = 5.0
 	flashlight.shadow_enabled = true
@@ -187,34 +242,55 @@ func _setup_local() -> void:
 
 func _load_loadout() -> void:
 	var lo: Dictionary = Game.loadout
-	slots = [lo["primary"], lo["secondary"]]
+	slots = [lo["primary"], lo["secondary"], lo.get("special", "")]
 	armor = lo["armor"]
 	ammo.clear()
 	for id in slots:
 		if id != "":
-			var w := Catalog.weapon(id)
-			ammo[id] = [int(w["mag"]), int(w["reserve"])]
+			_fresh_ammo(id)
+	if slots[2] != "" and lo.get("special_ammo", []) is Array and lo["special_ammo"].size() == 2:
+		ammo[slots[2]] = lo["special_ammo"].duplicate()
 	slot = 0 if slots[0] != "" else 1
 	weapon_id = slots[slot]
 	view_model.set_weapon(weapon_id)
 
 
+func _fresh_ammo(id: String) -> void:
+	var w := Catalog.weapon(id)
+	if int(w["slot"]) == 2:
+		ammo[id] = [float(w["mag"]), float(w.get("fuel", 0.0))]
+	else:
+		ammo[id] = [int(w["mag"]), int(w["reserve"])]
+
+
 # ---------------------------------------------------------------- input
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not is_local or not input_enabled or dead:
+	if not is_local or not _can_act() or dead:
 		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		if event.relative.length() > 400.0:
 			return # the cursor jump when the mouse is first captured; not a real flick
-		var sens: float = 0.0022 * float(Game.settings["mouse_sensitivity"])
+		# Slower turning while zoomed in, so aiming stays precise.
+		var sens: float = 0.0022 * float(Game.settings["mouse_sensitivity"]) * (camera.fov / _base_fov())
 		rotate_y(-event.relative.x * sens)
 		head.rotate_x(-event.relative.y * sens)
 		head.rotation.x = clampf(head.rotation.x, deg_to_rad(-88), deg_to_rad(88))
 		view_model.on_mouse_motion(event.relative)
 	elif event is InputEventMouseButton and event.pressed and not downed:
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			switch_slot(1 - slot)
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_cycle_slot(-1)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_cycle_slot(1)
+
+
+## Field of view from the settings menu (default 95).
+func _base_fov() -> float:
+	return float(Game.settings.get("fov", 95.0))
+
+
+func _can_act() -> bool:
+	return input_enabled and not (level and level.cinematic)
 
 
 # ---------------------------------------------------------------- per-frame
@@ -232,8 +308,14 @@ func _physics_process(delta: float) -> void:
 			var tween := create_tween()
 			tween.tween_property(body, "rotation:x", PI / 2.0, 0.6)
 	else:
-		body.pose = Humanoid.Pose.DOWNED if downed else Humanoid.Pose.NORMAL
+		if downed:
+			body.pose = Humanoid.Pose.DOWNED
+		elif crouched or sliding:
+			body.pose = Humanoid.Pose.CROUCH
+		else:
+			body.pose = Humanoid.Pose.NORMAL
 		body.animate(delta, move_speed)
+	_update_loop_sound()
 
 
 func _remote_physics(delta: float) -> void:
@@ -243,14 +325,33 @@ func _remote_physics(delta: float) -> void:
 		global_position = global_position.lerp(net_position, minf(delta * 15.0, 1.0))
 	rotation.y = lerp_angle(rotation.y, net_yaw, minf(delta * 15.0, 1.0))
 	head.rotation.x = net_pitch
-	head.position.y = DOWNED_EYE_HEIGHT if downed else EYE_HEIGHT
+	var eye := EYE_HEIGHT
+	if downed:
+		eye = DOWNED_EYE_HEIGHT
+	elif sliding:
+		eye = SLIDE_EYE
+	elif crouched:
+		eye = CROUCH_EYE
+	head.position.y = lerpf(head.position.y, eye, delta * 10.0)
 	flashlight.visible = not dead
 	if name_label:
 		var hp_color := Color(0.4, 1.0, 0.4) if health > 40.0 else (Color(1.0, 0.85, 0.3) if health > 20.0 else Color(1.0, 0.3, 0.3))
 		name_label.modulate = Color(0.6, 0.6, 0.6) if dead else (Color(1.0, 0.25, 0.25) if downed else hp_color)
 		name_label.text = display_name + ("  [DOWN]" if downed and not dead else ("  [DEAD]" if dead else ""))
+		name_label.position.y = 2.15 if not (crouched or sliding) else 1.5
 	_update_tp_gun()
 	_remote_flash -= delta
+	# Special weapon effects for other players' weapons.
+	if tp_gun:
+		tp_gun.set_flame(fx_state == 2)
+	if fx_state == 1 and tp_gun and tp_gun.muzzle:
+		var aim := (Basis(Vector3.UP, rotation.y) * Basis(Vector3.RIGHT, net_pitch)) * Vector3.FORWARD
+		var from: Vector3 = tp_gun.muzzle.global_position
+		var q := PhysicsRayQueryParameters3D.create(from, from + aim * 60.0, LAYER_WORLD)
+		var hit := get_world_3d().direct_space_state.intersect_ray(q)
+		_draw_beam(from, from + aim * 60.0 if hit.is_empty() else hit["position"])
+	elif _beam:
+		_beam.visible = false
 
 
 func _local_physics(delta: float) -> void:
@@ -260,76 +361,172 @@ func _local_physics(delta: float) -> void:
 	shove_cooldown -= delta
 	throw_cooldown -= delta
 	noise_cooldown -= delta
+	_slide_cd -= delta
+	_momentum_t -= delta
+	_sprint_block -= delta
+	adrenaline -= delta
 	shake = move_toward(shake, 0.0, delta * 3.0)
 	gas_time -= delta
 	damage_flash = move_toward(damage_flash, 0.0, delta * 2.0)
-	var can_act := input_enabled and not dead
+	scare_flash = move_toward(scare_flash, 0.0, delta * 1.5)
+	var can_act := _can_act() and not dead
+	var w := Catalog.weapon(weapon_id)
 
 	if dead:
 		velocity.x = 0.0
 		velocity.z = 0.0
 		move_and_slide()
+		fx_state = 0
 		_sync_out()
 		return
 
+	# Arcade-style health regeneration up to REGEN_CAP.
+	_since_hurt += delta
+	if not downed and _since_hurt > REGEN_AFTER and health < REGEN_CAP:
+		health = minf(REGEN_CAP, health + REGEN_RATE * delta)
+
 	# --- movement
-	var speed := 0.0
+	var target_speed := 0.0
+	var sprinting := false
 	if downed:
 		health -= BLEED_RATE * delta
 		if health <= 0.0:
 			_die()
 		velocity.x = 0.0
 		velocity.z = 0.0
-	elif pinned:
-		velocity.x = 0.0
-		velocity.z = 0.0
+		sliding = false
+		crouched = false
+		aiming = false
 	else:
 		var input := Vector2.ZERO
 		if can_act:
 			input = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-		var dir := (transform.basis * Vector3(input.x, 0, input.y)).normalized()
-		var sprinting := can_act and Input.is_action_pressed("sprint") and input.y < -0.1 and reload_left <= 0.0 and heal_progress <= 0.0
-		speed = SPRINT_SPEED if sprinting else WALK_SPEED
-		if heal_progress > 0.0:
-			speed *= 0.35
-		var accel := 12.0 if is_on_floor() else 2.5
-		velocity.x = lerpf(velocity.x, dir.x * speed, accel * delta)
-		velocity.z = lerpf(velocity.z, dir.z * speed, accel * delta)
-		if can_act and is_on_floor() and Input.is_action_just_pressed("jump"):
-			velocity.y = JUMP_VELOCITY
+		var wish := (transform.basis * Vector3(input.x, 0, input.y)).normalized()
+		var crouch_pressed := can_act and Input.is_action_just_pressed("crouch")
+		var crouch_held := can_act and Input.is_action_pressed("crouch")
+		var horiz := Vector3(velocity.x, 0, velocity.z)
+
+		if sliding:
+			_slide_t -= delta
+			_slide_speed = move_toward(_slide_speed, 0.0, SLIDE_DECEL * delta)
+			if wish != Vector3.ZERO:
+				_slide_dir = _slide_dir.slerp(wish, minf(delta * 1.5, 1.0)).normalized()
+			velocity.x = _slide_dir.x * _slide_speed
+			velocity.z = _slide_dir.z * _slide_speed
+			if can_act and Input.is_action_just_pressed("jump") and is_on_floor():
+				# Slide-jump cancel: keep (and slightly boost) the slide's speed in the air.
+				_end_slide(false)
+				velocity.y = JUMP_VELOCITY
+				velocity.x *= 1.08
+				velocity.z *= 1.08
+				_momentum_t = 0.5
+				_spend_stamina(JUMP_COST * 0.5)
+			elif crouch_pressed or (can_act and Input.is_action_just_pressed("sprint")):
+				_end_slide(false) # slide cancel: stand straight up, carrying the speed
+				_momentum_t = 0.4
+			elif _slide_t <= 0.0 or _slide_speed < 3.5 or not is_on_floor():
+				_end_slide(crouch_held)
+		else:
+			# Start a slide: crouch while running fast on the ground.
+			if crouch_pressed and is_on_floor() and horiz.length() > 6.0 and _slide_cd <= 0.0 and (stamina >= SLIDE_COST * 0.5 or adrenaline > 0.0):
+				_start_slide(horiz.normalized())
+			else:
+				if crouch_held:
+					crouched = true
+				elif crouched and _can_stand():
+					crouched = false
+				var wants_sprint := can_act and Input.is_action_pressed("sprint") and input.y < -0.1
+				sprinting = wants_sprint and not aiming and not crouched and not exhausted and heal_progress <= 0.0 and _sprint_block <= 0.0
+				target_speed = WALK_SPEED
+				if sprinting:
+					target_speed = SPRINT_SPEED
+				elif crouched:
+					target_speed = CROUCH_SPEED
+				if aiming:
+					target_speed *= ADS_SPEED_MULT
+				if heal_progress > 0.0:
+					target_speed *= 0.35
+				var accel := 12.0 if is_on_floor() else 2.5
+				if _momentum_t > 0.0 and horiz.length() > target_speed:
+					accel = 2.0 # keep slide-cancel momentum for a moment
+				velocity.x = lerpf(velocity.x, wish.x * target_speed, accel * delta)
+				velocity.z = lerpf(velocity.z, wish.z * target_speed, accel * delta)
+				if can_act and is_on_floor() and Input.is_action_just_pressed("jump"):
+					if crouched and _can_stand():
+						crouched = false
+					velocity.y = JUMP_VELOCITY
+					_spend_stamina(JUMP_COST)
+	_update_stamina(delta, sprinting)
+	_update_collision_height(delta)
 	move_and_slide()
 	move_speed = Vector2(velocity.x, velocity.z).length()
-	var target_eye := DOWNED_EYE_HEIGHT if downed else EYE_HEIGHT
-	head.position.y = lerpf(head.position.y, target_eye, delta * 6.0)
+
+	var target_eye := EYE_HEIGHT
+	if downed:
+		target_eye = DOWNED_EYE_HEIGHT
+	elif sliding:
+		target_eye = SLIDE_EYE
+	elif crouched:
+		target_eye = CROUCH_EYE
+	head.position.y = lerpf(head.position.y, target_eye, delta * 10.0)
 
 	# Footsteps
-	if is_on_floor() and move_speed > 1.0:
+	if is_on_floor() and move_speed > 1.0 and not sliding:
 		footstep_t += delta * move_speed
 		if footstep_t > 2.2:
 			footstep_t = 0.0
-			Sfx.play_ui("footstep", -20.0, 0.15)
+			Sfx.play_ui("footstep", -26.0 if crouched else -20.0, 0.15)
 
 	# --- weapons
+	var can_fight := can_act and heal_progress <= 0.0
+	var wants_aim := can_fight and Input.is_action_pressed("aim") and not sliding and not downed
+	aiming = wants_aim and float(w.get("ads_fov", 0.0)) > 0.0 and reload_left <= 0.0
 	if reload_left > 0.0:
 		reload_left -= delta
 		if reload_left <= 0.0:
 			_finish_reload()
-	if can_act and not pinned:
+	fx_state = 0
+	if can_act:
 		if Input.is_action_just_pressed("weapon_primary") and not downed:
 			switch_slot(0)
 		if Input.is_action_just_pressed("weapon_secondary"):
 			switch_slot(1)
+		if Input.is_action_just_pressed("weapon_special") and not downed:
+			switch_slot(2)
 		if Input.is_action_just_pressed("reload"):
 			start_reload()
-		var w := Catalog.weapon(weapon_id)
-		var trigger := Input.is_action_pressed("shoot") if w["auto"] else Input.is_action_just_pressed("shoot")
-		if trigger and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and fire_cooldown <= 0.0 and reload_left <= 0.0 and heal_progress <= 0.0:
-			_fire()
-	if can_act and Input.is_action_just_pressed("shove") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	if can_fight and captured:
+		match String(w.get("kind", "gun")):
+			"gun":
+				var trigger := Input.is_action_pressed("shoot") if w["auto"] else Input.is_action_just_pressed("shoot")
+				if trigger and fire_cooldown <= 0.0 and reload_left <= 0.0:
+					_fire()
+			"beam":
+				if Input.is_action_pressed("shoot"):
+					_beam_tick(delta, w)
+			"flame":
+				if Input.is_action_pressed("shoot"):
+					_flame_tick(delta, w)
+			"launcher":
+				if wants_aim:
+					_saw_tick(delta, w)
+				elif Input.is_action_just_pressed("shoot") and fire_cooldown <= 0.0:
+					_fire_launcher(w)
+			"sword":
+				_sword_tick(delta, w)
+	elif charge > 0.0:
+		charge = 0.0
+	if fx_state != 1 and _beam:
+		_beam.visible = false
+	view_model.set_flame(fx_state == 2)
+	view_model.set_sawing(fx_state == 3)
+	view_model.set_charge(charge)
+	if can_act and Input.is_action_just_pressed("shove") and captured:
 		_shove()
 
 	# --- items
-	if can_act and not downed and not pinned:
+	if can_act and not downed:
 		_update_items(delta)
 	else:
 		heal_progress = 0.0
@@ -343,8 +540,19 @@ func _local_physics(delta: float) -> void:
 
 	# --- camera & view model
 	var wall_dist := _wall_distance()
-	view_model.update(delta, move_speed, speed > WALK_SPEED + 0.1, is_on_floor(), wall_dist)
-	view_model.visible = not dead
+	view_model.update(delta, move_speed, sprinting, is_on_floor(), wall_dist, aiming, sliding, crouched)
+	var ads: float = view_model.ads_amount()
+	scoped = bool(w.get("scope", false)) and ads > 0.85
+	view_model.visible = not dead and not scoped
+	var fov := _base_fov() + (4.0 if sprinting else 0.0) + (8.0 if sliding else 0.0)
+	var ads_fov: float = float(w.get("ads_fov", 0.0))
+	if ads_fov > 0.0:
+		fov = lerpf(fov, ads_fov, ads)
+	camera.fov = lerpf(camera.fov, fov, minf(delta * 14.0, 1.0))
+	var roll := 0.0
+	if sliding:
+		roll = 0.07
+	camera.rotation.z = lerpf(camera.rotation.z, roll, minf(delta * 8.0, 1.0))
 	camera.h_offset = randf_range(-shake, shake) * 0.05
 	camera.v_offset = randf_range(-shake, shake) * 0.05
 	_sync_out()
@@ -364,22 +572,132 @@ func _wall_distance() -> float:
 	return 9.0 if hit.is_empty() else from.distance_to(hit["position"])
 
 
+# ---------------------------------------------------------------- movement helpers
+
+func _start_slide(dir: Vector3) -> void:
+	sliding = true
+	crouched = true
+	_slide_t = SLIDE_TIME
+	_slide_dir = dir
+	_slide_speed = maxf(SLIDE_SPEED, Vector2(velocity.x, velocity.z).length() * 1.15)
+	_spend_stamina(SLIDE_COST)
+	Sfx.play_ui("slide", -6.0, 0.1)
+	shake = maxf(shake, 0.6)
+
+
+func _end_slide(stay_crouched: bool) -> void:
+	sliding = false
+	_slide_cd = 0.25
+	crouched = stay_crouched or not _can_stand()
+
+
+func _can_stand() -> bool:
+	var from := global_position + Vector3.UP * (CROUCH_HEIGHT - 0.05)
+	var q := PhysicsRayQueryParameters3D.create(from, global_position + Vector3.UP * (STAND_HEIGHT + 0.05), LAYER_WORLD)
+	q.exclude = [get_rid()]
+	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+
+
+func _update_collision_height(delta: float) -> void:
+	var h := CROUCH_HEIGHT if (crouched or sliding or downed) else STAND_HEIGHT
+	capsule.height = move_toward(capsule.height, h, delta * 6.0)
+	collision.position.y = capsule.height * 0.5
+
+
+func _spend_stamina(amount: float) -> void:
+	if adrenaline > 0.0:
+		return
+	stamina = maxf(0.0, stamina - amount)
+	_regen_wait = REGEN_DELAY
+
+
+func _update_stamina(delta: float, sprinting: bool) -> void:
+	if adrenaline > 0.0:
+		stamina = MAX_STAMINA
+		exhausted = false
+		return
+	if sprinting and move_speed > 1.0:
+		stamina = maxf(0.0, stamina - SPRINT_DRAIN * delta)
+		_regen_wait = REGEN_DELAY
+	else:
+		_regen_wait -= delta
+		if _regen_wait <= 0.0:
+			stamina = minf(MAX_STAMINA, stamina + STAMINA_REGEN * delta)
+	if stamina <= 0.0:
+		exhausted = true
+	elif exhausted and stamina >= EXHAUSTED_UNTIL:
+		exhausted = false
+	if exhausted and not _was_exhausted:
+		Sfx.play_ui("breath", -6.0, 0.1)
+	_was_exhausted = exhausted
+
+
 # ---------------------------------------------------------------- weapons
 
 func switch_slot(i: int) -> void:
-	if i == slot or slots[i] == "" or (downed and i == 0):
+	if i == slot or slots[i] == "" or (downed and i != 1):
 		return
 	slot = i
 	weapon_id = slots[i]
 	reload_left = 0.0
+	charge = 0.0
 	fire_cooldown = 0.35
 	view_model.set_weapon(weapon_id)
-	if ammo[weapon_id][0] <= 0:
+	var w := Catalog.weapon(weapon_id)
+	if String(w["kind"]) == "gun" and ammo[weapon_id][0] <= 0:
 		start_reload()
+
+
+func _cycle_slot(step: int) -> void:
+	for k in range(1, 3):
+		var i := posmod(slot + step * k, 3)
+		if slots[i] != "" and not (downed and i != 1):
+			switch_slot(i)
+			return
+
+
+## Take a gun from a rack: it becomes your primary.
+func take_weapon(id: String) -> void:
+	slots[0] = id
+	Game.loadout["primary"] = id
+	_fresh_ammo(id)
+	slot = -1
+	switch_slot(0)
+	Sfx.play_ui("reload", -4.0)
+	level.hud.show_center("Took the " + Catalog.item_name(id), 1.5)
+
+
+## Pick up a special weapon (replaces any special you already carry).
+func take_special(id: String) -> void:
+	slots[2] = id
+	_fresh_ammo(id)
+	_save_special()
+	slot = -1
+	switch_slot(2)
+	level.hud.show_center(Catalog.item_name(id).to_upper() + "\n" + String(Catalog.weapon(id).get("desc", "")), 4.0)
+
+
+func _save_special() -> void:
+	Game.loadout["special"] = slots[2]
+	Game.loadout["special_ammo"] = ammo[slots[2]].duplicate() if slots[2] != "" else []
+
+
+func _special_empty() -> void:
+	var id: String = slots[2]
+	slots[2] = ""
+	ammo.erase(id)
+	_save_special()
+	level.hud.show_center("The %s is spent." % Catalog.item_name(id), 2.0)
+	if _beam:
+		_beam.visible = false
+	slot = -1
+	switch_slot(0 if slots[0] != "" else 1)
 
 
 func start_reload() -> void:
 	var w := Catalog.weapon(weapon_id)
+	if String(w["kind"]) != "gun":
+		return
 	var a: Array = ammo[weapon_id]
 	if reload_left > 0.0 or a[0] >= int(w["mag"]) or a[1] == 0:
 		return
@@ -401,6 +719,8 @@ func _finish_reload() -> void:
 func refill_ammo() -> void:
 	for id in ammo.keys():
 		var w := Catalog.weapon(id)
+		if int(w["slot"]) == 2:
+			continue # specials can't be refilled
 		ammo[id][1] = int(w["reserve"])
 		if ammo[id][0] == 0:
 			ammo[id][0] = int(w["mag"])
@@ -419,20 +739,27 @@ func _fire() -> void:
 		return
 	a[0] -= 1
 	fire_cooldown = w["rate"]
+	_sprint_block = 0.3
 	view_model.on_fire()
 	Sfx.play_ui(w["sound"], -3.0, 0.04)
 	if weapon_id == "shotgun":
 		get_tree().create_timer(0.35).timeout.connect(func(): Sfx.play_ui("pump", -8.0))
-	var recoil: float = w["recoil"]
+	var ads: float = view_model.ads_amount()
+	var recoil: float = float(w["recoil"]) * lerpf(1.0, 0.55, ads) * (0.8 if crouched else 1.0)
 	head.rotation.x = clampf(head.rotation.x + recoil, deg_to_rad(-88), deg_to_rad(88))
 	rotate_y(randf_range(-0.4, 0.4) * recoil)
 	shake = maxf(shake, recoil * 20.0)
 
 	var moving := clampf(move_speed / WALK_SPEED, 0.0, 1.0)
 	var spread: float = lerpf(float(w["spread"]), float(w["move_spread"]), moving)
+	spread *= lerpf(float(w.get("hip_penalty", 1.0)), 0.25, ads) # aiming down sights tightens the spread
+	if crouched and not sliding:
+		spread *= 0.7
+	if sliding:
+		spread *= 1.5
 	if downed:
 		spread *= 1.5
-	var muzzle_pos: Vector3 = view_model.muzzle.global_position
+	var muzzle_pos: Vector3 = view_model.muzzle.global_position if not scoped else camera.global_position - camera.global_transform.basis.y * 0.1
 	var ends := []
 	var any_head := false
 	var any_hit := false
@@ -446,15 +773,19 @@ func _fire() -> void:
 		level.hud.show_hit(any_head)
 		Sfx.play_ui("headshot" if any_head else "hit_flesh", -10.0)
 	_remote_shot.rpc(muzzle_pos, ends, weapon_id)
-	if noise_cooldown <= 0.0:
-		noise_cooldown = 0.5
-		level.report_noise.rpc_id(1, global_position)
+	_make_noise()
 	if a[0] <= 0:
 		start_reload()
 
 
+func _make_noise() -> void:
+	if noise_cooldown <= 0.0:
+		noise_cooldown = 0.5
+		level.report_noise.rpc_id(1, global_position)
+
+
 ## One bullet from the centre of the screen, passing through up to `pierce`
-## zombies. Returns [end_point, hit_flesh, headshot].
+## enemies. Returns [end_point, hit_flesh, headshot].
 func _fire_ray(w: Dictionary, spread: float) -> Array:
 	var cam_basis := camera.global_transform.basis
 	var dir := -cam_basis.z
@@ -513,19 +844,233 @@ func _remote_shot(from: Vector3, ends: Array, wid: String) -> void:
 			Fx.impact(level.fx_root, e[0], (from - e[0]).normalized())
 
 
+# ---------------------------------------------------------------- special weapons
+
+## Lumen Lance: a continuous beam that pierces every enemy in a line.
+func _beam_tick(delta: float, w: Dictionary) -> void:
+	var a: Array = ammo[weapon_id]
+	a[0] = maxf(0.0, a[0] - float(w["drain"]) * delta)
+	fx_state = 1
+	var from := camera.global_position
+	var dir := -camera.global_transform.basis.z
+	var to := from + dir * float(w["range"])
+	var exclude: Array[RID] = [get_rid()]
+	var end := to
+	var space := get_world_3d().direct_space_state
+	for i in int(w["pierce"]):
+		var q := PhysicsRayQueryParameters3D.create(from, to, LAYER_WORLD | LAYER_ZOMBIES, exclude)
+		var hit := space.intersect_ray(q)
+		if hit.is_empty():
+			break
+		var c = hit["collider"]
+		if c != null and c.has_method("server_hit"):
+			if not c.is_dead():
+				_beam_acc[c] = float(_beam_acc.get(c, 0.0)) + float(w["damage"]) * delta
+			exclude.append(c.get_rid())
+		else:
+			end = hit["position"]
+			break
+	_draw_beam(view_model.muzzle.global_position, end)
+	_special_tick -= delta
+	if _special_tick <= 0.0:
+		_special_tick = 0.1
+		var any := false
+		for z in _beam_acc.keys():
+			if is_instance_valid(z):
+				z.server_hit.rpc_id(1, float(_beam_acc[z]), false, dir, peer_id)
+				Fx.blood(level.fx_root, z.global_position + Vector3.UP * 1.2, dir)
+				any = true
+		_beam_acc.clear()
+		if any:
+			level.hud.show_hit(false)
+		Fx.impact(level.fx_root, end, -dir)
+		_make_noise()
+	_save_special()
+	if a[0] <= 0.0:
+		_special_empty()
+
+
+func _draw_beam(from: Vector3, to: Vector3) -> void:
+	if _beam == null:
+		_beam = Node3D.new()
+		level.fx_root.add_child(_beam)
+		var core := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.025
+		cyl.bottom_radius = 0.025
+		cyl.height = 1.0
+		cyl.radial_segments = 8
+		core.mesh = cyl
+		core.material_override = Mat.glow(Color(0.85, 0.97, 1.0, 1.0), 8.0)
+		core.rotation.x = PI / 2.0
+		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_beam.add_child(core)
+		var outer := MeshInstance3D.new()
+		var cyl2 := CylinderMesh.new()
+		cyl2.top_radius = 0.09
+		cyl2.bottom_radius = 0.09
+		cyl2.height = 1.0
+		cyl2.radial_segments = 8
+		outer.mesh = cyl2
+		outer.material_override = Mat.glow(Color(0.2, 0.7, 1.0, 0.35), 4.0)
+		outer.rotation.x = PI / 2.0
+		outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_beam.add_child(outer)
+		var light := OmniLight3D.new()
+		light.light_color = Color(0.4, 0.8, 1.0)
+		light.light_energy = 3.0
+		light.omni_range = 5.0
+		light.name = "Tip"
+		level.fx_root.add_child(light)
+		_beam.set_meta("light", light)
+	var length := from.distance_to(to)
+	if length < 0.05:
+		return
+	_beam.visible = true
+	_beam.global_position = (from + to) * 0.5
+	_beam.look_at(to, Vector3.UP if absf((to - from).normalized().y) < 0.99 else Vector3.RIGHT)
+	_beam.scale = Vector3(1.0 + randf() * 0.3, 1.0 + randf() * 0.3, length)
+	var light: OmniLight3D = _beam.get_meta("light")
+	light.global_position = to
+	light.visible = true
+	set_meta("beam_frame", Engine.get_physics_frames())
+
+
+## Furnace flamethrower: everything in a cone in front of you catches fire.
+func _flame_tick(delta: float, w: Dictionary) -> void:
+	var a: Array = ammo[weapon_id]
+	a[0] = maxf(0.0, a[0] - float(w["drain"]) * delta)
+	fx_state = 2
+	_special_tick -= delta
+	if _special_tick <= 0.0:
+		_special_tick = 0.1
+		var forward := -camera.global_transform.basis.z
+		var origin := camera.global_position
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if z.is_dead():
+				continue
+			var to: Vector3 = z.global_position + Vector3.UP * 1.0 - origin
+			if to.length() > float(w["range"]) or forward.dot(to.normalized()) < 0.88:
+				continue
+			if level.has_line_of_sight(origin, z.global_position + Vector3.UP * 1.0):
+				z.server_burn.rpc_id(1, float(w["damage"]) * 0.1, 4.0, peer_id)
+		_make_noise()
+	_save_special()
+	if a[0] <= 0.0:
+		_special_empty()
+
+
+## Ripsaw: click lobs an explosive shell.
+func _fire_launcher(w: Dictionary) -> void:
+	var a: Array = ammo[weapon_id]
+	if a[0] <= 0.0:
+		Sfx.play_ui("dry_fire")
+		fire_cooldown = 0.3
+		return
+	a[0] -= 1.0
+	fire_cooldown = w["rate"]
+	view_model.on_fire()
+	Sfx.play_ui("launcher", -2.0, 0.05)
+	shake = maxf(shake, 1.2)
+	var forward := -camera.global_transform.basis.z
+	var origin: Vector3 = view_model.muzzle.global_position
+	level.request_throw.rpc_id(1, "shell", origin, forward * 30.0 + Vector3.UP * 1.5)
+	_make_noise()
+	_save_special()
+	if a[0] <= 0.0 and a[1] <= 0.0:
+		_special_empty()
+
+
+## Ripsaw: hold aim to rev the chainsaw and carve anything right in front of you.
+func _saw_tick(delta: float, w: Dictionary) -> void:
+	var a: Array = ammo[weapon_id]
+	if a[1] <= 0.0:
+		return
+	a[1] = maxf(0.0, a[1] - float(w["saw_drain"]) * delta)
+	fx_state = 3
+	shake = maxf(shake, 0.25)
+	_special_tick -= delta
+	if _special_tick <= 0.0:
+		_special_tick = 0.1
+		var forward := -global_transform.basis.z
+		var hit := false
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if z.is_dead():
+				continue
+			var to: Vector3 = z.global_position - global_position
+			to.y = 0.0
+			if to.length() < 2.4 and forward.dot(to.normalized()) > 0.5:
+				z.server_hit.rpc_id(1, float(w["saw_damage"]) * 0.1, false, forward, peer_id)
+				Fx.blood(level.fx_root, z.global_position + Vector3.UP * 1.1, forward)
+				hit = true
+		if hit:
+			level.hud.show_hit(false)
+			shake = maxf(shake, 0.8)
+	_save_special()
+	if a[0] <= 0.0 and a[1] <= 0.0:
+		_special_empty()
+
+
+## Breaker Blade: hold to charge, release to swing. Charge = damage + knockback.
+func _sword_tick(delta: float, w: Dictionary) -> void:
+	if Input.is_action_pressed("shoot") and fire_cooldown <= 0.0:
+		if charge == 0.0:
+			Sfx.play_ui("sword_charge", -6.0, 0.0)
+		charge = minf(1.0, charge + delta / float(w["charge_time"]))
+	elif charge > 0.0:
+		var c := charge
+		charge = 0.0
+		fire_cooldown = 0.45
+		view_model.on_swing()
+		Sfx.play_ui("sword_heavy" if c > 0.7 else "sword_swing", -2.0, 0.08)
+		var dmg := lerpf(float(w["damage"]), float(w["charge_damage"]), c)
+		var force := lerpf(float(w["force"]), float(w["charge_force"]), c)
+		var forward := -global_transform.basis.z
+		var hits := 0
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if z.is_dead():
+				continue
+			var to: Vector3 = z.global_position - global_position
+			to.y = 0.0
+			if to.length() < float(w["range"]) and forward.dot(to.normalized()) > 0.25:
+				z.server_knock.rpc_id(1, (to.normalized() + forward).normalized(), force, dmg, peer_id)
+				Fx.blood(level.fx_root, z.global_position + Vector3.UP * 1.2, forward)
+				hits += 1
+		if hits > 0:
+			level.hud.show_hit(c > 0.9)
+			shake = maxf(shake, 1.0 + c * 2.0)
+			Sfx.play_ui("hit_flesh", -4.0)
+		var a: Array = ammo[weapon_id]
+		a[0] -= 1.0
+		_save_special()
+		if a[0] <= 0.0:
+			_special_empty()
+
+
+func _update_loop_sound() -> void:
+	var want := ""
+	match fx_state:
+		1: want = "laser_loop"
+		2: want = "flame_loop"
+		3: want = "saw_loop"
+	if want == "":
+		if _loop.playing:
+			_loop.stop()
+		return
+	if _loop.get_meta("sound", "") != want:
+		_loop.stream = Sfx.streams[want][0]
+		_loop.set_meta("sound", want)
+		_loop.play()
+	elif not _loop.playing:
+		_loop.play()
+
+
 func _shove() -> void:
 	if shove_cooldown > 0.0:
 		return
 	shove_cooldown = 0.75
 	view_model.on_shove()
 	Sfx.play_ui("shove", -6.0)
-	if pinned:
-		pin_escape += 1
-		level.hud.show_center("Shove to break free! %d/%d" % [pin_escape, PIN_ESCAPE_SHOVES], 0.8)
-		if pin_escape >= PIN_ESCAPE_SHOVES:
-			pin_escape = 0
-			level.request_break_pin.rpc_id(1)
-		return
 	var forward := -global_transform.basis.z
 	for z in get_tree().get_nodes_in_group("zombies"):
 		if z.is_dead():
@@ -540,7 +1085,7 @@ func _shove() -> void:
 
 func _update_items(delta: float) -> void:
 	var lo: Dictionary = Game.loadout
-	# Medkit: hold H.
+	# Trauma kit: hold H.
 	if Input.is_action_pressed("use_medkit") and int(lo["medkit"]) > 0 and health < Catalog.MAX_HEALTH:
 		heal_progress += delta
 		if heal_progress >= HEAL_TIME:
@@ -550,11 +1095,13 @@ func _update_items(delta: float) -> void:
 			Sfx.play_ui("pickup")
 	else:
 		heal_progress = 0.0
-	# Pills: press Q.
-	if Input.is_action_just_pressed("use_pills") and int(lo["pills"]) > 0 and health < Catalog.MAX_HEALTH:
+	# Adrenaline shot: press Q.
+	if Input.is_action_just_pressed("use_pills") and int(lo["pills"]) > 0:
 		health = minf(Catalog.MAX_HEALTH, health + 40.0)
+		adrenaline = 6.0
 		lo["pills"] = int(lo["pills"]) - 1
 		Sfx.play_ui("pickup")
+		level.hud.show_center("STIM INJECTED", 1.0)
 	# Throwables.
 	if throw_cooldown <= 0.0:
 		if Input.is_action_just_pressed("throw_grenade") and int(lo["grenade"]) > 0:
@@ -584,7 +1131,7 @@ func _find_interact_target() -> void:
 	if downed:
 		if int(Game.loadout["medkit"]) > 0 or int(Game.loadout["pills"]) > 0:
 			interact_target = self
-			interact_prompt = "Hold E to get yourself up (uses %s)" % ("painkillers" if int(Game.loadout["pills"]) > 0 else "first aid kit")
+			interact_prompt = "Hold E to get yourself up (uses %s)" % ("a combat stim" if int(Game.loadout["pills"]) > 0 else "a trauma kit")
 		return
 	for p in get_tree().get_nodes_in_group("players"):
 		if p != self and p.downed and not p.dead:
@@ -613,7 +1160,7 @@ func _find_interact_target() -> void:
 
 
 func _update_interaction(delta: float, can_act: bool) -> void:
-	if interact_target == null or not is_instance_valid(interact_target) or not can_act or pinned:
+	if interact_target == null or not is_instance_valid(interact_target) or not can_act:
 		interact_progress = 0.0
 		return
 	var hold := _interact_hold_time()
@@ -639,6 +1186,8 @@ func _interact_hold_time() -> float:
 
 
 func interact_fraction() -> float:
+	if charge > 0.0:
+		return charge
 	var hold := _interact_hold_time() if interact_target else 0.0
 	if hold <= 0.0:
 		return heal_progress / HEAL_TIME
@@ -654,8 +1203,11 @@ func _complete_interaction() -> void:
 	elif t is CharacterBody3D:
 		t.receive_revive.rpc_id(t.peer_id)
 	elif t.local_only:
-		if t.action == "ammo":
-			refill_ammo()
+		match t.action:
+			"ammo":
+				refill_ammo()
+			"weapon":
+				take_weapon(t.data["weapon"])
 	else:
 		level.request_interact.rpc_id(1, t.name)
 	interact_target = null
@@ -665,7 +1217,7 @@ func _complete_interaction() -> void:
 
 @rpc("any_peer", "call_local", "reliable")
 func receive_damage(amount: float) -> void:
-	if Net.sender_id() != 1 or dead:
+	if Net.sender_id() != 1 or dead or (level and level.cinematic):
 		return
 	if downed:
 		health -= amount
@@ -674,6 +1226,7 @@ func receive_damage(amount: float) -> void:
 		return
 	if armor:
 		amount *= 0.75
+	_since_hurt = 0.0
 	health -= amount
 	damage_flash = 1.0
 	shake = maxf(shake, 1.5)
@@ -693,23 +1246,24 @@ func receive_revive() -> void:
 
 
 @rpc("any_peer", "call_local", "reliable")
-func set_pinned(value: bool) -> void:
-	if Net.sender_id() != 1:
-		return
-	pinned = value
-	pin_escape = 0
-
-
-@rpc("any_peer", "call_local", "reliable")
 func receive_knockback(impulse: Vector3) -> void:
 	if Net.sender_id() != 1:
 		return
+	if sliding:
+		_end_slide(false)
 	velocity += impulse
 	shake = maxf(shake, 4.0)
 
 
 func receive_gas(seconds: float) -> void:
 	gas_time = maxf(gas_time, seconds)
+
+
+## A jump scare happened near you (local effect only).
+func scare(strength: float) -> void:
+	scare_flash = maxf(scare_flash, strength)
+	shake = maxf(shake, 4.0 * strength)
+	head.rotation.x = clampf(head.rotation.x + 0.06 * strength, deg_to_rad(-88), deg_to_rad(88))
 
 
 func _go_down() -> void:
@@ -719,23 +1273,23 @@ func _go_down() -> void:
 		_die()
 		return
 	downed = true
-	pinned = false
+	sliding = false
 	health = 100.0 # this becomes the bleed-out timer
 	armor = false
 	Game.loadout["armor"] = false
 	heal_progress = 0.0
+	charge = 0.0
 	if slots[1] != "":
-		slot = 0 # force switch_slot to run
+		slot = -1 # force switch_slot to run
 		switch_slot(1)
-	level.hud.show_center("You're down! Wait for help... or use painkillers/first aid", 4.0)
+	level.hud.show_center("You're down! Wait for help... or use a combat stim / trauma kit", 4.0)
 
 
 func _die() -> void:
 	dead = true
 	downed = false
-	pinned = false
 	health = 0.0
-	level.hud.show_center("You died. You'll rejoin at the next safe room.", 5.0)
+	level.hud.show_center("You died. You'll rejoin at the next shelter.", 5.0)
 
 
 func is_alive() -> bool:
@@ -748,29 +1302,15 @@ func _update_tp_gun() -> void:
 	if weapon_id == tp_gun_id or dead:
 		if tp_gun:
 			tp_gun.visible = not dead
-			var light: OmniLight3D = tp_gun.get_meta("light")
-			light.visible = _remote_flash > 0.0
+			if tp_gun.flash_light:
+				tp_gun.flash_light.visible = _remote_flash > 0.0
 		return
 	tp_gun_id = weapon_id
 	if tp_gun:
 		tp_gun.queue_free()
-	tp_gun = Node3D.new()
-	var w := Catalog.weapon(weapon_id)
-	var length := 0.25 if w["slot"] == 1 else 0.7
-	var mi := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = Vector3(0.05, 0.08, length)
-	mi.mesh = box
-	mi.material_override = Mat.surface("rusty_metal_02", 0.6, Color(0.3, 0.3, 0.32), 0.7, 0.8)
-	mi.position.z = -length * 0.4
-	tp_gun.add_child(mi)
-	var light := OmniLight3D.new()
-	light.light_color = Color(1.0, 0.7, 0.35)
-	light.light_energy = 3.0
-	light.omni_range = 8.0
-	light.position.z = -length
-	light.visible = false
-	tp_gun.add_child(light)
-	tp_gun.set_meta("light", light)
+	tp_gun = ViewModel.new()
+	tp_gun.display = true
+	tp_gun.set_weapon(weapon_id)
 	body.spine.add_child(tp_gun)
-	tp_gun.position = Vector3(0.1, 0.42, -0.42)
+	tp_gun.position = Vector3(0.1, 0.42, -0.3)
+	tp_gun.scale = Vector3.ONE * 1.1

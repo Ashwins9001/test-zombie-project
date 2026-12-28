@@ -5,8 +5,10 @@ extends Node
 ##   * Wanderers: keeps a population of idle zombies ahead of the team, spawned
 ##     out of sight (behind cover, around corners, beyond the fog).
 ##   * Hordes: every minute or two, a wave of zombies that all charge at once.
-##   * Specials: Bloaters and Leapers every 30-50 seconds.
-##   * Crescendo: during events (gate, finale) it streams zombies continuously.
+##   * Specials: Sporers, Needlers, Stalkers and Wisps every 25-45 seconds
+##     (which ones depends on the chapter).
+##   * Crescendo: during events (the finale) it streams enemies continuously.
+##   * Boss fights: it pauses wanderers and hordes so the fight stays readable.
 ##   * Pacing: "intensity" rises when survivors get hurt; when it's high the
 ##     director backs off for a while (a relax period), like a tension curve.
 
@@ -21,6 +23,15 @@ var crescendo := false
 var crescendo_t := 0.0
 var _horde_queue := 0
 var _horde_tick := 0.0
+var paused := false # true during boss fights
+
+# Which specials appear in each chapter (weights).
+const SPECIALS_BY_CHAPTER := [
+	{"sporer": 2, "stalker": 1, "needler": 1},
+	{"sporer": 2, "needler": 2, "stalker": 1, "wisp": 1},
+	{"needler": 2, "stalker": 2, "wisp": 2, "sporer": 1},
+	{"sporer": 2, "needler": 2, "stalker": 2, "wisp": 2},
+]
 
 const MAX_ALIVE := 48
 
@@ -48,7 +59,7 @@ func start_horde(count: int) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if not active or not multiplayer.is_server():
+	if not active or not multiplayer.is_server() or level.cinematic:
 		return
 	intensity = maxf(0.0, intensity - delta * 0.04)
 	relax_t -= delta
@@ -64,7 +75,10 @@ func _physics_process(delta: float) -> void:
 			_horde_tick = 0.12
 			var p = level.spawn_point_for_director(15.0, 45.0)
 			if p != null:
-				level.spawn_zombie("common", p, true)
+				var kind := "husk"
+				if crescendo and randf() < 0.08:
+					kind = _pick_special()
+				level.spawn_zombie(kind, p, true)
 				_horde_queue -= 1
 
 	if crescendo:
@@ -77,18 +91,18 @@ func _physics_process(delta: float) -> void:
 
 	# Wanderers
 	wander_t -= delta
-	if wander_t <= 0.0:
+	if wander_t <= 0.0 and not paused:
 		wander_t = 1.2
 		var target_pop := 10 + players * 4
 		if relax_t <= 0.0 and _idle_count() < target_pop and alive < MAX_ALIVE:
 			for i in randi_range(1, 3):
 				var p = level.spawn_point_for_director(22.0, 65.0, true)
 				if p != null:
-					level.spawn_zombie("common", p, false)
+					level.spawn_zombie("husk", p, false)
 
 	# Hordes
 	horde_t -= delta
-	if horde_t <= 0.0:
+	if horde_t <= 0.0 and not paused:
 		horde_t = randf_range(80.0, 140.0)
 		if relax_t <= 0.0 and not crescendo:
 			start_horde(12 + players * 5)
@@ -96,12 +110,25 @@ func _physics_process(delta: float) -> void:
 	# Specials
 	special_t -= delta
 	if special_t <= 0.0:
-		special_t = randf_range(28.0, 50.0)
-		if relax_t <= 0.0 and _special_count() < 1 + players / 2:
-			var kind := "leaper" if randf() < 0.5 else "bloater"
-			var p = level.spawn_point_for_director(20.0, 45.0)
+		special_t = randf_range(25.0, 45.0) * (0.7 if crescendo else 1.0)
+		if relax_t <= 0.0 and (not paused or randf() < 0.3) and _special_count() < 1 + players / 2:
+			var kind := _pick_special()
+			var p = level.spawn_point_for_director(18.0, 45.0)
 			if p != null:
-				level.spawn_zombie(kind, p, kind == "leaper")
+				level.spawn_zombie(kind, p, true)
+
+
+func _pick_special() -> String:
+	var table: Dictionary = SPECIALS_BY_CHAPTER[clampi(Game.chapter_index, 0, SPECIALS_BY_CHAPTER.size() - 1)]
+	var total := 0
+	for k in table:
+		total += int(table[k])
+	var r := randi() % total
+	for k in table:
+		r -= int(table[k])
+		if r < 0:
+			return k
+	return "husk"
 
 
 func _alive_count() -> int:
@@ -115,7 +142,7 @@ func _alive_count() -> int:
 func _idle_count() -> int:
 	var n := 0
 	for z in get_tree().get_nodes_in_group("zombies"):
-		if not z.is_dead() and z.zombie_type == "common":
+		if not z.is_dead() and z.zombie_type == "husk":
 			n += 1
 	return n
 
@@ -123,6 +150,6 @@ func _idle_count() -> int:
 func _special_count() -> int:
 	var n := 0
 	for z in get_tree().get_nodes_in_group("zombies"):
-		if not z.is_dead() and z.zombie_type != "common" and z.zombie_type != "brute":
+		if not z.is_dead() and z.zombie_type not in ["husk", "screamer"] and not z.is_boss:
 			n += 1
 	return n

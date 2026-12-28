@@ -104,6 +104,26 @@ func _generate_all() -> void:
 	_add_loop("drone", _drone_loop())
 	_add_loop("fire", _fire_loop())
 	_add_loop("alarm", _alarm_loop())
+	# Movement / weapons added for the special arsenal
+	_add("launcher", 2, func(): return _gunshot(0.6, 10.0, 0.25, 0.02, 60.0, 1.0, 0.8))
+	_add("sword_swing", 2, func(): return _swing(0.32))
+	_add("sword_heavy", 1, func(): return _swing(0.5))
+	_add("sword_charge", 1, _charge_up)
+	_add("slide", 2, _slide)
+	_add("breath", 2, _breath)
+	_add("ads", 1, func(): return _click(0.05, 0.25))
+	_add("slam", 2, func(): return _thud(0.9, 0.08, 40.0, 1.0))
+	_add("spit", 3, _spit)
+	_add("needle_fire", 2, func(): return _gunshot(0.18, 40.0, 0.7, 0.2, 400.0, 0.2, 0.35))
+	_add("orb_fire", 2, _orb)
+	_add("boss_roar", 2, func(): return _growl(0.45))
+	_add("scare_sting", 2, _sting)
+	_add("whisper", 2, _whisper)
+	_add("beacon", 1, func(): return _ding([520.0, 780.0, 1040.0], 0.18))
+	_add("pump_start", 1, _engine_start)
+	_add_loop("laser_loop", _laser_loop())
+	_add_loop("flame_loop", _flame_loop())
+	_add_loop("saw_loop", _saw_loop())
 	randomize()
 
 
@@ -406,4 +426,153 @@ func _alarm_loop() -> PackedFloat32Array:
 		var f := 720.0 if fmod(t, 0.8) < 0.4 else 960.0
 		phase = fmod(phase + f / RATE, 1.0)
 		b[i] = (1.0 if phase < 0.5 else -1.0) * 0.22
+	return b
+
+
+# ---------------------------------------------------------------- added sounds
+
+func _swing(dur: float) -> PackedFloat32Array:
+	var b := _buffer(dur)
+	var lp := 0.0
+	var lp2 := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var n := randf() * 2.0 - 1.0
+		lp += (n - lp) * (0.02 + 0.5 * sin(PI * t / dur))
+		lp2 += (lp - lp2) * 0.2
+		b[i] = (lp - lp2) * sin(PI * t / dur) * 2.2 + sin(TAU * 1400.0 * t) * exp(-t * 30.0) * 0.05
+	return b
+
+
+func _charge_up() -> PackedFloat32Array:
+	var b := _buffer(1.0)
+	var phase := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		phase = fmod(phase + (180.0 + 700.0 * t * t) / RATE, 1.0)
+		b[i] = (sin(TAU * phase) * 0.6 + (randf() - 0.5) * 0.15) * minf(t * 4.0, 1.0) * 0.35
+	return b
+
+
+func _slide() -> PackedFloat32Array:
+	var b := _buffer(0.7)
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		lp += ((randf() * 2.0 - 1.0) - lp) * 0.25
+		b[i] = lp * 0.9 * exp(-t * 3.0) * minf(t * 30.0, 1.0)
+	return b
+
+
+func _breath() -> PackedFloat32Array:
+	var b := _buffer(0.9)
+	var lp := 0.0
+	var lp2 := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var n := randf() * 2.0 - 1.0
+		lp += (n - lp) * 0.3
+		lp2 += (lp - lp2) * 0.05
+		b[i] = (lp - lp2) * sin(PI * t / 0.9) * 0.8
+	return b
+
+
+func _spit() -> PackedFloat32Array:
+	var b := _buffer(0.35)
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		lp += ((randf() * 2.0 - 1.0) - lp) * 0.4
+		b[i] = (lp + sin(TAU * (300.0 - t * 500.0) * t) * 0.4) * exp(-t * 12.0) * 0.9
+	return b
+
+
+func _orb() -> PackedFloat32Array:
+	var b := _buffer(0.5)
+	for i in b.size():
+		var t := float(i) / RATE
+		var f := 900.0 - t * 1200.0
+		b[i] = sin(TAU * f * t) * exp(-t * 7.0) * 0.4 + sin(TAU * f * 1.5 * t) * exp(-t * 9.0) * 0.2
+	return b
+
+
+## A loud dissonant orchestral-style hit for jump scares.
+func _sting() -> PackedFloat32Array:
+	var b := _buffer(2.0)
+	var freqs := [196.0, 207.6, 293.7, 311.1, 415.3, 587.3]
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var s := 0.0
+		for f in freqs:
+			s += sin(TAU * f * t + sin(TAU * 5.0 * t) * 0.3)
+		lp += ((randf() * 2.0 - 1.0) - lp) * 0.3
+		var hit := lp * exp(-t * 18.0) * 2.0 # the "slam" at the start
+		b[i] = (s / freqs.size() * 1.4 * exp(-t * 1.5) + hit) * minf(t * 200.0, 1.0)
+	_echo(b, 0.23, 0.35)
+	return b
+
+
+func _whisper() -> PackedFloat32Array:
+	var b := _buffer(1.6)
+	var lp := 0.0
+	var lp2 := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var n := randf() * 2.0 - 1.0
+		lp += (n - lp) * 0.5
+		lp2 += (lp - lp2) * 0.12
+		var syll := 0.5 + 0.5 * sin(TAU * 4.5 * t + sin(TAU * 1.1 * t) * 2.0)
+		b[i] = (lp - lp2) * syll * sin(PI * t / 1.6) * 0.9
+	_echo(b, 0.3, 0.4)
+	return b
+
+
+func _engine_start() -> PackedFloat32Array:
+	var b := _buffer(2.0)
+	var phase := 0.0
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var f := 25.0 + 40.0 * minf(t / 1.2, 1.0)
+		phase = fmod(phase + f / RATE, 1.0)
+		var s := (1.0 if phase < 0.3 else -0.4)
+		lp += (s - lp) * 0.1
+		b[i] = (lp * 0.7 + (randf() - 0.5) * 0.2) * minf(t * 3.0, 1.0) * (1.0 - maxf(0.0, t - 1.6) / 0.4)
+	return b
+
+
+func _laser_loop() -> PackedFloat32Array:
+	var b := _buffer(1.0) # exact cycles of 110 / 220 / 330 Hz in one second
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var s := sin(TAU * 110.0 * t) * 0.5 + sin(TAU * 220.0 * t) * 0.3 + sin(TAU * 330.0 * t) * 0.2
+		lp += ((randf() * 2.0 - 1.0) - lp) * 0.6
+		b[i] = (s * (0.75 + 0.25 * sin(TAU * 12.0 * t)) + lp * 0.12) * 0.45
+	return b
+
+
+func _flame_loop() -> PackedFloat32Array:
+	var b := _buffer(2.5)
+	var lp := 0.0
+	var lp2 := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var n := randf() * 2.0 - 1.0
+		lp += (n - lp) * 0.12
+		lp2 += (n - lp2) * 0.5
+		b[i] = (lp * 1.6 + lp2 * 0.25) * (0.8 + 0.2 * sin(TAU * 3.0 * t))
+	return _seamless(b, 0.3)
+
+
+func _saw_loop() -> PackedFloat32Array:
+	var b := _buffer(1.0)
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var phase := fmod(t * 90.0, 1.0)
+		var s := (phase * 2.0 - 1.0) + (fmod(t * 180.0, 1.0) * 2.0 - 1.0) * 0.4
+		lp += ((randf() * 2.0 - 1.0) - lp) * 0.7
+		b[i] = (s * (0.7 + 0.3 * sin(TAU * 30.0 * t)) + lp * 0.25) * 0.35
 	return b

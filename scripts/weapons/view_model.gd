@@ -1,19 +1,33 @@
 extends Node3D
 ## The first-person weapon you see in your hands: the gun, gloved hands and
-## sleeves, all built from simple shapes, with procedural animation (walk bob,
-## mouse sway, recoil kick, reload dip, shove, weapon switch, sprint).
+## sleeves, all built from simple shapes, with procedural animation: walk bob,
+## mouse sway, recoil kick, reload dip, melee, weapon switch, sprint, slide tilt
+## and aim-down-sights (the gun swings up to the centre of the screen so you
+## look through its sights).
 ##
-## Attach to the player's camera. Call set_weapon(id), then the on_*() hooks.
+## Attach to the player's camera. Call set_weapon(id), then the on_*() hooks
+## and update() every frame.
+##
+## display = true builds just the weapon (no hands, normal render layer, no
+## animation). Used for gun racks, pickups and the gun other players hold.
 
 const Mat = preload("res://scripts/fx/materials.gd")
 const LAYER := 2 # rendered on visual layer 2 so the flashlight can skip it
 
+var display := false
 var weapon_id := ""
 var sleeve_mat: Material
 var gun: Node3D
 var muzzle: Node3D
 var flash: Node3D
 var flash_light: OmniLight3D
+var sight_height := 0.05 # how far the sight line sits above the gun's origin
+
+# Special-weapon parts animated from the outside
+var glow_mat: StandardMaterial3D # lance coil / sword edge / furnace pilot
+var saw_chain: Node3D
+var flame_particles: CPUParticles3D
+var flame_light: OmniLight3D
 
 var _kick := 0.0
 var _sway := Vector2.ZERO
@@ -23,8 +37,14 @@ var _reload_left := 0.0
 var _shove := 0.0
 var _switch := 0.0
 var _sprint := 0.0
+var _slide := 0.0
+var _crouch := 0.0
 var _retract := 0.0
 var _flash_time := 0.0
+var _ads := 0.0
+var _charge := 0.0
+var _sawing := false
+var _swing := 0.0
 
 
 func set_weapon(id: String) -> void:
@@ -36,13 +56,17 @@ func set_weapon(id: String) -> void:
 		gun.queue_free()
 	gun = Node3D.new()
 	add_child(gun)
+	glow_mat = null
+	saw_chain = null
+	flame_particles = null
 	_build(id)
 
 
 func on_fire() -> void:
 	_kick = 1.0
 	_flash_time = 0.05
-	flash.rotation.z = randf() * TAU
+	if flash:
+		flash.rotation.z = randf() * TAU
 
 
 func on_reload(duration: float) -> void:
@@ -58,24 +82,55 @@ func on_shove() -> void:
 	_shove = 1.0
 
 
+func on_swing() -> void:
+	_swing = 1.0
+
+
 func on_mouse_motion(rel: Vector2) -> void:
-	_sway += rel * 0.0006
+	_sway += rel * 0.0006 * (1.0 - _ads * 0.8)
+
+
+## 0..1 charge for the Breaker Blade (makes the edge glow and pulls it back).
+func set_charge(c: float) -> void:
+	_charge = c
+
+
+func set_sawing(on: bool) -> void:
+	_sawing = on
+
+
+func set_flame(on: bool) -> void:
+	if flame_particles:
+		flame_particles.emitting = on
+		flame_light.light_energy = 4.0 if on else 0.0
+
+
+## How far into aim-down-sights the gun is (0 = hip, 1 = fully aimed).
+func ads_amount() -> float:
+	return _ads
 
 
 ## speed: horizontal move speed. wall_dist: metres to a wall in front (pulls the gun back).
-func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_dist: float) -> void:
+## aiming: holding aim. sliding / crouching: lower and tilt the gun.
+func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_dist: float,
+		aiming: bool = false, sliding: bool = false, crouching: bool = false) -> void:
 	if gun == null:
 		return
 	_kick = move_toward(_kick, 0.0, delta * 7.0)
 	_shove = move_toward(_shove, 0.0, delta * 3.5)
+	_swing = move_toward(_swing, 0.0, delta * 3.2)
 	_switch = move_toward(_switch, 0.0, delta * 3.0)
-	_sprint = move_toward(_sprint, 1.0 if sprinting else 0.0, delta * 6.0)
+	_sprint = move_toward(_sprint, 1.0 if sprinting and not aiming else 0.0, delta * 6.0)
+	_slide = move_toward(_slide, 1.0 if sliding else 0.0, delta * 7.0)
+	_crouch = move_toward(_crouch, 1.0 if crouching else 0.0, delta * 6.0)
+	_ads = move_toward(_ads, 1.0 if aiming else 0.0, delta / 0.18) # 0.18 s to raise the sights
 	_retract = lerpf(_retract, clampf(1.0 - (wall_dist - 0.4) / 0.6, 0.0, 1.0), delta * 10.0)
 	_sway = _sway.lerp(Vector2.ZERO, delta * 8.0)
 	_sway = _sway.clamp(Vector2(-0.08, -0.08), Vector2(0.08, 0.08))
-	if on_floor and speed > 0.5:
+	if on_floor and speed > 0.5 and not sliding:
 		_bob += delta * speed * 1.7
-	var bob_amt := minf(speed / 6.0, 1.5)
+	var ads_e := _ads * _ads * (3.0 - 2.0 * _ads) # smoothstep
+	var bob_amt := minf(speed / 6.0, 1.5) * (1.0 - ads_e * 0.85)
 	var bob := Vector3(sin(_bob) * 0.012, -absf(cos(_bob)) * 0.014, 0.0) * bob_amt
 
 	var reload := 0.0
@@ -83,20 +138,45 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 		_reload_left -= delta
 		reload = sin(clampf(1.0 - _reload_left / _reload_total, 0.0, 1.0) * PI)
 	var shove_curve := sin(_shove * PI)
+	var swing_curve := sin(_swing * PI)
 
-	position = Vector3(
-		0.2 - _sway.x * 0.5 - shove_curve * 0.12 - _sprint * 0.06,
-		-0.2 + _sway.y * 0.5 - reload * 0.12 - _switch * 0.35 - _sprint * 0.05,
-		-0.38 + _kick * 0.07 - shove_curve * 0.18 + _retract * 0.15) + bob
+	# Hip position vs. aimed position (sights on the screen centre).
+	var hip := Vector3(0.2, -0.2, -0.38)
+	var aimed := Vector3(0.0, -sight_height, -0.3)
+	var base := hip.lerp(aimed, ads_e)
+	# During the raise the gun rolls in and dips slightly, then settles.
+	var raise := sin(_ads * PI) * (1.0 if aiming else -0.6)
+
+	position = base + Vector3(
+		-_sway.x * 0.5 - shove_curve * 0.12 - _sprint * 0.06 - _slide * 0.05 - swing_curve * 0.25,
+		_sway.y * 0.5 - reload * 0.12 - _switch * 0.35 - _sprint * 0.05 - _slide * 0.06 - raise * 0.02 + _charge * 0.05,
+		_kick * (0.07 - ads_e * 0.03) - shove_curve * 0.18 + _retract * 0.15 + _charge * 0.08) + bob
 	rotation = Vector3(
-		_kick * 0.12 - reload * 0.55 + _sway.y + _retract * 0.6 - _sprint * 0.3,
-		_sway.x + shove_curve * 0.5 + _sprint * 0.6,
-		reload * 0.5 + shove_curve * 0.6 + sin(_bob * 0.5) * 0.02 * bob_amt)
+		_kick * (0.12 - ads_e * 0.08) - reload * 0.55 + _sway.y + _retract * 0.6 - _sprint * 0.3 + _charge * 0.5 - swing_curve * 0.9,
+		_sway.x + shove_curve * 0.5 + _sprint * 0.6 + swing_curve * 1.4 - _charge * 0.3,
+		reload * 0.5 + shove_curve * 0.6 + sin(_bob * 0.5) * 0.02 * bob_amt + raise * 0.22 + _slide * 0.35 + _crouch * 0.05)
 
 	_flash_time -= delta
 	var show_flash := _flash_time > 0.0
-	flash.visible = show_flash
-	flash_light.visible = show_flash
+	if flash:
+		flash.visible = show_flash
+	if flash_light:
+		flash_light.visible = show_flash
+	_animate_specials(delta)
+
+
+func _animate_specials(delta: float) -> void:
+	if glow_mat:
+		var e := 1.5
+		match weapon_id:
+			"breaker":
+				e = 0.6 + _charge * 7.0 + sin(Time.get_ticks_msec() * 0.03) * _charge
+			"lance":
+				e = 1.5 + 0.5 * sin(Time.get_ticks_msec() * 0.01)
+		glow_mat.emission_energy_multiplier = e
+	if saw_chain and _sawing:
+		saw_chain.position.z = fmod(saw_chain.position.z + delta * 3.0, 0.04)
+		gun.position = Vector3(randf_range(-0.003, 0.003), randf_range(-0.003, 0.003), 0)
 
 
 # ---------------------------------------------------------------- model building
@@ -109,9 +189,11 @@ func _build(id: String) -> void:
 	var grip := Vector3(0, -0.07, 0.06)
 	var fore := Vector3(0, -0.05, -0.22)
 	var length := 0.5
+	sight_height = 0.05
 	match id:
 		"pistol":
 			length = 0.2
+			sight_height = 0.045
 			_part(Vector3(0.035, 0.04, 0.2), Vector3(0, 0.015, -0.06), dark_metal) # slide
 			_part(Vector3(0.032, 0.03, 0.17), Vector3(0, -0.015, -0.05), polymer) # frame
 			_part(Vector3(0.03, 0.11, 0.045), Vector3(0, -0.07, 0.02), polymer, Vector3(0.2, 0, 0)) # grip
@@ -121,14 +203,17 @@ func _build(id: String) -> void:
 			fore = grip + Vector3(-0.01, 0.0, 0.01)
 		"revolver":
 			length = 0.28
+			sight_height = 0.04
 			_cyl(0.012, 0.2, Vector3(0, 0.02, -0.16), steel)
 			_cyl(0.028, 0.05, Vector3(0, 0.005, -0.03), steel)
 			_part(Vector3(0.03, 0.05, 0.09), Vector3(0, 0.005, -0.02), steel)
+			_part(Vector3(0.006, 0.014, 0.01), Vector3(0, 0.035, -0.25), steel)
 			_part(Vector3(0.032, 0.11, 0.045), Vector3(0, -0.065, 0.04), wood, Vector3(0.35, 0, 0))
 			grip = Vector3(0, -0.08, 0.05)
 			fore = grip + Vector3(-0.01, 0.0, 0.01)
 		"smg":
 			length = 0.42
+			sight_height = 0.075
 			_part(Vector3(0.045, 0.07, 0.3), Vector3(0, 0.0, -0.08), polymer)
 			_cyl(0.012, 0.14, Vector3(0, 0.01, -0.29), dark_metal)
 			_part(Vector3(0.03, 0.17, 0.04), Vector3(0, -0.11, -0.12), dark_metal, Vector3(-0.1, 0, 0)) # magazine
@@ -139,6 +224,7 @@ func _build(id: String) -> void:
 			fore = Vector3(0, -0.04, -0.2)
 		"shotgun", "auto_shotgun":
 			length = 0.75
+			sight_height = 0.05
 			_cyl(0.017, 0.62, Vector3(0, 0.025, -0.35), dark_metal) # barrel
 			_cyl(0.015, 0.45, Vector3(0, -0.012, -0.27), dark_metal) # tube magazine
 			_part(Vector3(0.05, 0.075, 0.2), Vector3(0, 0.0, -0.02), dark_metal) # receiver
@@ -146,22 +232,29 @@ func _build(id: String) -> void:
 			_part(Vector3(0.055, 0.055, 0.16), Vector3(0, -0.01, -0.3), pump_mat) # pump
 			_part(Vector3(0.04, 0.1, 0.05), Vector3(0, -0.07, 0.08), pump_mat, Vector3(0.3, 0, 0))
 			_part(Vector3(0.045, 0.08, 0.26), Vector3(0, -0.03, 0.22), pump_mat, Vector3(-0.08, 0, 0)) # stock
+			_part(Vector3(0.008, 0.012, 0.008), Vector3(0, 0.046, -0.64), steel) # bead sight
 			grip = Vector3(0, -0.09, 0.08)
 			fore = Vector3(0, -0.04, -0.3)
 		"rifle":
 			length = 0.7
+			sight_height = 0.07
 			_part(Vector3(0.05, 0.08, 0.32), Vector3(0, 0.0, -0.05), dark_metal) # receiver
 			_part(Vector3(0.06, 0.07, 0.22), Vector3(0, 0.0, -0.3), polymer) # handguard
 			_cyl(0.012, 0.25, Vector3(0, 0.005, -0.5), dark_metal)
 			_part(Vector3(0.035, 0.19, 0.06), Vector3(0, -0.12, -0.1), dark_metal, Vector3(-0.25, 0, 0)) # curved mag
 			_part(Vector3(0.035, 0.11, 0.045), Vector3(0, -0.08, 0.06), polymer, Vector3(0.3, 0, 0))
 			_part(Vector3(0.045, 0.09, 0.24), Vector3(0, -0.02, 0.23), polymer) # stock
-			_part(Vector3(0.03, 0.05, 0.1), Vector3(0, 0.06, -0.06), dark_metal) # optic
-			_part(Vector3(0.026, 0.026, 0.005), Vector3(0, 0.07, -0.112), Mat.emissive(Color(1.0, 0.15, 0.1), 2.0)) # red dot
+			# Red-dot sight: a hollow frame with a glowing dot in the middle.
+			_part(Vector3(0.036, 0.006, 0.07), Vector3(0, 0.048, -0.06), dark_metal)
+			_part(Vector3(0.036, 0.006, 0.07), Vector3(0, 0.092, -0.06), dark_metal)
+			_part(Vector3(0.006, 0.05, 0.07), Vector3(-0.018, 0.07, -0.06), dark_metal)
+			_part(Vector3(0.006, 0.05, 0.07), Vector3(0.018, 0.07, -0.06), dark_metal)
+			_part(Vector3(0.004, 0.004, 0.002), Vector3(0, 0.07, -0.09), Mat.emissive(Color(1.0, 0.15, 0.1), 6.0))
 			grip = Vector3(0, -0.09, 0.06)
 			fore = Vector3(0, -0.04, -0.3)
 		"sniper":
 			length = 0.9
+			sight_height = 0.085
 			_cyl(0.014, 0.55, Vector3(0, 0.02, -0.5), dark_metal)
 			_part(Vector3(0.055, 0.08, 0.7), Vector3(0, -0.02, -0.1), wood) # stock/body
 			_cyl(0.022, 0.3, Vector3(0, 0.085, -0.08), dark_metal) # scope
@@ -170,11 +263,69 @@ func _build(id: String) -> void:
 			_part(Vector3(0.012, 0.03, 0.04), Vector3(0.03, 0.02, 0.02), steel) # bolt
 			grip = Vector3(0, -0.08, 0.08)
 			fore = Vector3(0, -0.06, -0.3)
+		"lance":
+			length = 0.62
+			glow_mat = Mat.emissive(Color(0.3, 0.85, 1.0), 1.5).duplicate()
+			var white := Mat.flat(Color(0.75, 0.77, 0.8), 0.25, 0.6)
+			_part(Vector3(0.06, 0.09, 0.42), Vector3(0, 0.0, -0.08), white) # body
+			_part(Vector3(0.07, 0.03, 0.3), Vector3(0, 0.06, -0.1), dark_metal) # top rail
+			for i in 5: # glowing coils around the barrel
+				_cyl(0.034, 0.018, Vector3(0, 0.0, -0.32 - i * 0.05), glow_mat)
+			_cyl(0.02, 0.3, Vector3(0, 0.0, -0.42), dark_metal)
+			_part(Vector3(0.05, 0.05, 0.12), Vector3(0, -0.06, 0.1), glow_mat) # energy cell
+			_part(Vector3(0.035, 0.1, 0.045), Vector3(0, -0.08, 0.02), polymer, Vector3(0.25, 0, 0))
+			grip = Vector3(0, -0.09, 0.03)
+			fore = Vector3(0, -0.05, -0.26)
+		"ripsaw":
+			length = 0.55
+			var yellow := Mat.surface("rusty_metal_02", 0.6, Color(0.75, 0.55, 0.12), 0.6, 0.5)
+			_cyl(0.045, 0.5, Vector3(0, 0.03, -0.2), dark_metal) # launcher tube
+			_cyl(0.05, 0.08, Vector3(0, 0.03, -0.44), dark_metal)
+			_part(Vector3(0.1, 0.12, 0.26), Vector3(0, -0.02, 0.0), yellow) # engine housing
+			_part(Vector3(0.02, 0.07, 0.5), Vector3(0, -0.12, -0.32), steel) # saw bar under the tube
+			saw_chain = Node3D.new()
+			gun.add_child(saw_chain)
+			var tooth_mat := Mat.flat(Color(0.25, 0.25, 0.27), 0.4, 0.9)
+			var body_node := gun
+			gun = saw_chain # _part() adds to `gun`, so build the teeth into the chain node
+			for i in 14:
+				_part(Vector3(0.026, 0.012, 0.018), Vector3(0, -0.157, -0.08 - i * 0.04), tooth_mat)
+				_part(Vector3(0.026, 0.012, 0.018), Vector3(0, -0.083, -0.08 - i * 0.04), tooth_mat)
+			gun = body_node
+			_part(Vector3(0.035, 0.1, 0.045), Vector3(0, -0.09, 0.1), polymer, Vector3(0.25, 0, 0))
+			grip = Vector3(0, -0.1, 0.1)
+			fore = Vector3(0, 0.02, -0.25)
+		"furnace":
+			length = 0.6
+			var tank := Mat.surface("rusty_metal_02", 0.8, Color(0.55, 0.15, 0.1), 0.6, 0.6)
+			_cyl(0.022, 0.5, Vector3(0, 0.0, -0.3), dark_metal) # nozzle pipe
+			_cyl(0.035, 0.08, Vector3(0, 0.0, -0.55), dark_metal)
+			_cyl(0.055, 0.28, Vector3(0, -0.09, -0.05), tank) # fuel tank
+			_part(Vector3(0.05, 0.06, 0.2), Vector3(0, 0.0, 0.02), dark_metal)
+			_part(Vector3(0.035, 0.1, 0.045), Vector3(0, -0.07, 0.08), polymer, Vector3(0.25, 0, 0))
+			glow_mat = Mat.emissive(Color(0.3, 0.6, 1.0), 2.0).duplicate()
+			_part(Vector3(0.012, 0.012, 0.02), Vector3(0, -0.03, -0.6), glow_mat) # pilot light
+			grip = Vector3(0, -0.08, 0.08)
+			fore = Vector3(0, -0.03, -0.32)
+		"breaker":
+			length = 1.0
+			glow_mat = Mat.emissive(Color(1.0, 0.45, 0.15), 0.6).duplicate()
+			_part(Vector3(0.012, 0.09, 0.85), Vector3(0, 0.02, -0.5), Mat.flat(Color(0.6, 0.62, 0.66), 0.2, 1.0)) # blade
+			_part(Vector3(0.014, 0.02, 0.85), Vector3(0, 0.075, -0.5), glow_mat) # glowing edge
+			_part(Vector3(0.05, 0.03, 0.12), Vector3(0, 0.0, -0.05), dark_metal) # guard
+			_cyl(0.022, 0.18, Vector3(0, -0.02, 0.06), polymer) # handle
+			_part(Vector3(0.04, 0.04, 0.05), Vector3(0, 0.0, 0.17), glow_mat) # power core pommel
+			grip = Vector3(0, -0.04, 0.05)
+			fore = Vector3(0, -0.04, 0.12)
 	muzzle = Node3D.new()
 	muzzle.position = Vector3(0, 0.02, -length)
 	gun.add_child(muzzle)
-	_build_flash()
-	_build_hands(grip, fore)
+	if id == "furnace":
+		_build_flame()
+	if id not in ["breaker", "lance", "furnace"]:
+		_build_flash()
+	if not display:
+		_build_hands(grip, fore)
 
 
 func _build_flash() -> void:
@@ -190,7 +341,7 @@ func _build_flash() -> void:
 		q.material_override = mat
 		q.rotation = Vector3(PI / 2.0, 0, angle)
 		q.position.z = -0.06
-		q.layers = LAYER
+		_layer(q)
 		q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		flash.add_child(q)
 	var front := MeshInstance3D.new()
@@ -198,15 +349,58 @@ func _build_flash() -> void:
 	fq.size = Vector2(0.12, 0.12)
 	front.mesh = fq
 	front.material_override = mat
-	front.layers = LAYER
+	_layer(front)
 	flash.add_child(front)
 	flash.visible = false
 	flash_light = OmniLight3D.new()
 	flash_light.light_color = Color(1.0, 0.7, 0.35)
-	flash_light.light_energy = 4.0
+	flash_light.light_energy = 4.0 if not display else 3.0
 	flash_light.omni_range = 9.0
 	flash_light.visible = false
 	muzzle.add_child(flash_light)
+
+
+func _build_flame() -> void:
+	flame_particles = CPUParticles3D.new()
+	flame_particles.emitting = false
+	flame_particles.amount = 60
+	flame_particles.lifetime = 0.45
+	flame_particles.local_coords = false
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.35, 0.35)
+	var m: StandardMaterial3D = Mat.glow(Color(1.0, 0.5, 0.15, 0.9), 4.0).duplicate()
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.albedo_texture = Mat.radial_texture(0.8)
+	m.vertex_color_use_as_albedo = true
+	quad.material = m
+	flame_particles.mesh = quad
+	flame_particles.direction = Vector3(0, 0, -1)
+	flame_particles.spread = 9.0
+	flame_particles.initial_velocity_min = 13.0
+	flame_particles.initial_velocity_max = 17.0
+	flame_particles.gravity = Vector3(0, 2.0, 0)
+	flame_particles.damping_min = 6.0
+	flame_particles.damping_max = 10.0
+	flame_particles.scale_amount_min = 0.6
+	flame_particles.scale_amount_max = 2.6
+	var curve := Curve.new()
+	curve.add_point(Vector2(0, 0.3))
+	curve.add_point(Vector2(0.5, 1.0))
+	curve.add_point(Vector2(1, 1.6))
+	flame_particles.scale_amount_curve = curve
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.6, 0.8, 1.0, 1.0))
+	grad.add_point(0.15, Color(1.0, 0.75, 0.3, 1.0))
+	grad.set_color(grad.get_point_count() - 1, Color(0.3, 0.05, 0.0, 0.0))
+	flame_particles.color_ramp = grad
+	muzzle.add_child(flame_particles)
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.55, 0.2)
+	light.light_energy = 0.0
+	light.omni_range = 10.0
+	light.position.z = -1.5
+	muzzle.add_child(light)
+	flame_light = light
 
 
 ## Gloved hands on the grip and the fore-grip, with sleeves reaching off screen.
@@ -270,11 +464,17 @@ func _limb(a: Vector3, b: Vector3, radius: float, mat: Material) -> void:
 	mi.basis = Basis(x, y, z)
 
 
+func _layer(mi: GeometryInstance3D) -> void:
+	if not display:
+		mi.layers = LAYER
+
+
 func _finish(mi: MeshInstance3D, pos: Vector3, rot: Vector3, mat: Material) -> MeshInstance3D:
 	mi.material_override = mat
 	mi.position = pos
 	mi.rotation = rot
-	mi.layers = LAYER
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_layer(mi)
+	if not display:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	gun.add_child(mi)
 	return mi

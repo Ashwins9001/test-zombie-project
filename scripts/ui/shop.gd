@@ -89,7 +89,7 @@ func _build_shop() -> void:
 	var next_box := VBoxContainer.new()
 	next_panel.add_child(next_box)
 	next_box.add_child(UI.label("NEXT: %s - %s" % [next["subtitle"].to_upper(), next["title"].to_upper()], 22, Color(0.95, 0.85, 0.6)))
-	var intro := UI.label(next["intro"], 17, Color(0.78, 0.76, 0.72))
+	var intro := UI.label(String(next.get("objective", "")), 17, Color(0.78, 0.76, 0.72))
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro.custom_minimum_size = Vector2(400, 0)
 	next_box.add_child(intro)

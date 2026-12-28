@@ -2,11 +2,13 @@ extends CanvasLayer
 ## In-game HUD: team health (bottom left), weapon/ammo/items (bottom right),
 ## objective (top left), cash (top right), crosshair, interaction prompt and
 ## progress bar, radio subtitles, big centre messages, the chapter intro card,
-## a countdown timer, and the Esc menu.
+## a countdown timer, the Esc menu, plus: stamina bar, boss health bar,
+## sniper scope overlay and the jump-scare flash. Hidden during cutscenes.
 
 const Catalog = preload("res://data/catalog.gd")
 const UI = preload("res://scripts/ui/ui_theme.gd")
 const Crosshair = preload("res://scripts/ui/crosshair.gd")
+const SettingsPanel = preload("res://scripts/ui/settings_panel.gd")
 
 var level = null
 
@@ -26,6 +28,16 @@ var timer_label: Label
 var team_box: VBoxContainer
 var intro: ColorRect
 var menu: ColorRect
+var stamina_bar: ProgressBar
+var boss_box: VBoxContainer
+var boss_label: Label
+var boss_bar: ProgressBar
+var scope: ColorRect
+var scare_rect: ColorRect
+var hud_root: Control # everything except the menu (hidden in cutscenes)
+var combo_label: Label
+var _combo := 0
+var _combo_t := 0.0
 var _team_rows := {}
 var _center_t := 0.0
 var _line_t := 0.0
@@ -42,6 +54,45 @@ func _ready() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = UI.get_theme()
 	add_child(root)
+
+	# Sniper scope: black everywhere except a circle, with thin crosshairs.
+	scope = ColorRect.new()
+	scope.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scope.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sh := Shader.new()
+	sh.code = """
+shader_type canvas_item;
+uniform vec2 screen = vec2(1920.0, 1080.0);
+void fragment() {
+	vec2 p = (UV - 0.5) * screen / screen.y;
+	float r = length(p);
+	float edge = smoothstep(0.42, 0.435, r);
+	float line = (abs(p.x) < 0.0012 || abs(p.y) < 0.0012) ? 1.0 : 0.0;
+	line *= step(0.02, r); // gap in the middle
+	float dot_c = 1.0 - smoothstep(0.003, 0.005, r);
+	float vignette = smoothstep(0.25, 0.43, r) * 0.5;
+	COLOR = vec4(0.0, 0.0, 0.0, clamp(edge + line * 0.85 + vignette, 0.0, 1.0));
+	COLOR = mix(COLOR, vec4(1.0, 0.2, 0.1, 1.0), dot_c);
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	scope.material = sm
+	scope.visible = false
+	root.add_child(scope)
+
+	scare_rect = ColorRect.new()
+	scare_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scare_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scare_rect.color = Color(0.75, 1.0, 0.92, 0.0)
+	root.add_child(scare_rect)
+
+	hud_root = Control.new()
+	hud_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(hud_root)
+	var main_root := root
+	root = hud_root # build the rest of the HUD inside hud_root
 
 	crosshair = Crosshair.new()
 	root.add_child(crosshair)
@@ -136,7 +187,42 @@ func _ready() -> void:
 	team_box.offset_bottom = -22
 	team_box.alignment = BoxContainer.ALIGNMENT_END
 
+	# Stamina: a thin bar under the crosshair area, only shown when not full.
+	stamina_bar = UI.bar(Color(0.85, 0.85, 0.75), 6.0)
+	root.add_child(stamina_bar)
+	stamina_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	stamina_bar.offset_left = -160
+	stamina_bar.offset_right = 160
+	stamina_bar.offset_top = -48
+	stamina_bar.offset_bottom = -42
+
+	# Boss health bar along the top.
+	boss_box = VBoxContainer.new()
+	boss_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(boss_box)
+	boss_box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	boss_box.offset_left = -380
+	boss_box.offset_right = 380
+	boss_box.offset_top = 70
+	boss_box.offset_bottom = 120
+	boss_label = UI.label("", 22, Color(0.55, 1.0, 0.85))
+	boss_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	boss_box.add_child(boss_label)
+	boss_bar = UI.bar(Color(0.25, 0.85, 0.7), 12.0)
+	boss_box.add_child(boss_bar)
+	boss_box.visible = false
+
+	# Arcade kill combo, right of the crosshair.
+	combo_label = UI.label("", 30, Color(1.0, 0.8, 0.3))
+	root.add_child(combo_label)
+	combo_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	combo_label.offset_left = 90
+	combo_label.offset_right = 500
+	combo_label.offset_top = -60
+	combo_label.offset_bottom = -20
+
 	_build_intro()
+	root = main_root
 	_build_menu()
 
 
@@ -161,6 +247,35 @@ func show_hit(headshot: bool) -> void:
 	crosshair.show_hit(headshot)
 
 
+## A kill: floating "+points" text and the combo counter.
+func on_kill(points: int, headshot: bool, special: bool) -> void:
+	_combo = _combo + 1 if _combo_t > 0.0 else 1
+	_combo_t = 2.5
+	var text := "+%d" % points
+	if headshot:
+		text = "HEADSHOT  " + text
+	var color := Color(1.0, 0.35, 0.25) if headshot else (Color(0.4, 1.0, 0.85) if special else Color(0.95, 0.92, 0.8))
+	var pop := UI.label(text, 22 if not special else 28, color)
+	hud_root.add_child(pop)
+	var vs := get_viewport().get_visible_rect().size
+	pop.position = vs * 0.5 + Vector2(randf_range(40, 90), randf_range(-10, 20))
+	var tween := pop.create_tween()
+	tween.tween_property(pop, "position:y", pop.position.y - 70.0, 0.9).set_ease(Tween.EASE_OUT)
+	tween.parallel().tween_property(pop, "modulate:a", 0.0, 0.9).set_delay(0.3)
+	tween.tween_callback(pop.queue_free)
+	if _combo >= 3:
+		var names := {3: "TRIPLE", 4: "QUAD", 5: "RAMPAGE", 8: "MASSACRE", 12: "UNSTOPPABLE"}
+		var word := "x%d" % _combo
+		for k in names:
+			if _combo >= k:
+				word = "x%d  %s" % [_combo, names[k]]
+		combo_label.text = word
+		combo_label.scale = Vector2(1.25, 1.25)
+		combo_label.create_tween().tween_property(combo_label, "scale", Vector2.ONE, 0.2)
+		if _combo in names:
+			Sfx.play_ui("ding" if Sfx.streams.has("ding") else "pickup", -6.0, 0.0)
+
+
 ## Show a countdown (seconds), or hide it with -1.
 func set_timer(seconds: float) -> void:
 	_timer_left = seconds
@@ -169,7 +284,13 @@ func set_timer(seconds: float) -> void:
 func show_intro(ch: Dictionary) -> void:
 	intro.get_node("Box/Sub").text = ch["subtitle"].to_upper()
 	intro.get_node("Box/Title").text = ch["title"].to_upper()
-	intro.get_node("Box/Text").text = ch["intro"]
+	var text: String = ch.get("intro", "")
+	if text == "":
+		var lines := []
+		for l in ch.get("cutscene", []):
+			lines.append(l[1])
+		text = "\n".join(lines)
+	intro.get_node("Box/Text").text = text
 	intro.visible = true
 	intro.modulate.a = 1.0
 	_intro_t = 6.0
@@ -178,6 +299,8 @@ func show_intro(ch: Dictionary) -> void:
 # ---------------------------------------------------------------- update
 
 func _process(delta: float) -> void:
+	_combo_t -= delta
+	combo_label.modulate.a = clampf(_combo_t / 0.6, 0.0, 1.0)
 	_center_t -= delta
 	center_label.modulate.a = clampf(_center_t, 0.0, 1.0)
 	_line_t -= delta
@@ -196,40 +319,65 @@ func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("menu"):
 		toggle_menu()
 
+	hud_root.visible = not (level and level.cinematic)
 	var p = level.local_player if level else null
 	if p == null or not is_instance_valid(p):
+		scope.visible = false
 		return
 	_update_local(p, delta)
 	_update_team()
+	_update_boss()
 
 
 func _update_local(p, delta: float) -> void:
 	var w := Catalog.weapon(p.weapon_id)
-	weapon_label.text = w["name"].to_upper()
+	var slots_text := ""
+	for i in 3:
+		if p.slots[i] != "":
+			var n: String = Catalog.item_name(p.slots[i])
+			slots_text += ("[%d] %s   " % [i + 1, n.to_upper()]) if i != p.slot else ""
+	weapon_label.text = slots_text + "\n" + String(w["name"]).to_upper()
 	if p.ammo.has(p.weapon_id):
 		var a: Array = p.ammo[p.weapon_id]
-		ammo_label.text = "%d  /  %s" % [a[0], "∞" if a[1] < 0 else str(a[1])]
-		if p.reload_left > 0.0:
-			ammo_label.text = "RELOADING"
+		match String(w.get("kind", "gun")):
+			"gun":
+				ammo_label.text = "%d  /  %s" % [a[0], "∞" if a[1] < 0 else str(a[1])]
+				if p.reload_left > 0.0:
+					ammo_label.text = "RELOADING"
+			"launcher":
+				ammo_label.text = "%d SHELLS   SAW %d%%" % [int(a[0]), int(a[1])]
+			"sword":
+				ammo_label.text = "%d SWINGS" % int(a[0])
+			_:
+				ammo_label.text = "%d%%" % int(ceilf(float(a[0])))
+	var dark: bool = p.scoped
+	scope.visible = dark and not p.dead
+	if dark:
+		var vs := get_viewport().get_visible_rect().size
+		(scope.material as ShaderMaterial).set_shader_parameter("screen", vs)
+	scare_rect.color.a = clampf(p.scare_flash, 0.0, 1.0) * 0.45
+	stamina_bar.visible = p.stamina < 99.0 and not p.dead
+	stamina_bar.value = p.stamina
+	var sfill: StyleBoxFlat = stamina_bar.get_theme_stylebox("fill")
+	sfill.bg_color = Color(0.85, 0.3, 0.2) if p.exhausted else (Color(1.0, 0.85, 0.3) if p.adrenaline > 0.0 else Color(0.85, 0.85, 0.75))
 	var lo: Dictionary = Game.loadout
 	var parts := []
 	if int(lo["medkit"]) > 0:
-		parts.append("[H] FIRST AID")
+		parts.append("[H] TRAUMA KIT")
 	if int(lo["pills"]) > 0:
-		parts.append("[Q] PILLS")
+		parts.append("[Q] COMBAT STIM")
 	if int(lo["grenade"]) > 0:
 		parts.append("[G] FRAG x%d" % int(lo["grenade"]))
 	if int(lo["molotov"]) > 0:
-		parts.append("[F] MOLOTOV")
+		parts.append("[F] FIREBOMB")
 	if p.armor:
-		parts.append("KEVLAR")
+		parts.append("PLATING")
 	items_label.text = "   ".join(parts)
 
-	crosshair.visible = not p.dead and not menu.visible
-	crosshair.spread = clampf(p.move_speed / 6.0, 0.0, 1.0)
+	var ads: float = p.view_model.ads_amount() if p.view_model else 0.0
+	crosshair.visible = not p.dead and not menu.visible and ads < 0.5
+	crosshair.spread = clampf(p.move_speed / 6.0, 0.0, 1.0) * (1.0 - ads)
 	prompt_label.text = p.interact_prompt if not p.dead else ""
-	if p.pinned:
-		prompt_label.text = "PINNED! Mash RIGHT CLICK to shove it off"
 	var frac: float = p.interact_fraction()
 	progress.visible = frac > 0.0
 	progress.value = frac * 100.0
@@ -267,8 +415,6 @@ func _update_team() -> void:
 		elif p.downed:
 			status = "  DOWN"
 			color = Color(0.9, 0.15, 0.1)
-		elif p.pinned:
-			status = "  PINNED"
 		var you := "  (you)" if p == level.local_player else ""
 		r["name"].text = "%s%s%s   %d" % [p.display_name, you, status, ceili(maxf(hp, 0.0))]
 		r["bar"].value = hp
@@ -278,6 +424,18 @@ func _update_team() -> void:
 		if not seen.has(id):
 			_team_rows[id]["row"].queue_free()
 			_team_rows.erase(id)
+
+
+func _update_boss() -> void:
+	var boss = null
+	for b in get_tree().get_nodes_in_group("bosses"):
+		if not b.is_dead():
+			boss = b
+			break
+	boss_box.visible = boss != null
+	if boss:
+		boss_label.text = String(Catalog.ENEMIES[boss.zombie_type]["name"]).to_upper()
+		boss_bar.value = boss.hp_frac * 100.0
 
 
 # ---------------------------------------------------------------- intro card & menu
@@ -329,17 +487,10 @@ func _build_menu() -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(title)
 	box.add_child(UI.button("Resume", toggle_menu))
-	var sens_l := UI.label("Mouse sensitivity", 18)
-	box.add_child(sens_l)
-	var sens := HSlider.new()
-	sens.min_value = 0.2
-	sens.max_value = 3.0
-	sens.step = 0.05
-	sens.value = float(Game.settings["mouse_sensitivity"])
-	sens.value_changed.connect(func(v: float):
-		Game.settings["mouse_sensitivity"] = v
-		Game.save_settings())
-	box.add_child(sens)
+	var settings_panel := SettingsPanel.new()
+	settings_panel.visible = false
+	box.add_child(UI.button("Settings & Graphics", func(): settings_panel.visible = true))
+	menu.add_child(settings_panel)
 	box.add_child(UI.button("Quit to main menu", func(): Game.quit_to_menu()))
 	menu.visible = false
 

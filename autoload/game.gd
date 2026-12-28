@@ -10,6 +10,7 @@ extends Node
 
 signal money_changed
 signal shop_ready_changed
+signal graphics_changed # the level listens and re-applies its effects
 
 const Campaign = preload("res://data/campaign.gd")
 const Catalog = preload("res://data/catalog.gd")
@@ -25,11 +26,23 @@ var showing_ending := false
 var money := 0
 ## Your gear. primary/secondary are weapon ids from Catalog.WEAPONS ("" = none).
 var loadout := {}
-var stats := {"kills": 0, "specials": 0, "headshots": 0, "downs": 0}
+var stats := {"kills": 0, "specials": 0, "headshots": 0, "downs": 0, "bosses": 0}
+var seen_cutscenes := {} # chapter index -> true, so a restart skips the intro
 var shop_ready := {} # host only: peer_id -> true
 var menu_message := "" # shown on the menu after e.g. a disconnect
 
-var settings := {"mouse_sensitivity": 1.0, "volume": 0.8, "fullscreen": false, "name": "Survivor"}
+var settings := {"mouse_sensitivity": 1.0, "volume": 0.8, "fullscreen": false, "name": "Survivor",
+	"fov": 95.0, "vsync": true, "render_scale": 1.0, "preset": 2,
+	"shadows": true, "volumetric_fog": true, "reflections": true, "ssao": true, "bloom": true,
+	"film_fx": true, "msaa": false, "aniso": true}
+
+## Graphics presets: [shadows, volumetric_fog, reflections, ssao, bloom, film_fx, msaa, aniso, render_scale]
+const PRESETS := [
+	[false, false, false, false, true, false, false, false, 0.7], # Low
+	[true, false, false, true, true, true, false, true, 0.85],    # Medium
+	[true, true, true, true, true, true, false, true, 1.0],       # High
+	[true, true, true, true, true, true, true, true, 1.0],        # Ultra
+]
 ## Command line options for quick testing, e.g.  -- --host --chapter=2
 var cmd := {}
 
@@ -42,6 +55,9 @@ func _ready() -> void:
 	_setup_input()
 	load_settings()
 	reset_loadout()
+	# Godot asks Windows for the high-performance (NVIDIA/AMD) GPU automatically
+	# on laptops with two GPUs. This line shows which one actually got picked.
+	print("[Game] GPU: %s (%s)" % [RenderingServer.get_video_adapter_name(), RenderingServer.get_video_adapter_vendor()])
 	Net.disconnected.connect(func(reason: String): quit_to_menu(reason))
 
 
@@ -54,8 +70,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func reset_loadout() -> void:
 	money = Catalog.MONEY["start"]
-	loadout = {"primary": "", "secondary": "pistol", "medkit": 0, "pills": 1, "grenade": 0, "molotov": 0, "armor": false}
-	stats = {"kills": 0, "specials": 0, "headshots": 0, "downs": 0}
+	loadout = {"primary": "", "secondary": "pistol", "special": "", "special_ammo": 0.0,
+		"medkit": 0, "pills": 1, "grenade": 0, "molotov": 0, "armor": false}
+	stats = {"kills": 0, "specials": 0, "headshots": 0, "downs": 0, "bosses": 0}
+	seen_cutscenes.clear()
 
 
 func current_chapter() -> Dictionary:
@@ -232,9 +250,35 @@ func save_settings() -> void:
 
 func apply_settings() -> void:
 	AudioServer.set_bus_volume_db(0, linear_to_db(clampf(settings["volume"], 0.0, 1.0)))
+	if DisplayServer.get_name() == "headless":
+		return
 	var mode := DisplayServer.WINDOW_MODE_FULLSCREEN if settings["fullscreen"] else DisplayServer.WINDOW_MODE_WINDOWED
-	if DisplayServer.get_name() != "headless" and DisplayServer.window_get_mode() != mode:
+	if DisplayServer.window_get_mode() != mode:
 		DisplayServer.window_set_mode(mode)
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if settings["vsync"] else DisplayServer.VSYNC_DISABLED)
+	# Whole-screen settings live on the root viewport.
+	var vp := get_viewport()
+	var scale := clampf(float(settings["render_scale"]), 0.5, 1.0)
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if scale < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+	vp.scaling_3d_scale = scale
+	vp.msaa_3d = Viewport.MSAA_2X if settings["msaa"] else Viewport.MSAA_DISABLED
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if not settings["msaa"] else Viewport.SCREEN_SPACE_AA_DISABLED
+	vp.anisotropic_filtering_level = Viewport.ANISOTROPY_8X if settings["aniso"] else Viewport.ANISOTROPY_DISABLED
+	# Shadow resolution follows the shadow toggle.
+	RenderingServer.directional_shadow_atlas_set_size(4096 if settings["shadows"] else 1024, true)
+	graphics_changed.emit()
+
+
+func apply_preset(index: int) -> void:
+	if index < 0 or index >= PRESETS.size():
+		return
+	var p: Array = PRESETS[index]
+	var keys := ["shadows", "volumetric_fog", "reflections", "ssao", "bloom", "film_fx", "msaa", "aniso", "render_scale"]
+	for i in keys.size():
+		settings[keys[i]] = p[i]
+	settings["preset"] = index
+	apply_settings()
+	save_settings()
 
 
 func _parse_args() -> void:
@@ -256,10 +300,12 @@ func _setup_input() -> void:
 	_keys("move_right", [KEY_D, KEY_RIGHT])
 	_keys("jump", [KEY_SPACE])
 	_keys("sprint", [KEY_SHIFT])
+	_keys("crouch", [KEY_C, KEY_CTRL])
 	_keys("reload", [KEY_R])
 	_keys("interact", [KEY_E])
 	_keys("weapon_primary", [KEY_1])
 	_keys("weapon_secondary", [KEY_2])
+	_keys("weapon_special", [KEY_3])
 	_keys("use_medkit", [KEY_H])
 	_keys("use_pills", [KEY_Q])
 	_keys("throw_grenade", [KEY_G])
@@ -268,7 +314,7 @@ func _setup_input() -> void:
 	_keys("menu", [KEY_ESCAPE])
 	_keys("fullscreen", [KEY_F11])
 	_mouse("shoot", MOUSE_BUTTON_LEFT)
-	_mouse("shove", MOUSE_BUTTON_RIGHT)
+	_mouse("aim", MOUSE_BUTTON_RIGHT)
 
 
 func _keys(action: String, keys: Array) -> void:

@@ -1,5 +1,5 @@
 extends RigidBody3D
-## A thrown frag grenade or molotov. Every peer simulates its own copy of the
+## A thrown frag grenade or molotov, or a Ripsaw shell (explodes on contact). Every peer simulates its own copy of the
 ## physics so it looks right everywhere; the HOST's copy decides where it
 ## detonates and tells everyone (see level.gd: request_throw / _detonate).
 
@@ -25,8 +25,10 @@ func setup(k: String, id: int, origin: Vector3, vel: Vector3, lvl) -> void:
 
 func _ready() -> void:
 	collision_layer = 0
-	collision_mask = 1 # world only
+	collision_mask = 1 if kind != "shell" else 1 | 4 # shells also hit enemies
 	mass = 0.5
+	if kind == "shell":
+		gravity_scale = 0.6
 	contact_monitor = true
 	max_contacts_reported = 2
 	continuous_cd = true
@@ -36,7 +38,20 @@ func _ready() -> void:
 	cs.shape = shape
 	add_child(cs)
 	var mi := MeshInstance3D.new()
-	if kind == "grenade":
+	if kind == "shell":
+		var sh := CylinderMesh.new()
+		sh.top_radius = 0.035
+		sh.bottom_radius = 0.045
+		sh.height = 0.16
+		mi.mesh = sh
+		mi.material_override = Mat.flat(Color(0.6, 0.45, 0.1), 0.4, 0.7)
+		var glow := OmniLight3D.new()
+		glow.light_color = Color(1.0, 0.6, 0.2)
+		glow.light_energy = 1.0
+		glow.omni_range = 3.0
+		add_child(glow)
+		angular_velocity = Vector3.ZERO
+	elif kind == "grenade":
 		var s := SphereMesh.new()
 		s.radius = 0.055
 		s.height = 0.13
@@ -64,12 +79,17 @@ func _physics_process(delta: float) -> void:
 		return
 	if kind == "grenade" and _t >= FUSE:
 		_detonate()
+	elif kind == "shell" and _t > 0.05:
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if not z.is_dead() and (z.global_position + Vector3.UP * z.size_scale()).distance_to(global_position) < 1.3 * z.size_scale():
+				_detonate()
+				return
 	elif _t > 6.0:
 		_detonate()
 
 
 func _on_body_entered(_body: Node) -> void:
-	if kind == "molotov" and multiplayer.is_server() and not _done and _t > 0.05:
+	if kind in ["molotov", "shell"] and multiplayer.is_server() and not _done and _t > 0.05:
 		_detonate()
 
 

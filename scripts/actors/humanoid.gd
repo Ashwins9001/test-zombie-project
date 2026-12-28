@@ -8,6 +8,17 @@ extends Node3D
 ## holding a gun). Call build(config) once, then animate(delta, speed) every frame.
 ##
 ## Orientation: origin at the feet, the body faces -Z (Godot's "forward").
+##
+## Extra detail (optional config keys):
+##   "armor": Material   -> survivors get a sci-fi armour kit: helmet with a
+##                          glowing visor, chest plate, shoulder guards, pack.
+##   "visor": Material   -> visor / suit-light colour.
+##   "veins": Material   -> zombies get glowing Bloom veins and torn flesh.
+##   "model": "res://assets/models/xyz.glb" -> if that file exists, it is shown
+##       INSTEAD of the procedural body (drop in your Blender models here).
+##       The invisible joints still animate; if the model has an
+##       AnimationPlayer with "idle" / "walk" / "run" / "attack" / "death"
+##       animations they are played automatically.
 
 static var _mesh_cache := {}
 
@@ -25,6 +36,9 @@ var l_knee: Node3D
 var r_hip: Node3D
 var r_knee: Node3D
 var meshes: Array[MeshInstance3D] = []
+var external: Node3D = null # a Blender model replacing the procedural body
+var _anim: AnimationPlayer
+var _anim_name := ""
 
 # Look and behaviour settings
 var is_zombie := true
@@ -104,6 +118,142 @@ func build(cfg: Dictionary) -> void:
 			r_hip = hp
 			r_knee = kn
 
+	if cfg.has("armor"):
+		_build_armor(cfg["armor"], cfg.get("visor", null), pants)
+	if cfg.has("veins"):
+		_build_rot(cfg["veins"], skin, cfg.get("rng_seed", 0))
+	var model_path: String = cfg.get("model", "")
+	if model_path != "" and ResourceLoader.exists(model_path):
+		_use_external(model_path)
+
+
+## Sci-fi armour kit for survivors: helmet + glowing visor, chest plate,
+## shoulder guards, gauntlets, knee pads, belt and a backpack with a light.
+func _build_armor(armor: Material, visor: Material, under: Material) -> void:
+	var dark := Mat_flat(Color(0.08, 0.085, 0.09), 0.5, 0.4)
+	if visor == null:
+		visor = Mat_emissive(Color(0.35, 0.9, 1.0), 3.0)
+	# Helmet: a shell over the skull, a brow ridge and a visor band across the eyes.
+	_mesh(head, _sphere(0.135), Vector3(0, 0.12, 0.01), Vector3(1.0, 1.0, 1.08), armor)
+	_mesh(head, _box(Vector3(0.22, 0.035, 0.08)), Vector3(0, 0.17, -0.11), Vector3.ONE, armor)
+	_mesh(head, _box(Vector3(0.2, 0.04, 0.05)), Vector3(0, 0.11, -0.12), Vector3.ONE, visor)
+	_mesh(head, _box(Vector3(0.06, 0.08, 0.08)), Vector3(-0.13, 0.08, 0.0), Vector3.ONE, armor) # ear guards
+	_mesh(head, _box(Vector3(0.06, 0.08, 0.08)), Vector3(0.13, 0.08, 0.0), Vector3.ONE, armor)
+	_mesh(head, _box(Vector3(0.12, 0.05, 0.06)), Vector3(0, 0.0, -0.09), Vector3.ONE, dark) # rebreather
+	# Torso: chest plate, collar, abdomen plates, belt.
+	_mesh(spine, _box(Vector3(0.36 * bulk, 0.3, 0.07)), Vector3(0, 0.36, -0.13 * bulk), Vector3.ONE, armor)
+	_mesh(spine, _box(Vector3(0.28 * bulk, 0.1, 0.06)), Vector3(0, 0.16, -0.12 * bulk), Vector3.ONE, armor)
+	_mesh(spine, _box(Vector3(0.3, 0.05, 0.22)), Vector3(0, 0.55, 0.0), Vector3.ONE, armor) # collar
+	_mesh(spine, _box(Vector3(0.05, 0.015, 0.015)), Vector3(0.1, 0.42, -0.17 * bulk), Vector3.ONE, visor) # suit light
+	_mesh(hips, _box(Vector3(0.38 * bulk, 0.06, 0.28 * bulk)), Vector3(0, 0.06, 0), Vector3.ONE, dark) # belt
+	_mesh(hips, _box(Vector3(0.08, 0.08, 0.06)), Vector3(-0.15, 0.03, -0.13), Vector3.ONE, dark) # pouches
+	_mesh(hips, _box(Vector3(0.08, 0.08, 0.06)), Vector3(0.15, 0.03, -0.13), Vector3.ONE, dark)
+	# Backpack with a status light.
+	_mesh(spine, _box(Vector3(0.3, 0.36, 0.14)), Vector3(0, 0.34, 0.19 * bulk), Vector3.ONE, dark)
+	_mesh(spine, _box(Vector3(0.22, 0.05, 0.03)), Vector3(0, 0.46, 0.27 * bulk), Vector3.ONE, visor)
+	_mesh(spine, _capsule(0.03, 0.3), Vector3(0.12, 0.38, 0.27 * bulk), Vector3.ONE, armor) # tank
+	# Shoulder guards, gauntlets, knee pads, boots.
+	for sh in [l_shoulder, r_shoulder]:
+		_mesh(sh, _sphere(0.085), Vector3(0, 0.0, 0), Vector3(1.25, 0.8, 1.2), armor)
+	for el in [l_elbow, r_elbow]:
+		_mesh(el, _capsule(0.058, 0.16), Vector3(0, -0.18, 0), Vector3.ONE, armor)
+	for kn in [l_knee, r_knee]:
+		_mesh(kn, _sphere(0.065), Vector3(0, 0.0, -0.05), Vector3(1.0, 1.1, 0.7), armor)
+		_mesh(kn, _box(Vector3(0.13, 0.12, 0.3)), Vector3(0, -0.42, -0.04), Vector3.ONE, dark)
+	for hp in [l_hip, r_hip]:
+		_mesh(hp, _box(Vector3(0.11, 0.2, 0.06)), Vector3(0, -0.2, -0.08), Vector3.ONE, armor) # thigh plate
+
+
+## The Bloom's damage on a zombie: glowing veins along limbs, exposed ribs,
+## a torn jaw and fungal growth bursting from the back.
+func _build_rot(veins: Material, skin: Material, seed_value: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var bone := Mat_flat(Color(0.52, 0.47, 0.38), 0.7, 0.0)
+	var wound := Mat_flat(Color(0.25, 0.04, 0.03), 0.35, 0.0)
+	# Veins down the arms and neck.
+	for el in [l_elbow, r_elbow, l_shoulder, r_shoulder]:
+		if rng.randf() < 0.75:
+			var v := _mesh(el, _capsule(0.008, 0.2), Vector3(rng.randf_range(-0.03, 0.03), -0.13, -0.045), Vector3.ONE, veins)
+			v.rotation.z = rng.randf_range(-0.3, 0.3)
+	_mesh(neck, _capsule(0.01, 0.12), Vector3(0.03, 0.04, -0.045), Vector3.ONE, veins)
+	# Exposed ribs through a torn shirt.
+	if rng.randf() < 0.6:
+		var side := -1.0 if rng.randf() < 0.5 else 1.0
+		_mesh(spine, _box(Vector3(0.14, 0.18, 0.02)), Vector3(side * 0.08, 0.32, -0.135 * bulk), Vector3.ONE, wound)
+		for i in 4:
+			_mesh(spine, _capsule(0.008, 0.11), Vector3(side * 0.08, 0.26 + i * 0.04, -0.142 * bulk), Vector3.ONE, bone).rotation.z = PI / 2.0 + side * 0.25
+	# Hanging jaw with teeth.
+	_mesh(head, _box(Vector3(0.08, 0.012, 0.02)), Vector3(0, 0.02, -0.1), Vector3.ONE, bone)
+	_mesh(head, _sphere(0.03), Vector3(0, 0.035, -0.1), Vector3(1.4, 0.5, 0.4), wound)
+	# Fungal stalks bursting out of the back and head.
+	for i in rng.randi_range(2, 5):
+		var stalk := _mesh(spine, _capsule(0.025, rng.randf_range(0.15, 0.35)), Vector3(rng.randf_range(-0.15, 0.15), rng.randf_range(0.25, 0.55), 0.13 * bulk), Vector3.ONE, skin)
+		stalk.rotation = Vector3(rng.randf_range(0.4, 1.1), 0, rng.randf_range(-0.6, 0.6))
+		_mesh(stalk, _sphere(0.035), Vector3(0, 0.15, 0), Vector3.ONE, veins)
+	if rng.randf() < 0.5:
+		_mesh(head, _sphere(0.06), Vector3(rng.randf_range(-0.07, 0.07), 0.2, 0.03), Vector3(1.0, 0.7, 1.0), veins)
+
+
+static func Mat_flat(c: Color, rough: float, metal: float) -> StandardMaterial3D:
+	var key := "flat%s%f%f" % [c, rough, metal]
+	if not _mesh_cache.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = c
+		m.roughness = rough
+		m.metallic = metal
+		_mesh_cache[key] = m
+	return _mesh_cache[key]
+
+
+static func Mat_emissive(c: Color, energy: float) -> StandardMaterial3D:
+	var key := "emi%s%f" % [c, energy]
+	if not _mesh_cache.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = c
+		m.emission_enabled = true
+		m.emission = c
+		m.emission_energy_multiplier = energy
+		_mesh_cache[key] = m
+	return _mesh_cache[key]
+
+
+## Swap in an imported model: hide the procedural meshes but keep the joints
+## (other code still reads them), and drive the model's own animations.
+func _use_external(path: String) -> void:
+	var scene: PackedScene = load(path)
+	if scene == null:
+		return
+	external = scene.instantiate()
+	add_child(external)
+	for m in meshes:
+		m.visible = false
+	meshes.clear()
+	for n in external.find_children("*", "MeshInstance3D", true, false):
+		meshes.append(n)
+	var players := external.find_children("*", "AnimationPlayer", true, false)
+	if not players.is_empty():
+		_anim = players[0]
+
+
+func _play_external(speed: float) -> void:
+	if _anim == null:
+		return
+	var want := "idle"
+	if pose == Pose.DEAD:
+		want = "death"
+	elif attack > 0.5:
+		want = "attack"
+	elif speed > 3.5:
+		want = "run"
+	elif speed > 0.4:
+		want = "walk"
+	if not _anim.has_animation(want):
+		return
+	if want != _anim_name:
+		_anim_name = want
+		_anim.play(want, 0.2)
+
 
 func set_shadow_only(enabled: bool) -> void:
 	for m in meshes:
@@ -120,6 +270,8 @@ func set_layers(layer_bits: int) -> void:
 ## speed = how fast the body is moving (m/s). Call every frame.
 func animate(delta: float, speed: float) -> void:
 	_t += delta
+	if external:
+		_play_external(speed)
 	flinch = move_toward(flinch, 0.0, delta * 3.0)
 	attack = move_toward(attack, 0.0, delta * 2.2)
 	match pose:
@@ -129,7 +281,10 @@ func animate(delta: float, speed: float) -> void:
 		Pose.DEAD:
 			return
 		Pose.CROUCH:
-			_pose_crouch(0.0)
+			if is_zombie:
+				_pose_crouch(0.0)
+			else:
+				_pose_survivor_crouch(speed)
 			return
 		Pose.PINNING:
 			_pose_crouch(1.0)
@@ -207,9 +362,30 @@ func _pose_crouch(clawing: float) -> void:
 	r_elbow.rotation.x = 0.5
 
 
+## A survivor crouching (or sliding when moving fast), still aiming.
+func _pose_survivor_crouch(speed: float) -> void:
+	var sliding := speed > 6.0
+	phase += get_physics_process_delta_time() * (1.0 + speed * 1.2)
+	var s := sin(phase) * clampf(speed / 3.0, 0.0, 1.0) * (0.0 if sliding else 0.35)
+	hips.position.y = 0.45 if sliding else 0.62
+	hips.rotation = Vector3(-0.5 if sliding else 0.0, 0, 0)
+	spine.rotation = Vector3(0.35 if sliding else -0.25, 0, 0)
+	head.rotation = Vector3(-pitch * 0.5, 0, 0)
+	l_hip.rotation = Vector3((1.5 if sliding else 1.1) + s, 0, 0.1)
+	r_hip.rotation = Vector3((0.6 if sliding else 1.1) - s, 0, -0.1)
+	l_knee.rotation.x = -0.3 if sliding else -1.6
+	r_knee.rotation.x = -1.9 if sliding else -1.6
+	r_shoulder.rotation = Vector3(1.2 + pitch, -0.1, -0.3)
+	r_elbow.rotation = Vector3(0.45, 0, 0)
+	l_shoulder.rotation = Vector3(1.3 + pitch, 0.25, 0.6)
+	l_elbow.rotation = Vector3(0.7, 0, 0)
+
+
 ## Limp, sprawled limbs for a corpse. The owner rotates the whole body to the floor.
 func pose_dead() -> void:
 	pose = Pose.DEAD
+	if external:
+		_play_external(0.0)
 	hips.position.y = 0.95
 	spine.rotation = Vector3(randf_range(-0.2, 0.3), randf_range(-0.3, 0.3), 0)
 	head.rotation = Vector3(randf_range(-0.3, 0.5), 0, randf_range(-0.8, 0.8))
@@ -249,8 +425,8 @@ static func _capsule(radius: float, height: float) -> CapsuleMesh:
 		var m := CapsuleMesh.new()
 		m.radius = radius
 		m.height = height
-		m.radial_segments = 14
-		m.rings = 6
+		m.radial_segments = 20
+		m.rings = 8
 		_mesh_cache[key] = m
 	return _mesh_cache[key]
 
@@ -261,8 +437,8 @@ static func _sphere(radius: float) -> SphereMesh:
 		var m := SphereMesh.new()
 		m.radius = radius
 		m.height = radius * 2.0
-		m.radial_segments = 18
-		m.rings = 10
+		m.radial_segments = 22
+		m.rings = 12
 		_mesh_cache[key] = m
 	return _mesh_cache[key]
 
