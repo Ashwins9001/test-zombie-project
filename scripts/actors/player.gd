@@ -327,6 +327,8 @@ func _setup_local() -> void:
 	view_model.sleeve_mat = Armory.skin_material(int(al["paint"]), int(al["camo"]))
 	view_model.gun_loadout = al
 	camera.add_child(view_model)
+	if level and not level.pvp: # every survivor starts each chapter with at least one combat stim
+		Game.loadout["pills"] = maxi(int(Game.loadout.get("pills", 0)), 1)
 	_load_loadout()
 	spec = String(Game.cmd.get("class", Game.settings.get("spec", "jetstriker")))
 	if not Classes.CLASSES.has(spec):
@@ -513,7 +515,10 @@ func _remote_physics(delta: float) -> void:
 
 
 ## Ladders (level_builder._ladder): inside one, W/S climb, jump lets go.
+var _on_ladder := false
+
 func _ladder_tick() -> bool:
+	_on_ladder = false
 	if downed or dead:
 		return false
 	for l in get_tree().get_nodes_in_group("ladders"):
@@ -525,12 +530,23 @@ func _ladder_tick() -> bool:
 			if _can_act() and Input.is_action_just_pressed("jump"):
 				velocity = (l as Node3D).global_transform.basis.z * 4.0 + Vector3.UP * 3.0
 				return false
-			if local.y > h - 0.2 and inp.y < -0.1: # over the top: step forward off it
-				velocity += -(l as Node3D).global_transform.basis.z * 3.0
+			# Stay on the rails: drift to the ladder's centre line, just off the rungs.
+			var lt := (l as Node3D).global_transform
+			var want: Vector3 = lt * Vector3(0.0, local.y, 0.4)
+			var dt := get_physics_process_delta_time()
+			global_position.x = lerpf(global_position.x, want.x, minf(dt * 10.0, 1.0))
+			global_position.z = lerpf(global_position.z, want.z, minf(dt * 10.0, 1.0))
+			velocity.x = 0.0
+			velocity.z = 0.0
+			if local.y > h - 0.7 and inp.y < -0.1: # over the top: a step up and forward off it
+				velocity.y = maxf(velocity.y, 4.0)
+				velocity += -lt.basis.z * 3.5
+				global_position += -lt.basis.z * 0.05
 			if _ladder_snd <= 0.0 and absf(velocity.y) > 0.5:
 				_ladder_snd = 0.35
 				Sfx.play_ui("footstep" if Sfx.streams.has("footstep") else "helmet_click", -10.0, 0.2)
 			_ladder_snd -= get_physics_process_delta_time()
+			_on_ladder = true
 			return true
 	return false
 
@@ -539,6 +555,7 @@ var _ladder_snd := 0.0
 
 func _local_physics(delta: float) -> void:
 	_tick_ability(delta)
+	_tick_bounds(delta)
 	if _ladder_tick():
 		pass
 	elif not is_on_floor():
@@ -729,6 +746,8 @@ func _local_physics(delta: float) -> void:
 				var accel := 12.0 if is_on_floor() else 4.0 # a bit more air control
 				if _momentum_t > 0.0 and horiz.length() > target_speed:
 					accel = 2.0 # keep slide-cancel momentum for a moment
+				if _on_ladder:
+					wish = Vector3.ZERO # on a ladder W/S climb; you don't walk
 				velocity.x = lerpf(velocity.x, wish.x * target_speed, accel * delta)
 				velocity.z = lerpf(velocity.z, wish.z * target_speed, accel * delta)
 				# Jumping forgives a late press (coyote time after leaving a ledge)
@@ -2319,6 +2338,62 @@ func _go_down() -> void:
 	level.hud.show_center("You're down! Wait for help... or use a combat stim / trauma kit", 4.0)
 
 
+## Out of bounds: past the edge of the map, or fallen below it. You get
+## 5 seconds (a countdown on screen) to get back, then you die.
+const OOB_GRACE := 5.0
+var _oob_t := -1.0
+
+func is_out_of_bounds() -> bool:
+	if level == null or not level.info.has("bounds"):
+		return false
+	var b: AABB = level.info["bounds"]
+	if b.size == Vector3.ZERO:
+		return false
+	var p := global_position
+	if p.y < b.position.y - 6.0:
+		return true # fell under the world
+	return p.x < b.position.x or p.x > b.end.x or p.z < b.position.z or p.z > b.end.z
+
+
+func _tick_bounds(delta: float) -> void:
+	if dead or piloting or level == null or level.cinematic:
+		_oob_t = -1.0
+		return
+	if not is_out_of_bounds():
+		if _oob_t >= 0.0:
+			_oob_t = -1.0
+			level.hud.show_center("", 0.1)
+		return
+	if _oob_t < 0.0:
+		_oob_t = OOB_GRACE
+	var before := ceili(_oob_t)
+	_oob_t -= delta
+	if ceili(_oob_t) != before or _oob_t == OOB_GRACE - delta:
+		level.hud.show_center("OUT OF BOUNDS\nGet back in %d" % maxi(ceili(_oob_t), 0), 1.1)
+		Sfx.play_ui("heartbeat", -4.0)
+	if _oob_t <= 0.0:
+		_oob_t = -1.0
+		_oob_death()
+
+
+func _oob_death() -> void:
+	if Game.cmd.has("god"):
+		return
+	if level.pvp and level.pvp_match:
+		health = 0.0
+		dead = true
+		downed = false
+		sliding = false
+		reload_left = 0.0
+		_pvp_killer = peer_id
+		_pvp_weapon = "bounds"
+		level.pvp_match.on_local_death(peer_id, "bounds")
+		level.pvp_match.report_death.rpc_id(1, peer_id, false, "bounds")
+		return
+	_die()
+	level.hud.show_center("You left the area and the Bloom took you.\nYou'll rejoin at the next shelter.", 5.0)
+
+
 func _die() -> void:
 	dead = true
 	downed = false
@@ -2652,6 +2727,7 @@ func set_driving(on: bool) -> void:
 		return
 	driving = on
 	view_model.visible = not on
+	level.hud.set_driving(on)
 	crouched = false
 	sliding = false
 	if on:
@@ -2676,6 +2752,7 @@ func _drive_physics(_delta: float) -> void:
 		if Input.is_action_just_pressed("interact"):
 			level.request_interact.rpc_id(1, "TruckWheel")
 	t.drive_input.rpc_id(1, v)
+	t.local_steer = v.x
 	_sync_out()
 
 

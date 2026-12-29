@@ -276,7 +276,8 @@ func _ground() -> void:
 	Props.blocker(base, Vector3(c.x, -0.5, c.z), Vector3(b.size.x, 1.0, b.size.z))
 	var ground_tex: String = chapter.get("ground", "asphalt_02")
 	var ground_tint: Color = chapter.get("ground_tint", Color(0.7, 0.7, 0.7))
-	var ground_mat: Material = Mat.surface(ground_tex, 4.0, ground_tint, 0.45 if wet else 1.0)
+	var sheen := style not in ["desert", "mars", "mountain", "wasteland"] # sand, regolith and snow stay matte; streets and decks get a sheen
+	var ground_mat: Material = Mat.surface(ground_tex, 4.0, ground_tint, 0.35 if wet else (0.62 if sheen else 1.0), 0.05 if sheen else 0.0)
 	if chapter.get("ground_gloss", false):
 		ground_mat = Mat.flat(ground_tint, 0.12, 0.1) # polished deck
 	Props.box(base, Vector3(c.x, -0.04, c.z), Vector3(b.size.x, 0.1, b.size.z), ground_mat, false)
@@ -1076,6 +1077,23 @@ func _start_room() -> void:
 		amber.position = Vector3(0, 2.6, front + WALL + 2.0)
 		amber.set_script(preload("res://scripts/fx/flicker.gd"))
 		root.add_child(amber)
+		# The crash shook the weapons locker open: take what you want from it.
+		var picks: Array = Catalog.DROP_WEAPONS.duplicate()
+		picks.shuffle()
+		for i in 4:
+			var id: String = picks[i]
+			var gp := Vector3(-2.6 + i * 1.75, 1.1, c.z + 2.6)
+			var it := _interactable("BayRack%d" % i, gp, "weapon", "Take the " + Catalog.item_name(id), 0.0, true, {"weapon": id})
+			it.radius = 1.4
+			var gun := ViewModel.new()
+			gun.display = true
+			gun.set_weapon(id)
+			gun.basis = Basis(Vector3(0, 0, -1), Vector3(1, 0, 0), Vector3(0, -1, 0)).scaled(Vector3.ONE * 1.1)
+			it.add_child(gun)
+		Props.box(root, Vector3(0, 0.55, c.z + 2.9), Vector3(7.6, 1.1, 0.5), Mat.surface("rusty_metal_02", 1.5, Color(0.3, 0.32, 0.35), 0.7, 0.6), true)
+		_sign("WEAPONS LOCKER", Vector3(0, 2.0, c.z + 3.1), PI, Color(1.0, 0.35, 0.2))
+		var bay_ammo := _interactable("BayAmmo", Vector3(3.6, 0.0, c.z + 1.2), "ammo", "Refill ammo", 0.0, true)
+		Props.item_visual(bay_ammo, "ammo")
 	for p in [Vector3(-0.8, 0.1, c.z - 1.0), Vector3(0.8, 0.1, c.z - 1.0), Vector3(-0.8, 0.1, c.z + 1.5), Vector3(0.8, 0.1, c.z + 1.5)]:
 		info["player_spawns"].append(_g(p))
 	info["start_zone"] = root.transform * AABB(Vector3(-ROOM_HALF, -1.0, front), Vector3(ROOM_HALF * 2.0, 4.0, ROOM_DEPTH + 0.6))
@@ -2864,6 +2882,19 @@ func _ladder(parent: Node3D, pos: Vector3, h: float, yaw: float) -> void:
 	while y < h + 0.2:
 		Props.box(l, Vector3(0, y, 0.05), Vector3(0.5, 0.035, 0.035), steel, false)
 		y += 0.3
+	# A solid back behind the rungs (no mesh): you can't walk through the
+	# ladder into whatever it leans on, and pressing W holds you on it. It
+	# stops short of the top so you can step off onto the roof or deck.
+	var back := StaticBody3D.new()
+	back.collision_layer = 1
+	back.collision_mask = 0
+	var cs := CollisionShape3D.new()
+	var sh := BoxShape3D.new()
+	sh.size = Vector3(0.9, maxf(h - 0.35, 0.5), 0.1)
+	cs.shape = sh
+	cs.position = Vector3(0, maxf(h - 0.35, 0.5) * 0.5, -0.06)
+	back.add_child(cs)
+	l.add_child(back)
 
 
 ## The Ascent's crevasse: a bottomless blue crack across the glacier,

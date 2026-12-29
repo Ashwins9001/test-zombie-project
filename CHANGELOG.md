@@ -5,6 +5,33 @@ number (see `version.json` and `tools/stamp_build.py`).
 
 ## 2.2.0
 
+Third playtest round:
+
+- Final stand:
+  - Exactly one fixed horde once the beacon is lit: nothing else spawns, no respawning.
+  - The countdown only counts infected that exist.
+  - Lost or stuck infected (climbers outside boarded windows, infected on the wrong floor) are moved near you, only while nobody can see it.
+  - The last 10 show through walls.
+- Out of bounds: a 5-second on-screen countdown to get back, then you die (counts as a suicide in PvP).
+- Every survivor starts each chapter with a combat stim.
+- Ladders: a solid back (you can't walk through them), you stay centred on the rungs, and a proper step-off at the top.
+- The Run:
+  - A driving HUD (speed, lane position, route progress, controls) and a steering wheel in the cab.
+  - Rook stands in the troop bay and shoots the infected while you drive; he drives when you ride in the bay. Works solo.
+  - A hint at the start tells you that you can drive.
+- Story cutscenes:
+  - Chapter endings can't be skipped.
+  - Kestrel ends with the Long Night undocking and blasting into warp, seen from outside.
+  - Mars opens with the ship shot down and crash-landing; you start in the wreck and take guns from its weapons locker.
+- Campaign maps get the PvP maps' look: glossy ground, reflection probes along the route, lighter haze, glare from the sun or moon and bright lights.
+- More scenery:
+  - City: suspension bridge, searchlights, construction cranes.
+  - Mountain and desert: wind farms and power-line pylons.
+  - Desert and Mars: dust devils.
+  - Space: a debris field and an orbital ring.
+  - Mars: habitat domes.
+  - Patrolling aircraft over every map.
+
 Second playtest round:
 
 - Office tower: chasers only sprint straight on their own level and use the stairs otherwise. Stuck infected re-enter up the stair core onto your floor.

@@ -236,6 +236,16 @@ Eight power-ups appear along every route, up to three per stretch: Endurance, Qu
 - Hordes are much bigger (22 + 6 per player, scaled by difficulty) and come two at a time. On Nightmare and Dark Matter up to 45% of a horde comes from behind you. In the office chapter some of every horde climb the outside walls and come in through the smashed windows.
 - **Holdouts** ("kill them all before you move on") now spawn their waves 14-32 m away, on the same level as you, with a real path in, so they come at you over open ground instead of trickling in from somewhere you can't reach. Any that get stuck or wander off are brought back, and once six or fewer remain they glow red through walls.
 
+## The Run: driving
+
+Rook's war rig can be driven. Walk to the driver's door and press **E** ("Drive the truck"). While you drive, a HUD shows your speed, where you are across the road and how far is left, and a steering wheel in the cab turns as you steer. Controls: **W** gas, **S** brake, **A/D** steer, **E** to hand the wheel back. Rook climbs into the troop bay and shoots the nearest infected while you drive. If you'd rather shoot, leave him the wheel and ride in the bay. Both work in solo play.
+
+## Final stand, bounds and stims
+
+- **Final stand:** lighting the beacon brings one fixed horde, and nothing else spawns after it. The counter is exact. Lost infected are brought to you out of sight, and the last 10 show through walls.
+- **Out of bounds:** past the map edge (or under it) you get a 5-second countdown to get back.
+- **Stims:** every survivor starts every chapter with at least one combat stim (Q).
+
 ## The office tower: climbers and window boards
 
 - **Pathing:** Runners, Skitters, Leapers and Ravagers only sprint straight at you on your own level. When you're a floor up, they follow the stairs like everyone else. Any infected stuck for 4 s, or standing under you with no route left, comes back in up the stair core onto your floor.

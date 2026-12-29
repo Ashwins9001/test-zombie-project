@@ -43,6 +43,14 @@ var boss_bar: ProgressBar
 var truck_box: VBoxContainer
 var truck_label: Label
 var truck_bar: ProgressBar
+## Driving HUD (The Run, at the wheel): speed, where you are across the road,
+## distance to go, controls, and that Rook is on the gun.
+var drive_panel: PanelContainer
+var drive_speed: Label
+var drive_info: Label
+var drive_lane: ProgressBar
+var drive_route: ProgressBar
+var _driving := false
 var scope: ColorRect
 var scare_rect: ColorRect
 var hud_root: Control # everything except the menu (hidden in cutscenes)
@@ -294,6 +302,47 @@ void fragment() {
 	truck_bar = UI.bar(Color(1.0, 0.6, 0.2), 10.0)
 	truck_box.add_child(truck_bar)
 	truck_box.visible = false
+
+	drive_panel = PanelContainer.new()
+	drive_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var dsb := StyleBoxFlat.new()
+	dsb.bg_color = Color(0.02, 0.03, 0.05, 0.72)
+	dsb.border_color = Color(0.3, 0.85, 1.0, 0.8)
+	dsb.set_border_width_all(2)
+	dsb.set_corner_radius_all(6)
+	dsb.content_margin_left = 16
+	dsb.content_margin_right = 16
+	dsb.content_margin_top = 8
+	dsb.content_margin_bottom = 8
+	drive_panel.add_theme_stylebox_override("panel", dsb)
+	root.add_child(drive_panel)
+	drive_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	drive_panel.offset_left = -260
+	drive_panel.offset_right = 260
+	drive_panel.offset_top = -300
+	drive_panel.offset_bottom = -130
+	var dv := VBoxContainer.new()
+	dv.add_theme_constant_override("separation", 4)
+	drive_panel.add_child(dv)
+	var top := HBoxContainer.new()
+	dv.add_child(top)
+	var dt := UI.label("DRIVING", 22, Color(0.4, 0.9, 1.0))
+	top.add_child(dt)
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(gap)
+	drive_speed = UI.label("0 km/h", 30, Color(1, 1, 1))
+	top.add_child(drive_speed)
+	dv.add_child(UI.label("ACROSS THE ROAD", 13, Color(0.7, 0.75, 0.8)))
+	drive_lane = UI.bar(Color(0.4, 0.9, 1.0), 8.0)
+	dv.add_child(drive_lane)
+	dv.add_child(UI.label("ROUTE", 13, Color(0.7, 0.75, 0.8)))
+	drive_route = UI.bar(Color(1.0, 0.75, 0.3), 8.0)
+	dv.add_child(drive_route)
+	drive_info = UI.label("", 15, Color(0.9, 0.9, 0.9))
+	dv.add_child(drive_info)
+	dv.add_child(UI.label("W gas   S brake   A / D steer   E hand back the wheel", 14, Color(0.75, 0.8, 0.85)))
+	drive_panel.visible = false
 
 	# Arcade kill combo, right of the crosshair.
 	combo_label = UI.label("", 30, Color(1.0, 0.8, 0.3))
@@ -640,11 +689,25 @@ func _update_team() -> void:
 			_team_rows.erase(id)
 
 
+func set_driving(on: bool) -> void:
+	_driving = on
+	drive_panel.visible = on
+
+
 func _update_truck() -> void:
 	var t = level.truck if level else null
 	truck_box.visible = t != null and is_instance_valid(t)
 	if not truck_box.visible:
+		drive_panel.visible = false
 		return
+	drive_panel.visible = _driving
+	if _driving:
+		drive_speed.text = "%d km/h" % int(round(float(t.shown_speed) * 3.6))
+		var lim: float = maxf(float(t.lat_limit), 1.0)
+		drive_lane.value = (float(t.lat) / lim * 0.5 + 0.5) * 100.0
+		drive_route.value = clampf(float(t.dist) / maxf(float(t.end_dist), 1.0), 0.0, 1.0) * 100.0
+		var left_m: float = maxf(float(t.end_dist) - float(t.dist), 0.0)
+		drive_info.text = "%s to go   -   ROOK IS ON THE GUN" % ("%.1f km" % (left_m / 1000.0) if left_m >= 1000.0 else "%d m" % int(left_m))
 	truck_bar.value = t.hp_frac() * 100.0
 	var status := ""
 	match t.state:

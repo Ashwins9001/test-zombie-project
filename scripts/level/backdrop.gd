@@ -23,6 +23,16 @@ extends Node3D
 ##                Bloom-teal glow on the night side), the sun and a small moon
 ##   "mars"     - the Tharsis horizon: a vast shield volcano, red mesas and
 ##                dunes, and Phobos and Deimos in the butterscotch sky
+##   "searchlights" - military searchlights sweeping the night sky
+##   "bridge"   - a suspension bridge across the bay with deck lights
+##   "aircraft" - dropships circling the area with nav lights and searchlight cones
+##   "windfarm" - a row of wind turbines with turning blades
+##   "debris"   - a slowly turning field of rock and wreckage (orbit)
+##   "domes"    - a Mars settlement: glass habitat domes, tubes and a comms mast
+##   "cranes"   - tower cranes over half-built towers, jibs slowly slewing
+##   "pylons"   - a march of power-line pylons with sagging cables across the horizon
+##   "ring"     - a vast orbital ring arcing across the sky, lit segments
+##   "dustdevils" - tall spinning columns of dust wandering the plain
 ##
 ## By day (chapter "daylight") the skyline uses pale concrete and glass
 ## instead of dark towers, and the windows aren't lit.
@@ -35,6 +45,9 @@ var _pulse: Array = [] # [material, base energy]
 var _t := 0.0
 var _spin: Array = [] # [node, radians per second]
 var _day := false
+var _orbit: Array = [] # [node, center, radius, speed, height, phase]
+var _sweep: Array = [] # [pivot, yaw, tilt, speed, phase]
+var _turn: Array = [] # [node, radians per second about up]
 
 
 ## Mount Kell's range: a ring of jagged snow-capped peaks and nearer ridges
@@ -226,10 +239,41 @@ func build(chapter: Dictionary, bounds: AABB) -> void:
 			"mars":
 				_mars(center, radius, rng)
 				_mars_sky(center, rng)
+			"searchlights":
+				_searchlights(center, radius, rng)
+			"bridge":
+				_bridge(center, radius, rng)
+			"aircraft":
+				_aircraft(center, radius, rng)
+			"windfarm":
+				_windfarm(center, radius, rng)
+			"debris":
+				_debris(center, radius, rng)
+			"domes":
+				_domes(center, radius, rng)
+			"cranes":
+				_cranes(center, radius, rng)
+			"pylons":
+				_pylons(center, radius, rng)
+			"ring":
+				_orbital_ring(center, radius)
+			"dustdevils":
+				_dust_devils(center, radius, rng)
 
 
 func _process(delta: float) -> void:
 	_t += delta
+	for o in _orbit:
+		var n: Node3D = o[0]
+		var ang := float(o[5]) + _t * float(o[3])
+		var flying := float(o[4]) > 0.0 # aircraft bank and face along the path; dust devils just drift
+		n.position = (o[1] as Vector3) + Vector3(cos(ang), 0, sin(ang)) * float(o[2]) + Vector3.UP * (float(o[4]) + (sin(_t * 0.4 + float(o[5])) * 3.0 if flying else 0.0))
+		if flying:
+			n.rotation = Vector3(0, -ang + (PI if float(o[3]) < 0.0 else 0.0), -0.18 * signf(float(o[3])))
+	for w in _sweep:
+		(w[0] as Node3D).rotation = Vector3(float(w[2]) + sin(_t * float(w[3]) * 0.7 + float(w[4])) * 0.22, float(w[1]) + sin(_t * float(w[3]) + float(w[4])) * 0.7, 0)
+	for r in _turn:
+		(r[0] as Node3D).rotate_y(float(r[1]) * delta)
 	for s in _spin:
 		(s[0] as Node3D).rotate_object_local(Vector3.RIGHT, float(s[1]) * delta) # the axle runs along local x
 	for b in _blinkers:
@@ -926,3 +970,438 @@ func _mars_sky(center: Vector3, rng: RandomNumberGenerator) -> void:
 	var hp := center + Vector3(0.3, 0.12, -0.95).normalized() * 2500.0
 	home.global_position = hp
 	home.look_at(center, Vector3.UP)
+
+
+# ---------------------------------------------------------------- extra scenery (v2.2)
+
+func _flat(color: Color, metal := 0.3, rough := 0.6) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.metallic = metal
+	m.roughness = rough
+	return m
+
+
+func _beam_mat(color: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.albedo_color = color
+	m.disable_receive_shadows = true
+	return m
+
+
+func _cyl(parent: Node3D, pos: Vector3, r0: float, r1: float, h: float, mat: Material, segs := 12) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var c := CylinderMesh.new()
+	c.top_radius = r0
+	c.bottom_radius = r1
+	c.height = h
+	c.radial_segments = segs
+	c.rings = 1
+	mi.mesh = c
+	mi.material_override = mat
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
+## Military searchlights sweeping the night sky from the edge of the city.
+func _searchlights(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
+	if _day:
+		return
+	var mat := _beam_mat(Color(0.75, 0.82, 1.0, 0.07))
+	for i in 6:
+		var a := rng.randf() * TAU
+		var p := center + Vector3(cos(a), 0, sin(a)) * (radius + rng.randf_range(30.0, 90.0))
+		var pivot := Node3D.new()
+		pivot.position = p
+		add_child(pivot)
+		var beam := _cyl(pivot, Vector3(0, 160, 0), 9.0, 0.6, 320.0, mat, 10)
+		beam.position = Vector3(0, 160, 0)
+		_cyl(pivot, Vector3(0, 0.5, 0), 1.2, 1.4, 1.0, Mat.emissive(Color(0.9, 0.95, 1.0), 4.0), 10)
+		_sweep.append([pivot, rng.randf() * TAU, rng.randf_range(0.25, 0.5), rng.randf_range(0.15, 0.35), rng.randf() * TAU])
+
+
+## A long suspension bridge across the bay: two towers, sagging main cables,
+## hangers and a line of deck lights.
+func _bridge(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
+	var a := rng.randf() * TAU
+	var mid := center + Vector3(cos(a), 0, sin(a)) * (radius + 140.0)
+	var along := Vector3(-sin(a), 0, cos(a))
+	var root := Node3D.new()
+	root.position = mid
+	root.rotation.y = atan2(along.x, along.z)
+	add_child(root)
+	var steel := _flat(Color(0.28, 0.3, 0.33) if not _day else Color(0.7, 0.32, 0.22), 0.6, 0.5)
+	var span := 520.0
+	var deck := MeshInstance3D.new()
+	var db := BoxMesh.new()
+	db.size = Vector3(26, 4, span)
+	deck.mesh = db
+	deck.material_override = steel
+	deck.position = Vector3(0, 30, 0)
+	root.add_child(deck)
+	for tz in [-140.0, 140.0]:
+		for tx in [-11.0, 11.0]:
+			var t := MeshInstance3D.new()
+			var tb := BoxMesh.new()
+			tb.size = Vector3(4, 130, 6)
+			t.mesh = tb
+			t.material_override = steel
+			t.position = Vector3(tx, 65, tz)
+			root.add_child(t)
+		var cross := MeshInstance3D.new()
+		var cb := BoxMesh.new()
+		cb.size = Vector3(26, 5, 6)
+		cross.mesh = cb
+		cross.material_override = steel
+		cross.position = Vector3(0, 118, tz)
+		root.add_child(cross)
+		var lamp := OmniLight3D.new()
+		lamp.light_color = Color(1.0, 0.1, 0.05)
+		lamp.light_energy = 3.0
+		lamp.omni_range = 14.0
+		lamp.position = Vector3(0, 132, tz)
+		lamp.set_meta("offset", rng.randf() * 1.6)
+		root.add_child(lamp)
+		_blinkers.append(lamp)
+	# Main cables: a catenary between the towers (and down to the anchors), as straight segments.
+	var cable_pts: Array = []
+	for k in 41:
+		var z := -260.0 + k * 13.0
+		var y: float
+		if absf(z) <= 140.0:
+			y = 34.0 + 94.0 * pow(z / 140.0, 2.0)
+		else:
+			y = 128.0 - (absf(z) - 140.0) / 120.0 * 96.0
+		cable_pts.append(Vector3(0, y, z))
+	var hangers: Array = []
+	var cables: Array = []
+	for side in [-11.0, 11.0]:
+		for k in cable_pts.size() - 1:
+			var p0: Vector3 = cable_pts[k] + Vector3(side, 0, 0)
+			var p1: Vector3 = cable_pts[k + 1] + Vector3(side, 0, 0)
+			var dir := p1 - p0
+			var basis := Basis.looking_at(dir.normalized(), Vector3.UP).scaled(Vector3(0.8, 0.8, dir.length()))
+			cables.append(Transform3D(basis, (p0 + p1) * 0.5))
+			if absf(p0.z) < 140.0 and p0.y > 36.0:
+				var hb := Basis().scaled(Vector3(0.3, p0.y - 32.0, 0.3))
+				hangers.append(Transform3D(hb, Vector3(side, (p0.y + 32.0) * 0.5, p0.z)))
+	var box := BoxMesh.new()
+	var mm_root := Node3D.new()
+	root.add_child(mm_root)
+	var before := get_child_count()
+	_mm(cables + hangers, box, steel)
+	var mmi := get_child(before)
+	remove_child(mmi)
+	mm_root.add_child(mmi)
+	if not _day:
+		var lights: Array = []
+		for k in 40:
+			for side in [-12.5, 12.5]:
+				lights.append(Transform3D(Basis().scaled(Vector3(0.6, 0.6, 0.6)), Vector3(side, 33, -250.0 + k * 12.8)))
+		before = get_child_count()
+		_mm(lights, box, Mat.emissive(Color(1.0, 0.78, 0.45), 5.0))
+		var lm := get_child(before)
+		remove_child(lm)
+		mm_root.add_child(lm)
+
+
+## Craft circling the area: dropships with blinking nav lights and (at night)
+## a searchlight cone sweeping the ground under them.
+func _aircraft(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
+	var hull := _flat(Color(0.18, 0.2, 0.22), 0.7, 0.4)
+	var beam := _beam_mat(Color(0.8, 0.9, 1.0, 0.05))
+	for i in 4:
+		var craft := Node3D.new()
+		add_child(craft)
+		var body := MeshInstance3D.new()
+		var b := BoxMesh.new()
+		b.size = Vector3(5, 2.6, 14)
+		body.mesh = b
+		body.material_override = hull
+		craft.add_child(body)
+		for sx in [-1.0, 1.0]:
+			var wing := MeshInstance3D.new()
+			var wb := BoxMesh.new()
+			wb.size = Vector3(7, 0.5, 3.5)
+			wing.mesh = wb
+			wing.material_override = hull
+			wing.position = Vector3(sx * 5.5, 0.4, 1.0)
+			craft.add_child(wing)
+			var eng := _cyl(craft, Vector3(sx * 8.5, 0.4, 1.0), 1.2, 1.2, 3.0, hull, 10)
+			eng.rotation.x = PI * 0.5
+			var nav := OmniLight3D.new()
+			nav.light_color = Color(1.0, 0.1, 0.05) if sx < 0 else Color(0.1, 1.0, 0.3)
+			nav.light_energy = 4.0
+			nav.omni_range = 8.0
+			nav.position = Vector3(sx * 9.0, 0.5, 1.0)
+			nav.set_meta("offset", rng.randf() * 1.6)
+			craft.add_child(nav)
+			_blinkers.append(nav)
+		_cyl(craft, Vector3(0, 0.4, 7.6), 0.9, 0.9, 0.3, Mat.emissive(Color(0.4, 0.8, 1.0), 4.0), 10).rotation.x = PI * 0.5
+		if not _day:
+			var cone := _cyl(craft, Vector3(0, -45, -2), 12.0, 0.8, 90.0, beam, 10)
+			cone.rotation.x = 0.25
+		var speed := rng.randf_range(0.03, 0.06) * (1.0 if i % 2 == 0 else -1.0)
+		_orbit.append([craft, center, radius + rng.randf_range(20.0, 120.0), speed, rng.randf_range(55.0, 110.0), rng.randf() * TAU])
+
+
+## Wind turbines on the horizon, blades turning.
+func _windfarm(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
+	var white := _flat(Color(0.82, 0.84, 0.86), 0.2, 0.5)
+	var a0 := rng.randf() * TAU
+	for i in 9:
+		var a := a0 + i * 0.09 + rng.randf_range(-0.02, 0.02)
+		var d := radius + 110.0 + rng.randf_range(0.0, 80.0)
+		var p := center + Vector3(cos(a), 0, sin(a)) * d
+		var t := Node3D.new()
+		t.position = p
+		t.rotation.y = -a # the hub faces the playable area
+		add_child(t)
+		var h := rng.randf_range(60.0, 80.0)
+		_cyl(t, Vector3(0, h * 0.5, 0), 1.2, 2.4, h, white, 10)
+		var nac := MeshInstance3D.new()
+		var nb := BoxMesh.new()
+		nb.size = Vector3(9, 3.5, 3.5)
+		nac.mesh = nb
+		nac.material_override = white
+		nac.position = Vector3(-2.0, h + 1.5, 0)
+		t.add_child(nac)
+		var hub := Node3D.new()
+		hub.position = Vector3(-7.0, h + 1.5, 0)
+		hub.rotation.x = rng.randf() * TAU
+		t.add_child(hub)
+		for k in 3:
+			var arm := Node3D.new()
+			arm.rotation.x = k * TAU / 3.0
+			hub.add_child(arm)
+			var blade := MeshInstance3D.new()
+			var bb := BoxMesh.new()
+			bb.size = Vector3(0.5, 30, 2.2)
+			blade.mesh = bb
+			blade.material_override = white
+			blade.position = Vector3(0, 15.5, 0)
+			arm.add_child(blade)
+		_spin.append([hub, rng.randf_range(0.6, 1.0)])
+		var lamp := OmniLight3D.new()
+		lamp.light_color = Color(1.0, 0.1, 0.05)
+		lamp.light_energy = 2.5
+		lamp.omni_range = 10.0
+		lamp.position = Vector3(0, h + 4.0, 0)
+		lamp.set_meta("offset", rng.randf() * 1.6)
+		t.add_child(lamp)
+		_blinkers.append(lamp)
+
+
+## Orbit: a slowly turning field of wreckage and rock around the station.
+func _debris(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
+	var ring := Node3D.new()
+	ring.position = center
+	add_child(ring)
+	var rocks: Array = []
+	var plates: Array = []
+	for i in 220:
+		var a := rng.randf() * TAU
+		var d := radius + rng.randf_range(60.0, 260.0)
+		var p := Vector3(cos(a) * d, rng.randf_range(-60.0, 90.0), sin(a) * d)
+		var basis := Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU))
+		if rng.randf() < 0.7:
+			var r := rng.randf_range(1.5, 9.0)
+			rocks.append(Transform3D(basis.scaled(Vector3(r, r * rng.randf_range(0.6, 1.0), r * rng.randf_range(0.7, 1.2))), p))
+		else:
+			plates.append(Transform3D(basis.scaled(Vector3(rng.randf_range(4, 14), 0.6, rng.randf_range(3, 9))), p))
+	var rock := SphereMesh.new()
+	rock.radial_segments = 7
+	rock.rings = 4
+	var before := get_child_count()
+	_mm(rocks, rock, _flat(Color(0.32, 0.3, 0.28), 0.1, 0.9))
+	_mm(plates, BoxMesh.new(), _flat(Color(0.45, 0.47, 0.5), 0.8, 0.4))
+	for k in range(get_child_count() - 1, before - 1, -1):
+		var c := get_child(k)
+		remove_child(c)
+		ring.add_child(c)
+	_turn.append([ring, 0.006])
+
+
+## Mars: a settlement on the plain, glass habitat domes with lit interiors,
+## connecting tubes and a comms mast.
+func _domes(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
+	var a := rng.randf() * TAU
+	var base := center + Vector3(cos(a), 0, sin(a)) * (radius + 120.0)
+	var glass := StandardMaterial3D.new()
+	glass.albedo_color = Color(0.7, 0.85, 0.95, 0.35)
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.metallic = 0.6
+	glass.roughness = 0.08
+	var frame := _flat(Color(0.78, 0.78, 0.76), 0.5, 0.4)
+	var prev := Vector3.ZERO
+	for i in 5:
+		var off := Vector3(rng.randf_range(-70, 70), 0, rng.randf_range(-50, 50))
+		var p := base + off
+		var r := rng.randf_range(12.0, 26.0)
+		var dome := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = r
+		sm.height = r
+		sm.is_hemisphere = true
+		sm.radial_segments = 24
+		sm.rings = 8
+		dome.mesh = sm
+		dome.material_override = glass
+		dome.position = p
+		dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(dome)
+		_cyl(self, p + Vector3(0, 1.0, 0), r + 0.6, r + 1.2, 2.0, frame, 24)
+		_box(p + Vector3(0, r * 0.3, 0), Vector3(r * 0.8, r * 0.5, r * 0.8), Mat.emissive(Color(1.0, 0.85, 0.6), 1.2))
+		_light(p + Vector3(0, r * 0.6, 0), Color(1.0, 0.85, 0.6), 4.0, r * 2.5)
+		if i > 0:
+			var mid := (p + prev) * 0.5 + Vector3.UP * 2.5
+			var dir := p - prev
+			_box(mid, Vector3(4.0, 4.0, dir.length()), frame, Vector3(0, atan2(dir.x, dir.z), 0))
+		prev = p
+	_cyl(self, base + Vector3(0, 40, 0), 0.8, 1.6, 80.0, frame, 8)
+	_box(base + Vector3(0, 78, 0), Vector3(12, 0.6, 0.6), frame)
+	var mast := OmniLight3D.new()
+	mast.light_color = Color(1.0, 0.1, 0.05)
+	mast.light_energy = 4.0
+	mast.omni_range = 16.0
+	mast.position = base + Vector3(0, 82, 0)
+	mast.set_meta("offset", 0.4)
+	add_child(mast)
+	_blinkers.append(mast)
+
+
+## Tower cranes over unfinished skyscraper frames; the jibs slowly slew round.
+func _cranes(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
+	var yellow := _flat(Color(0.85, 0.6, 0.12) if _day else Color(0.4, 0.3, 0.1), 0.4, 0.6)
+	var frame := _flat(Color(0.3, 0.31, 0.33), 0.5, 0.6)
+	for i in 4:
+		var a := rng.randf() * TAU
+		var p := center + Vector3(cos(a), 0, sin(a)) * (radius + rng.randf_range(40.0, 100.0))
+		var h := rng.randf_range(70.0, 100.0)
+		# A half-built tower: floor slabs on columns.
+		var slabs: Array = []
+		var fh := rng.randf_range(40.0, h - 15.0)
+		var k := 0.0
+		while k < fh:
+			slabs.append(Transform3D(Basis().scaled(Vector3(24, 0.8, 24)), p + Vector3(14, k, 0)))
+			k += 4.0
+		for cx in [-11.0, 11.0]:
+			for cz in [-11.0, 11.0]:
+				slabs.append(Transform3D(Basis().scaled(Vector3(1.0, fh, 1.0)), p + Vector3(14 + cx, fh * 0.5, cz)))
+		_mm(slabs, BoxMesh.new(), frame)
+		# The crane: mast, slewing jib with counter-jib, hook line.
+		_box(p + Vector3(0, h * 0.5, 0), Vector3(2.2, h, 2.2), yellow)
+		var slew := Node3D.new()
+		slew.position = p + Vector3(0, h, 0)
+		slew.rotation.y = rng.randf() * TAU
+		add_child(slew)
+		for part in [[Vector3(0, 1.2, -22), Vector3(1.6, 1.6, 48)], [Vector3(0, 1.2, 9), Vector3(1.6, 1.6, 16)], [Vector3(0, 0.8, 14), Vector3(4, 3, 4)], [Vector3(0, 5, 0), Vector3(1, 8, 1)], [Vector3(0, -12, -36), Vector3(0.15, 24, 0.15)]]:
+			var mi := MeshInstance3D.new()
+			var b := BoxMesh.new()
+			b.size = part[1]
+			mi.mesh = b
+			mi.material_override = yellow
+			mi.position = part[0]
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			slew.add_child(mi)
+		var tip := OmniLight3D.new()
+		tip.light_color = Color(1.0, 0.1, 0.05)
+		tip.light_energy = 3.0
+		tip.omni_range = 12.0
+		tip.position = Vector3(0, 2.5, -45)
+		tip.set_meta("offset", rng.randf() * 1.6)
+		slew.add_child(tip)
+		_blinkers.append(tip)
+		_turn.append([slew, rng.randf_range(0.02, 0.05) * (1.0 if i % 2 == 0 else -1.0)])
+
+
+## Power-line pylons marching across the horizon, cables sagging between them.
+func _pylons(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
+	var steel := _flat(Color(0.45, 0.47, 0.5), 0.7, 0.5)
+	var a0 := rng.randf() * TAU
+	var d := radius + 90.0
+	var parts: Array = []
+	var tops: Array = []
+	for i in 14:
+		var a := a0 + i * 0.085
+		var p := center + Vector3(cos(a), 0, sin(a)) * d
+		var yaw := -a
+		var b := Basis(Vector3.UP, yaw)
+		# Four legs leaning in, a mast, two cross-arms.
+		for lx in [-3.0, 3.0]:
+			for lz in [-3.0, 3.0]:
+				var leg := Basis(Vector3.UP, yaw) * Basis.from_euler(Vector3(lz * 0.04, 0, -lx * 0.04))
+				parts.append(Transform3D(leg.scaled(Vector3(0.5, 24, 0.5)), p + b * Vector3(lx * 0.5, 12, lz * 0.5)))
+		parts.append(Transform3D(b.scaled(Vector3(0.8, 14, 0.8)), p + Vector3(0, 30, 0)))
+		for ay in [26.0, 33.0]:
+			parts.append(Transform3D(b.scaled(Vector3(0.6, 0.6, 16 if ay < 30.0 else 11)), p + Vector3(0, ay, 0)))
+		tops.append([p, b])
+	# Cables: three per span, each sagging in 6 straight pieces.
+	for i in tops.size() - 1:
+		var p0: Vector3 = tops[i][0]
+		var p1: Vector3 = tops[i + 1][0]
+		var b0: Basis = tops[i][1]
+		var b1: Basis = tops[i + 1][1]
+		for off in [Vector3(0, 25.5, -7.5), Vector3(0, 25.5, 7.5), Vector3(0, 32.5, 5)]:
+			var s0: Vector3 = p0 + b0 * off
+			var s1: Vector3 = p1 + b1 * off
+			var prev := s0
+			for k in range(1, 7):
+				var t := k / 6.0
+				var q: Vector3 = s0.lerp(s1, t) + Vector3.DOWN * 5.0 * sin(t * PI)
+				var dir := q - prev
+				parts.append(Transform3D(Basis.looking_at(dir.normalized(), Vector3.UP).scaled(Vector3(0.12, 0.12, dir.length())), (q + prev) * 0.5))
+				prev = q
+	_mm(parts, BoxMesh.new(), steel)
+
+
+## Orbit: a colossal ring station arcing over the planet, lit segments along it.
+func _orbital_ring(center: Vector3, radius: float) -> void:
+	var root := Node3D.new()
+	root.position = center + Vector3(0, -200, 0)
+	root.rotation = Vector3(0.45, 0.3, 0.2)
+	add_child(root)
+	var hull := _flat(Color(0.55, 0.57, 0.6), 0.8, 0.35)
+	var lit := Mat.emissive(Color(0.6, 0.85, 1.0), 3.0)
+	var segs: Array = []
+	var lamps: Array = []
+	var r := radius + 900.0
+	for i in 120:
+		var a := TAU * i / 120.0
+		var p := Vector3(cos(a) * r, 0, sin(a) * r)
+		var b := Basis(Vector3.UP, -a)
+		segs.append(Transform3D(b.scaled(Vector3(30, 12, r * TAU / 120.0 * 0.92)), p))
+		if i % 3 == 0:
+			segs.append(Transform3D(b.scaled(Vector3(70, 3, 6)), p))
+		lamps.append(Transform3D(b.scaled(Vector3(31, 2, r * TAU / 120.0 * 0.6)), p + Vector3(0, 4, 0)))
+	var before := get_child_count()
+	_mm(segs, BoxMesh.new(), hull)
+	_mm(lamps, BoxMesh.new(), lit)
+	for k in range(get_child_count() - 1, before - 1, -1):
+		var c := get_child(k)
+		remove_child(c)
+		root.add_child(c)
+	_turn.append([root, 0.004])
+
+
+## Dust devils: tall twisting funnels of dust drifting slowly across the plain.
+func _dust_devils(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
+	var dust := StandardMaterial3D.new()
+	dust.albedo_color = Color(0.75, 0.5, 0.32, 0.22)
+	dust.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dust.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dust.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for i in 4:
+		var devil := Node3D.new()
+		add_child(devil)
+		for k in 5: # stacked flaring rings make the funnel
+			var c := _cyl(devil, Vector3(0, 6.0 + k * 11.0, 0), 4.0 + k * 3.5, 2.0 + k * 2.6, 12.0, dust, 12)
+			c.rotation.y = k * 0.7
+		_turn.append([devil, rng.randf_range(1.5, 2.5)])
+		_orbit.append([devil, center, radius + rng.randf_range(40.0, 140.0), rng.randf_range(0.004, 0.01) * (1.0 if i % 2 == 0 else -1.0), 0.0, rng.randf() * TAU])

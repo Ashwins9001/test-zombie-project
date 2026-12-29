@@ -32,6 +32,7 @@ var _title: Label
 var _subtitle: Label
 var _hint: Label
 var _shots: Array = []
+var no_skip := false # story transitions (chapter endings) play in full; set before play()
 var _lines: Array = []
 var _shot_i := 0
 var _shot_t := 0.0
@@ -169,7 +170,7 @@ func play(shots: Array, lines: Array, subtitle: String, title: String, on_done: 
 	_title_t = 4.0 if title != "" else 0.0
 	_speaker.text = ""
 	_text.text = ""
-	_hint.text = "SPACE to skip" if Net.players.size() <= 1 else ""
+	_hint.text = "SPACE to skip" if Net.players.size() <= 1 and not no_skip else ""
 	if camera.get_parent() == null:
 		level.add_child(camera)
 	camera.current = true
@@ -183,6 +184,7 @@ func stop() -> void:
 	if not _running:
 		return
 	_running = false
+	no_skip = false
 	visible = false
 	level.cinematic = false
 	Sfx.stop_voice()
@@ -195,7 +197,7 @@ func stop() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _running or Net.players.size() > 1:
+	if not _running or Net.players.size() > 1 or no_skip:
 		return
 	if event is InputEventKey and event.pressed and (event.keycode == KEY_SPACE or event.keycode == KEY_ESCAPE):
 		get_viewport().set_input_as_handled()

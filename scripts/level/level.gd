@@ -179,6 +179,11 @@ func _ready() -> void:
 		truck = TruckScript.new()
 		truck.setup(self, path, chapter["truck"], info["length"])
 		add_child(truck)
+		if truck.drivable: # tell everyone they can drive (Rook takes the gun)
+			get_tree().create_timer(14.0).timeout.connect(func():
+				if truck and truck.driver_peer == 0 and not _finished:
+					hud.show_line("ROOK", "Want to drive? Come to my door and press E. I'll get in the back and shoot.")
+					hud.show_center("DRIVE THE TRUCK: press E at the driver's door\nRook takes the gun", 5.0))
 	player_spawner = NetUtil.add_spawner(self, "PlayerSpawner", players_root, _spawn_player)
 	zombie_spawner = NetUtil.add_spawner(self, "ZombieSpawner", zombies_root, _spawn_zombie)
 
@@ -227,6 +232,7 @@ func _ready() -> void:
 	gov.name = "PerfGovernor"
 	gov.level = self
 	add_child(gov)
+	_route_probes()
 	if multiplayer.is_server():
 		director = Director.new()
 		director.level = self
@@ -382,6 +388,8 @@ func _build_environment() -> void:
 		ps.sun_angle_max = 8.0
 		ps.energy_multiplier = 1.4
 		env.sky.sky_material = ps
+	if not pvp:
+		_clear_air()
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -396,6 +404,105 @@ func _build_environment() -> void:
 	moon.light_volumetric_fog_energy = 0.4
 	moon.rotation_degrees = Vector3(-38, 35, 0) if not daylight else Vector3(-52, -28, 0)
 	add_child(moon)
+	if not pvp and not chapter.get("space", false):
+		_sky_glare()
+
+
+## The campaign gets the free-for-all maps' look: thinner haze (the skyline,
+## mountains and ships in the backdrop stay visible), stronger glare off
+## bright lights, sharper reflections.
+func _clear_air() -> void:
+	env.fog_density *= 0.55
+	_fog_base = env.fog_density
+	env.fog_sky_affect = minf(env.fog_sky_affect, 0.4 if not daylight else 0.15)
+	env.volumetric_fog_density *= 0.65
+	_vfog_base = env.volumetric_fog_density
+	env.glow_intensity = 0.95 if not daylight else 0.6
+	env.glow_bloom = 0.1
+	env.glow_hdr_threshold = 0.85
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	env.ssr_max_steps = 64
+	env.ssr_fade_in = 0.1
+	env.ssr_fade_out = 2.0
+	env.adjustment_saturation = minf(env.adjustment_saturation + 0.1, 1.0)
+
+
+## A glare disc where the sun or moon sits in the sky: a hot core and a wide
+## soft halo that the bloom spreads across the sky.
+func _sky_glare() -> void:
+	var dir := moon.global_transform.basis.z.normalized() # toward the light source
+	var tex := GradientTexture2D.new()
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(0.5, 0.0)
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(1, Color(1, 1, 1, 0))
+	g.add_point(0.18, Color(1, 1, 1, 0.85))
+	g.add_point(0.45, Color(1, 1, 1, 0.18))
+	tex.gradient = g
+	tex.width = 256
+	tex.height = 256
+	var col: Color = moon.light_color
+	for layer in [[900.0, 0.45], [260.0, 3.0]]:
+		var q := MeshInstance3D.new()
+		var qm := QuadMesh.new()
+		qm.size = Vector2(float(layer[0]), float(layer[0]))
+		q.mesh = qm
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		m.disable_fog = true
+		m.no_depth_test = false
+		m.albedo_texture = tex
+		m.albedo_color = Color(col.r, col.g, col.b, 1.0) * float(layer[1])
+		q.material_override = m
+		q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		q.set_meta("follow_dir", dir)
+		add_child(q)
+		_glare_nodes.append(q)
+
+
+var _glare_nodes: Array = []
+
+## Keep the glare in the sky around the camera (it's "at infinity").
+func _tick_glare() -> void:
+	if _glare_nodes.is_empty():
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	for q in _glare_nodes:
+		q.global_position = cam.global_position + (q.get_meta("follow_dir") as Vector3) * 2400.0
+
+
+## Reflection probes along the route (rendered once at load), so streets,
+## decks and metal reflect the buildings and lights around them.
+func _route_probes() -> void:
+	if pvp or not Game.settings.get("reflections", true) or path.size() < 2:
+		return
+	var L := float(info.get("length", 0.0))
+	if L <= 0.0:
+		return
+	var step := maxf(40.0, L / 12.0)
+	var hw := float(builder.half_width) if builder else 10.0
+	var d := step * 0.5
+	while d < L:
+		var at: Vector3 = Builder.point_at(path, d)
+		var fwd: Vector3 = Builder.dir_at(path, d)
+		var probe := ReflectionProbe.new()
+		probe.update_mode = ReflectionProbe.UPDATE_ONCE
+		probe.size = Vector3(hw * 2.0 + 12.0, 18.0, step + 6.0)
+		probe.box_projection = true
+		probe.interior = false
+		probe.enable_shadows = false
+		probe.max_distance = 200.0
+		probe.position = at + Vector3.UP * 3.0
+		probe.rotation.y = atan2(fwd.x, fwd.z)
+		add_child(probe)
+		d += step
 
 
 ## Apply the graphics settings (Game.settings) to this level's effects.
@@ -1636,6 +1743,7 @@ func _play_outro() -> void:
 		for k in ["from", "to"]:
 			var v: Vector3 = shot[k]
 			shot[k] = Vector3(clampf(v.x, zone.position.x + 0.3, zone.end.x - 0.3), v.y, clampf(v.z, zone.position.z + 0.3, zone.end.z - 0.3))
+	cutscene.no_skip = true # the way on to the next chapter always plays
 	cutscene.play(shots, lines, "", "", func():
 		if multiplayer.is_server():
 			_complete())
@@ -1798,6 +1906,9 @@ func _spawn_zombie(data: Dictionary) -> Node:
 
 ## Host: create an enemy that appears on every peer.
 func spawn_zombie(type: String, pos: Vector3, aggro: bool, extra: Dictionary = {}) -> void:
+	if _final_stand and not extra.has("final"):
+		return # the final stand is one fixed horde: nothing else spawns once the beacon is lit
+	extra.erase("final")
 	_zombie_id += 1
 	var data := {"type": type, "pos": pos, "aggro": aggro, "seed": randi(), "id": _zombie_id}
 	data.merge(extra)
@@ -2548,12 +2659,15 @@ func _start_final_stand() -> void:
 		return
 	director.paused = true
 	director.final_stand = true
+	director._horde_queue = 0 # nothing queued may linger in the count without ever showing up
 	var count := int(round((18 + 5 * alive_player_count()) * Game.difficulty_value("horde")))
+	_fs_pending = count
 	# They come in where you came in: through the front door and up the stairs.
 	for i in count:
 		get_tree().create_timer(0.35 * i).timeout.connect(func():
+			_fs_pending -= 1
 			if not _finished:
-				spawn_zombie("husk" if randf() < 0.8 else director._pick_special(), _final_stand_spawn(), true))
+				spawn_zombie("husk" if randf() < 0.8 else director._pick_special(), _final_stand_spawn(), true, {"final": true}))
 	_set_objective_all.rpc("Kill every last one - the beacon drew them in")
 	await get_tree().create_timer(5.0).timeout
 	var last := -1
@@ -2577,10 +2691,28 @@ func _start_final_stand() -> void:
 						best = p
 				if best:
 					z.aggro(best)
-		left += director._horde_queue
+		director._horde_queue = 0
+		left += maxi(_fs_pending, 0)
 		_pull_stragglers()
+		if Game.cmd.has("endtest"): # dev/test: report the countdown, and with --fsclear kill whatever reaches you
+			_fs_report_t -= 0.5
+			if _fs_report_t <= 0.0:
+				_fs_report_t = 10.0
+				var far := 0
+				for z in get_tree().get_nodes_in_group("zombies"):
+					if not z.is_dead() and distance_to_nearest_player(z.global_position) > 30.0:
+						far += 1
+				print("[FinalStand] left %d (pending %d, over 30 m away %d)" % [left, maxi(_fs_pending, 0), far])
+			if Game.cmd.has("fsclear") and local_player: # simulate shooting: anything within 12 m in clear sight dies
+				var space := get_world_3d().direct_space_state
+				for z in get_tree().get_nodes_in_group("zombies"):
+					if z.is_dead() or local_player.global_position.distance_to(z.global_position) > 12.0:
+						continue
+					var q := PhysicsRayQueryParameters3D.create(local_player.global_position + Vector3.UP * 1.5, z.global_position + Vector3.UP * 1.2, LAYER_WORLD)
+					if space.intersect_ray(q).is_empty():
+						z.server_damage(99999.0, 0)
 		stuck = stuck + 0.5 if left == last else 0.0
-		if stuck > 60.0 and left <= 3: # a straggler wedged somewhere unreachable: the Bloom takes it
+		if stuck > 30.0 and left <= 8: # stragglers wedged somewhere unreachable: the Bloom takes them
 			for z in get_tree().get_nodes_in_group("zombies"):
 				if not z.is_dead():
 					z.server_damage(99999.0, 0)
@@ -2607,28 +2739,126 @@ func _final_stand_spawn() -> Vector3:
 	return p if p != null else (info["end_zone"] as AABB).get_center()
 
 
-## Final stand: anything still far away (stuck on a roof, dormant in an
-## alley, lost on the navmesh) is moved in close, so every infected left is
-## one you can actually reach and kill.
+## Final stand: every infected still counted must be one you can find and
+## kill. Every 2 s, any that is far away, has not moved for 5 s, is hanging
+## on an outside wall (a climber at a boarded window), or is on a different
+## level from everyone, is moved to a spot near the team (in the office, the
+## stair core on your floor) and sent at you. When 10 or fewer are left they
+## all show through walls.
 var _pull_t := 0.0
+var _fs_pending := 0
+var _fs_report_t := 0.0
 
 func _pull_stragglers() -> void:
 	_pull_t -= 0.5
 	if _pull_t > 0.0:
 		return
-	_pull_t = 4.0
+	_pull_t = 2.0
 	var players := get_players()
+	var left := 0
 	for z in get_tree().get_nodes_in_group("zombies"):
-		if z.is_dead() or z.is_boss:
+		if z.is_dead():
+			continue
+		left += 1
+		if z.is_boss:
 			continue
 		var near := INF
+		var np = null
 		for p in players:
-			if not p.dead:
-				near = minf(near, p.global_position.distance_to(z.global_position))
-		if near > 40.0:
-			z.global_position = _final_stand_spawn()
+			if p.dead:
+				continue
+			var d: float = p.global_position.distance_to(z.global_position)
+			if d < near:
+				near = d
+				np = p
+		if np == null:
+			continue
+		var last: Vector3 = z.get_meta("fs_last", z.global_position)
+		var still: float = z.get_meta("fs_still", 0.0)
+		still = still + 2.0 if last.distance_to(z.global_position) < 1.0 else 0.0
+		z.set_meta("fs_last", z.global_position)
+		z.set_meta("fs_still", still)
+		var dy := absf(np.global_position.y - z.global_position.y)
+		var climbing := bool(z.get("_climb"))
+		# Getting any closer? Pacing behind a wall it can't path around counts as stuck too.
+		var best: float = z.get_meta("fs_best", INF)
+		var noprog: float = z.get_meta("fs_noprog", 0.0)
+		if near < best - 1.0:
+			best = near
+			noprog = 0.0
+		else:
+			noprog += 2.0
+		z.set_meta("fs_best", best)
+		z.set_meta("fs_noprog", noprog)
+		var lost := near > 40.0 or (still >= 8.0 and near > 2.5) or (noprog >= 8.0 and near > 3.0) or (climbing and still >= 4.0) or (dy > 3.0 and still >= 4.0)
+		if lost and not _seen_by_anyone(z.global_position + Vector3.UP):
+			var spot = null
+			var moves: int = z.get_meta("fs_moves", 0)
+			if moves >= 1: # moved once already and still can't get to you: it comes in right behind you
+				spot = _behind_player(np)
+			for tries in (0 if spot != null else 6):
+				var c = unstick_spot(np.global_position) if tries < 3 else spawn_point_behind(8.0, 24.0)
+				if c != null and not _seen_by_anyone(c + Vector3.UP) and _nav_reaches(c, np.global_position):
+					spot = c
+					break
+			if spot == null and (noprog >= 14.0 or still >= 14.0):
+				spot = _behind_player(np) # no route in at all: it comes in right behind you
+			if spot == null:
+				continue # try again in 2 s rather than pop in where someone can see
+			z.set("_climb", false)
+			z.set("_climb_own", false)
+			z.set("_climb_win", -1)
+			z.global_position = spot
 			z.net_position = z.global_position
 			z.velocity = Vector3.ZERO
+			z.set_meta("fs_still", 0.0)
+			z.set_meta("fs_best", INF)
+			z.set_meta("fs_noprog", 0.0)
+			z.set_meta("fs_moves", moves + 1)
+			z.aggro(np)
+	if left > 0 and left <= 10:
+		_reveal_stragglers.rpc()
+
+
+## A clear spot 2-5 m behind a survivor (a ray checks there is no wall in between).
+func _behind_player(p):
+	var cam: Camera3D = p.get("camera")
+	var fwd: Vector3 = -(cam.global_transform.basis.z if cam else p.global_transform.basis.z)
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length() > 0.01 else Vector3.FORWARD
+	var space := get_world_3d().direct_space_state
+	var from: Vector3 = p.global_position + Vector3.UP * 1.0
+	for dist_back in [5.0, 3.5, 2.0]:
+		for turn in [0.0, 0.6, -0.6]:
+			var to: Vector3 = from - fwd.rotated(Vector3.UP, turn) * dist_back
+			var q := PhysicsRayQueryParameters3D.create(from, to, LAYER_WORLD)
+			if space.intersect_ray(q).is_empty():
+				return to + Vector3.DOWN * 0.8
+	return null
+
+
+## Is there a walkable route on the navmesh from `a` that ends next to `b`?
+func _nav_reaches(a: Vector3, b: Vector3) -> bool:
+	var map := get_world_3d().navigation_map
+	var route := NavigationServer3D.map_get_path(map, a, b, true)
+	return route.size() > 0 and route[route.size() - 1].distance_to(b) < 2.5
+
+
+## Is this point on anyone's screen with a clear line of sight? (Stragglers
+## are only ever moved when nobody can see it happen.)
+func _seen_by_anyone(at: Vector3) -> bool:
+	var space := get_world_3d().direct_space_state
+	for p in get_players():
+		if p.dead:
+			continue
+		var cam: Camera3D = p.get("camera")
+		var eye: Vector3 = cam.global_position if cam else p.global_position + Vector3.UP * 1.6
+		if eye.distance_to(at) > 60.0 or _facing_dot(p, at) < 0.45:
+			continue
+		var q := PhysicsRayQueryParameters3D.create(eye, at, LAYER_WORLD)
+		if space.intersect_ray(q).is_empty():
+			return true
+	return false
 
 
 ## The nearest living infected (for the final-stand waypoint).
@@ -3760,14 +3990,14 @@ func _driver_changed(peer: int) -> void:
 	var wheel = info["interactables"].get("TruckWheel")
 	var me := multiplayer.get_unique_id()
 	if wheel:
-		wheel.prompt = "Hand the wheel back to Rook" if peer == me else "Take the wheel from Rook"
+		wheel.prompt = "Hand the wheel back to Rook" if peer == me else "Drive the truck (Rook takes the gun)"
 		wheel.enabled = peer == 0 or peer == me
 	if local_player and is_instance_valid(local_player):
 		local_player.set_driving(peer == me)
 	if peer == 0:
 		hud.show_line("ROOK", "My rig again. Get in the back and shoot!")
 	elif peer == me:
-		hud.show_line("ROOK", "She's all yours. W to floor it, S to brake, A and D to weave. Don't scratch her.")
+		hud.show_line("ROOK", "She's all yours. W to floor it, S to brake, A and D to weave. I've got the gun.")
 	else:
 		hud.show_line("ROOK", "%s's driving. Lord help us." % Net.players.get(peer, {}).get("name", "Someone") if Net.players.get(peer) is Dictionary else "Someone else is driving.")
 
@@ -4665,6 +4895,7 @@ func _shockwave_fx(pos: Vector3, radius: float) -> void:
 # ---------------------------------------------------------------- local presentation
 
 func _process(delta: float) -> void:
+	_tick_glare()
 	_tick_lightning(delta)
 	_tick_station(delta)
 	_process_eva()
@@ -4949,10 +5180,92 @@ func _process_eva() -> void:
 
 # ---------------------------------------------------------------- warp jump
 
-## Kestrel's ending: the survivors on the command deck, the drive spools,
-## the stars stretch into lines and the ship drops into warp towards Mars.
+## The Long Night for the story cutscenes: the dropship hull (pod.glb) scaled
+## up to a transfer ship, with engine glow, an engine light and an exhaust
+## trail. Its nose is -Z. Returns {"node", "glow", "light", "trail"}.
+func _long_night(scale_k: float = 2.2) -> Dictionary:
+	var k := Humanoid.kit("res://assets/models/pod.glb")
+	var ship := Node3D.new()
+	add_child(ship)
+	var hull := _pod_part(k, "Dropship_0", ship)
+	hull.scale = Vector3.ONE * scale_k
+	var glow := StandardMaterial3D.new()
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow.albedo_color = Color(0.5, 0.85, 1.0)
+	glow.emission_enabled = true
+	glow.emission = Color(0.4, 0.8, 1.0)
+	glow.emission_energy_multiplier = 0.0
+	for sx in [-1.0, 1.0]:
+		var e := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 1.1 * scale_k * 0.5
+		cm.bottom_radius = 1.1 * scale_k * 0.5
+		cm.height = 0.3
+		e.mesh = cm
+		e.material_override = glow
+		e.rotation.x = PI * 0.5
+		e.position = Vector3(sx * 2.4 * scale_k * 0.5, 0.4 * scale_k, 11.2 * scale_k)
+		ship.add_child(e)
+	var light := OmniLight3D.new()
+	light.light_color = Color(0.5, 0.85, 1.0)
+	light.light_energy = 0.0
+	light.omni_range = 40.0
+	light.position = Vector3(0, 0.5 * scale_k, 13.0 * scale_k)
+	ship.add_child(light)
+	var trail := GPUParticles3D.new()
+	var pm := ParticleProcessMaterial.new()
+	pm.direction = Vector3(0, 0, 1)
+	pm.spread = 8.0
+	pm.initial_velocity_min = 20.0
+	pm.initial_velocity_max = 30.0
+	pm.gravity = Vector3.ZERO
+	pm.scale_min = 2.0
+	pm.scale_max = 4.0
+	var g := Gradient.new()
+	g.set_color(0, Color(1.5, 2.2, 3.0, 1.0))
+	g.set_color(1, Color(0.2, 0.3, 0.5, 0.0))
+	var gt := GradientTexture1D.new()
+	gt.gradient = g
+	pm.color_ramp = gt
+	trail.process_material = pm
+	trail.amount = 200
+	trail.lifetime = 1.2
+	trail.local_coords = false
+	trail.emitting = false
+	trail.visibility_aabb = AABB(Vector3(-600, -600, -600), Vector3(1200, 1200, 1200))
+	var q := QuadMesh.new()
+	q.size = Vector2(1.5, 1.5)
+	var qm := StandardMaterial3D.new()
+	qm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	qm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	qm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	qm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	qm.vertex_color_use_as_albedo = true
+	q.material = qm
+	trail.draw_pass_1 = q
+	trail.position = Vector3(0, 0.4 * scale_k, 12.0 * scale_k)
+	ship.add_child(trail)
+	return {"node": ship, "glow": glow, "light": light, "trail": trail}
+
+
+## Kestrel's ending (it always plays in full): from outside the station, the
+## Long Night's docking clamps let go, it backs off the ring, the engines
+## light, and it blasts away and jumps to warp, a streak of light toward Mars.
 func _play_warp() -> void:
+	cinematic = true
 	var lines: Array = chapter.get("outro", [])
+	var L := float(info.get("length", 100.0))
+	var end_p: Vector3 = Builder.point_at(path, L)
+	var fwd: Vector3 = Builder.dir_at(path, L)
+	var side := Vector3(-fwd.z, 0, fwd.x)
+	var dock := end_p + side * 45.0 + Vector3.UP * 8.0
+	var ln := _long_night()
+	var ship: Node3D = ln["node"]
+	var glow: StandardMaterial3D = ln["glow"]
+	var elight: OmniLight3D = ln["light"]
+	var trail: GPUParticles3D = ln["trail"]
+	ship.global_position = dock
+	ship.look_at(dock + fwd, Vector3.UP) # nose along the station's long axis
 	var layer := CanvasLayer.new()
 	layer.layer = 50
 	add_child(layer)
@@ -4963,26 +5276,80 @@ func _play_warp() -> void:
 	var sh := Shader.new()
 	sh.code = WARP_SHADER
 	sm.shader = sh
+	sm.set_shader_parameter("amount", 0.0)
 	rect.material = sm
 	layer.add_child(rect)
-	var set_amt := func(v: float): sm.set_shader_parameter("amount", v)
-	set_amt.call(0.0)
-	Sfx.play_ui("drone", 0.0)
-	if lines.size() > 0:
-		hud.show_line(String(lines[0][0]), String(lines[0][1]))
-	var tw := create_tween()
-	tw.tween_interval(1.5)
-	tw.tween_callback(func(): Sfx.play_ui("rocket_fire", 4.0))
-	tw.tween_method(set_amt, 0.0, 0.6, 3.0).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.tween_callback(func():
-		Sfx.play_ui("big_blast" if Sfx.streams.has("big_blast") else "explosion", 0.0)
-		if lines.size() > 1:
-			hud.show_line(String(lines[1][0]), String(lines[1][1])))
-	tw.tween_method(set_amt, 0.6, 1.0, 2.5)
-	tw.tween_interval(2.5)
-	tw.tween_callback(func():
-		if multiplayer.is_server():
-			_complete())
+	var flash := ColorRect.new()
+	flash.color = Color(1, 1, 1, 0)
+	flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(flash)
+	var cam := Camera3D.new()
+	cam.fov = 60.0
+	cam.far = 6000.0
+	add_child(cam)
+	cam.current = true
+	var hum: AudioStreamPlayer = Sfx.make_loop_player("drone", -8.0)
+	add_child(hum)
+	var line_at := [0.3, 3.6, 7.2, 12.6, 16.6]
+	var li := 0
+	var T := 21.0
+	var t := 0.0
+	var lit := false
+	var jumped := false
+	var pos := dock
+	var vel := 0.0
+	while t < T:
+		var dt := get_process_delta_time()
+		t += dt
+		# 0-3.5 s: docked. 3.5-6.5: drifting back off the ring. 6.5-12: engines, accelerating. 12-13.5: warp.
+		if t > 3.5 and t < 6.5:
+			pos += side * 2.0 * dt
+		elif t >= 6.5 and t < 12.0:
+			if not lit:
+				lit = true
+				trail.emitting = true
+				Sfx.play_ui("rocket_fire", 4.0)
+			vel += 26.0 * dt
+			pos += fwd * vel * dt
+			glow.emission_energy_multiplier = minf(glow.emission_energy_multiplier + dt * 6.0, 12.0)
+			elight.light_energy = minf(elight.light_energy + dt * 4.0, 8.0)
+		elif t >= 12.0 and not jumped:
+			jumped = true
+			Sfx.play_ui("big_blast" if Sfx.streams.has("big_blast") else "explosion", 0.0)
+		if jumped:
+			var w := clampf((t - 12.0) / 1.2, 0.0, 1.0)
+			vel += 900.0 * dt
+			pos += fwd * vel * dt
+			ship.scale = Vector3(1.0, 1.0, 1.0 + w * 10.0) # stretched into a streak
+			sm.set_shader_parameter("amount", clampf((t - 12.0) / 2.0, 0.0, 1.0))
+			flash.color.a = clampf(1.0 - absf(t - 12.6) * 2.0, 0.0, 0.9)
+			if t > T - 2.0:
+				flash.color = Color(0, 0, 0, clampf((t - (T - 2.0)) / 1.6, 0.0, 1.0))
+		ship.global_position = pos
+		# The camera: a wide shot from off the ring, then chasing beside the ship.
+		var cpos: Vector3
+		var clook: Vector3
+		if t < 6.5:
+			cpos = dock + side * 34.0 - fwd * 30.0 + Vector3.UP * 10.0
+			clook = ship.global_position
+		elif not jumped:
+			cpos = ship.global_position + side * 26.0 + fwd * -18.0 + Vector3.UP * 7.0
+			clook = ship.global_position + fwd * 10.0
+		else:
+			cpos = cam.global_position
+			clook = cam.global_position + fwd * 100.0
+		cam.global_position = cam.global_position.lerp(cpos, minf(dt * 2.5, 1.0)) if t > 0.1 else cpos
+		if cam.global_position.distance_to(clook) > 0.5:
+			cam.look_at(clook, Vector3.UP)
+		while li < lines.size() and li < line_at.size() and t >= float(line_at[li]):
+			hud.show_line(String(lines[li][0]), String(lines[li][1]))
+			Sfx.play_voice(String(lines[li][0]), String(lines[li][1]))
+			li += 1
+		await get_tree().process_frame
+	hum.queue_free()
+	if multiplayer.is_server():
+		_complete()
 
 
 ## The story so far: four narrated title cards over black, before Chapter 1.
@@ -5078,6 +5445,29 @@ func _warp_intro_sequence() -> void:
 	var rumble: AudioStreamPlayer = Sfx.make_loop_player("wind", -10.0)
 	add_child(rumble)
 	Sfx.play_ui("rocket_fire", 2.0)
+	# The Long Night itself, hit on the way in: burning, trailing smoke, and
+	# coming down hard on the plateau next to the outpost.
+	var ln := _long_night(2.0)
+	var ship: Node3D = ln["node"]
+	(ln["trail"] as GPUParticles3D).emitting = true
+	var ppm: ParticleProcessMaterial = (ln["trail"] as GPUParticles3D).process_material
+	var fg := Gradient.new()
+	fg.set_color(0, Color(3.0, 1.3, 0.3, 1.0))
+	fg.set_color(1, Color(0.1, 0.08, 0.08, 0.0))
+	var fgt := GradientTexture1D.new()
+	fgt.gradient = fg
+	ppm.color_ramp = fgt
+	ppm.initial_velocity_min = 6.0
+	ppm.initial_velocity_max = 12.0
+	ppm.spread = 25.0
+	(ln["trail"] as GPUParticles3D).lifetime = 3.0
+	(ln["glow"] as StandardMaterial3D).emission = Color(1.0, 0.45, 0.15)
+	(ln["glow"] as StandardMaterial3D).emission_energy_multiplier = 8.0
+	(ln["light"] as OmniLight3D).light_color = Color(1.0, 0.5, 0.2)
+	(ln["light"] as OmniLight3D).light_energy = 6.0
+	Fx.fire(ship, Vector3(3.0, 2.0, 6.0), 2.0).scale = Vector3.ONE * 2.5
+	var crash := land + dir * 18.0
+	var c0 := crash + Vector3.UP * 300.0 - dir * 380.0
 	var T := 16.0
 	var t := 0.0
 	var li := 0
@@ -5090,9 +5480,20 @@ func _warp_intro_sequence() -> void:
 		var k := clampf((t - 1.8) / 11.4, 0.0, 1.0)
 		var e := 1.0 - pow(1.0 - k, 3.0)
 		var jitter := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * (0.25 * (1.0 - e) + (0.4 if absf(t - 13.2) < 0.6 else 0.0))
-		cam.global_position = s0.lerp(s1, e) + jitter
-		var look := land + dir * lerpf(60.0, 30.0, e) + Vector3.DOWN * lerpf(40.0, 1.0, e)
-		cam.look_at(look, Vector3.UP)
+		# The ship dives in ahead of the camera, nose down, and slams in at 13.2 s.
+		var sk := clampf((t - 1.0) / 12.2, 0.0, 1.0)
+		var se := sk * sk * (3.0 - 2.0 * sk)
+		var sp: Vector3 = c0.lerp(crash + Vector3.UP * 2.5, se) + Vector3(sin(t * 3.1), sin(t * 2.3) * 0.6, 0) * (1.0 - se) * 3.0
+		if t > 13.2: # skidding to a stop
+			sp = crash + Vector3.UP * 2.0 + dir * minf((t - 13.2) * 9.0 * (1.0 - (t - 13.2) / 4.0), 12.0)
+		var ahead: Vector3 = sp + (crash - c0).normalized() if t <= 13.2 else sp + dir
+		if sp.distance_to(ahead) > 0.01:
+			ship.global_position = sp
+			ship.look_at(ahead, Vector3.UP)
+			ship.rotate_object_local(Vector3.FORWARD, sin(t * 1.7) * 0.25 * (1.0 - se))
+		var chase := sp - (crash - c0).normalized() * 70.0 + Vector3.UP * 22.0 if t < 13.2 else crash - dir * 55.0 + Vector3.UP * 16.0 + Vector3(-dir.z, 0, dir.x) * 25.0
+		cam.global_position = (s0.lerp(s1, e) if t < 1.0 else cam.global_position.lerp(chase, minf(dt * 2.0, 1.0))) + jitter
+		cam.look_at(ship.global_position + Vector3.UP * 2.0, Vector3.UP)
 		while li < lines.size() and li < line_at.size() and t >= float(line_at[li]):
 			hud.show_line(String(lines[li][0]), String(lines[li][1]))
 			Sfx.play_voice(String(lines[li][0]), String(lines[li][1]))
@@ -5101,17 +5502,20 @@ func _warp_intro_sequence() -> void:
 			landed = true
 			Sfx.play_ui("slam", 4.0)
 			Sfx.play_ui("thunder", -2.0)
-			Fx.burst(fx_root, land + dir * 4.0, Color(0.8, 0.5, 0.3), 120)
+			Sfx.play_ui("big_blast" if Sfx.streams.has("big_blast") else "explosion", 2.0)
+			Fx.burst(fx_root, crash, Color(0.8, 0.5, 0.3), 160)
+			Fx.fire(fx_root, crash + Vector3.UP * 1.0, 6.0).scale = Vector3.ONE * 4.0
 		if t > T - 1.4:
 			fade.color.a = clampf((t - (T - 1.4)) / 1.2, 0.0, 1.0)
 		await get_tree().process_frame
 	cam.queue_free()
 	rumble.queue_free()
+	ship.queue_free() # from here on you're inside it: the cargo bay
 	if local_player and is_instance_valid(local_player):
 		local_player.camera.current = true
 	cinematic = false
 	hud.show_intro(chapter)
-	hud.set_objective("Lower the cargo ramp (E at the ramp control)")
+	hud.set_objective("Grab weapons from the locker, then lower the cargo ramp (E at the ramp control)")
 	var tw := create_tween()
 	tw.tween_property(fade, "color:a", 0.0, 1.0)
 	tw.tween_callback(layer.queue_free)

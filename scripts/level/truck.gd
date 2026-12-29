@@ -58,7 +58,26 @@ var lat_limit := 10.0
 var _input := Vector2.ZERO
 var _input_age := 0.0
 var _chase_t := 4.0
-var _rook: Node3D
+var _rook: Humanoid
+## When a player drives, Rook climbs into the troop bay and shoots: he turns
+## to the nearest infected and (on the host) hits it every GUN_RATE seconds.
+const GUN_RATE := 0.3
+const GUN_RANGE := 38.0
+const GUN_DAMAGE := 38.0
+const ROOK_SEAT := Vector3(-0.55, 0.35, -2.7)
+const ROOK_BAY := Vector3(0.0, BED_HEIGHT + 0.02, 2.6)
+var _gun: MeshInstance3D
+var _gun_t := 0.0
+var _aim_t := 0.0
+var _aim_target = null # a zombie
+## The cab's steering wheel (turns with the steering), and a speed every peer
+## can read for the driving HUD.
+var _wheel_spin: Node3D
+var _steer := 0.0
+var _prev_dist := 0.0
+var _prev_lat := 0.0
+var shown_speed := 0.0 # m/s, smoothed
+var local_steer := 0.0 # the local driver's A/D, for the wheel
 
 
 func setup(lvl, route_path: Array, cfg: Dictionary, length: float) -> void:
@@ -153,6 +172,58 @@ func _build() -> void:
 	add_child(rook)
 	rook.animate(0.0, 0.0)
 	_rook = rook
+	_gun = MeshInstance3D.new()
+	var gb := BoxMesh.new()
+	gb.size = Vector3(0.07, 0.11, 0.8)
+	_gun.mesh = gb
+	_gun.material_override = Mat.flat(Color(0.08, 0.08, 0.09), 0.5)
+	_gun.position = Vector3(0.1, 1.28, -0.5)
+	_gun.visible = false
+	rook.add_child(_gun)
+	# Steering wheel and dash in front of the driver's seat.
+	var col := Node3D.new()
+	col.position = Vector3(-0.55, 1.45, -3.1)
+	col.rotation.x = deg_to_rad(65.0) # tilted up toward the driver
+	add_child(col)
+	_wheel_spin = Node3D.new()
+	col.add_child(_wheel_spin)
+	var rim := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 0.17
+	tor.outer_radius = 0.205
+	tor.rings = 24
+	tor.ring_segments = 8
+	rim.mesh = tor
+	rim.material_override = Mat.flat(Color(0.05, 0.05, 0.06), 0.6)
+	_wheel_spin.add_child(rim)
+	for k in 3:
+		var spoke := MeshInstance3D.new()
+		var sb := BoxMesh.new()
+		sb.size = Vector3(0.03, 0.02, 0.19)
+		spoke.mesh = sb
+		spoke.material_override = rim.material_override
+		spoke.rotation.y = k * TAU / 3.0
+		spoke.position = Vector3(sin(k * TAU / 3.0), 0, cos(k * TAU / 3.0)) * 0.09
+		_wheel_spin.add_child(spoke)
+	var hub := MeshInstance3D.new()
+	var hc := CylinderMesh.new()
+	hc.top_radius = 0.05
+	hc.bottom_radius = 0.05
+	hc.height = 0.05
+	hub.mesh = hc
+	hub.material_override = Mat.emissive(Color(0.3, 0.9, 1.0), 2.0)
+	_wheel_spin.add_child(hub)
+	var shaft := MeshInstance3D.new()
+	var shc := CylinderMesh.new()
+	shc.top_radius = 0.025
+	shc.bottom_radius = 0.03
+	shc.height = 0.4
+	shaft.mesh = shc
+	shaft.material_override = rim.material_override
+	shaft.position = Vector3(0, -0.22, 0)
+	col.add_child(shaft)
+	_vis(Vector3(-0.2, 1.2, -3.35), Vector3(2.2, 0.2, 0.35), Mat.flat(Color(0.08, 0.08, 0.09), 0.6)) # dash
+	_vis(Vector3(-0.55, 1.33, -3.2), Vector3(0.3, 0.02, 0.12), Mat.emissive(Color(0.3, 0.9, 1.0), 1.5)) # gauge strip
 	# "Climb aboard" from anywhere around the truck.
 	var it := Interactable.new()
 	it.name = "TruckBoard"
@@ -163,8 +234,8 @@ func _build() -> void:
 	if drivable:
 		var wheel := Interactable.new()
 		wheel.name = "TruckWheel"
-		wheel.configure("truck_wheel", "Take the wheel from Rook", 0.0, false)
-		wheel.radius = 2.6
+		wheel.configure("truck_wheel", "Drive the truck (Rook takes the gun)", 0.0, false)
+		wheel.radius = 3.4
 		wheel.position = Vector3(-1.6, 1.2, -2.6) # at the driver's door
 		add_child(wheel)
 		if level:
@@ -261,10 +332,79 @@ func _physics_process(delta: float) -> void:
 		dist = lerpf(dist, net_dist, minf(delta * 8.0, 1.0))
 	_place(false)
 	if _rook:
-		_rook.visible = driver_peer == 0 # Rook slides over when you take the wheel
+		_tick_gunner(delta)
+	if delta > 0.0:
+		shown_speed = lerpf(shown_speed, absf(dist - _prev_dist) / delta, minf(delta * 4.0, 1.0))
+		var steer_target := local_steer * 2.4 if driver_peer == multiplayer.get_unique_id() else clampf((lat - _prev_lat) / delta * 0.6, -2.4, 2.4)
+		_steer = lerpf(_steer, steer_target, minf(delta * 8.0, 1.0))
+		if _wheel_spin:
+			_wheel_spin.rotation.y = _steer
+	_prev_dist = dist
+	_prev_lat = lat
 	_engine.pitch_scale = lerpf(_engine.pitch_scale, 0.3 + speed * 0.05, delta * 3.0)
 	for wmi in _wheels:
 		wmi.rotate_object_local(Vector3.RIGHT, -speed * delta / 0.56)
+
+
+## Rook: at the wheel when nobody else drives; otherwise standing in the bay
+## with his rifle, turning to the nearest infected and shooting it.
+func _tick_gunner(delta: float) -> void:
+	var gunner := driver_peer != 0 and state != State.DESTROYED
+	_gun.visible = gunner
+	if not gunner:
+		if _rook.position != ROOK_SEAT:
+			_rook.position = ROOK_SEAT
+			_rook.rotation = Vector3.ZERO
+			_rook.pose = Humanoid.Pose.CROUCH
+			_rook.animate(0.0, 0.0)
+		return
+	if _rook.position != ROOK_BAY:
+		_rook.position = ROOK_BAY
+		_rook.pose = Humanoid.Pose.NORMAL
+	_aim_t -= delta
+	if _aim_t <= 0.0:
+		_aim_t = 0.2
+		_aim_target = _nearest_infected(GUN_RANGE)
+	if _aim_target and is_instance_valid(_aim_target) and not _aim_target.is_dead():
+		var d := to_local(_aim_target.global_position) - _rook.position
+		_rook.rotation.y = lerp_angle(_rook.rotation.y, atan2(-d.x, -d.z), minf(delta * 10.0, 1.0))
+		_rook.pitch = clampf(atan2(d.y - 1.0, Vector2(d.x, d.z).length()), -0.6, 0.6)
+	_rook.animate(delta, 0.0)
+	if not multiplayer.is_server():
+		return
+	_gun_t -= delta
+	if _gun_t > 0.0 or _aim_target == null or not is_instance_valid(_aim_target) or _aim_target.is_dead():
+		return
+	_gun_t = GUN_RATE
+	var muzzle := _gun.global_position - _gun.global_transform.basis.z * 0.45
+	var hit: Vector3 = _aim_target.global_position + Vector3.UP * 1.2
+	var q := PhysicsRayQueryParameters3D.create(muzzle, hit, LAYER_WORLD, [get_rid()])
+	if not get_world_3d().direct_space_state.intersect_ray(q).is_empty():
+		return # no clear shot
+	_aim_target.server_damage(GUN_DAMAGE, 0)
+	_gunner_shot.rpc(hit)
+
+
+func _nearest_infected(max_d: float):
+	var best = null
+	var bd := max_d
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z.is_dead():
+			continue
+		var dd: float = z.global_position.distance_to(global_position)
+		if dd < bd:
+			bd = dd
+			best = z
+	return best
+
+
+@rpc("authority", "call_local", "unreliable")
+func _gunner_shot(to: Vector3) -> void:
+	if _gun == null:
+		return
+	var muzzle := _gun.global_position - _gun.global_transform.basis.z * 0.45
+	Fx.tracer(level if level else self, muzzle, to)
+	Sfx.play_3d("shot_rifle", muzzle, -4.0, 0.1, 60.0)
 
 
 func _server_drive(delta: float) -> void:
