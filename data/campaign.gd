@@ -148,7 +148,7 @@ const CHAPTERS := [
 		"cars": 0,
 		"burning": 0,
 		"lamp_spacing": 30.0,
-		"rack": ["rifle", "auto_shotgun", "sniper"],
+		"rack": ["rifle", "ak47", "auto_shotgun", "sniper"],
 		"cave_rack": ["lance", "helion", "breaker", "furnace", "chainsword"],
 		"deep_cave": true, # past the cache: Listener cavern and the survey control room (intel + beacon)
 		"events": [
@@ -249,7 +249,7 @@ const CHAPTERS := [
 		"lamp_spacing": 60.0,
 		"vehicle": true, # keep the middle of the road clear for the rig
 		"truck": {"start": 20.0, "speed": 11.0, "stops": [], "chase": true, "drivable": true},
-		"rack": ["rocket", "torch", "rifle", "akimbo_smg", "auto_shotgun"],
+		"rack": ["rocket", "torch", "rifle", "ak47", "akimbo_smg", "auto_shotgun"],
 		"events": [
 			{"type": "line", "at": 25.0, "speaker": "ROOK", "text": "Want to drive? The cab door's on the left - press E. Otherwise get in the back."},
 			{"type": "line", "at": 40.0, "speaker": "ROOK", "text": "Here they come! Runners off the dunes - keep them off the sides!"},
@@ -368,7 +368,7 @@ const CHAPTERS := [
 		"cars": 3,
 		"burning": 1,
 		"lamp_spacing": 28.0,
-		"rack": ["rifle", "sniper", "akimbo_smg", "rocket", "chainsword", "akimbo_revolver"],
+		"rack": ["rifle", "ak47", "sniper", "akimbo_smg", "rocket", "chainsword", "akimbo_revolver"],
 		"events": [
 			{"type": "line", "at": 12.0, "speaker": "VESPER", "text": "Visibility's going. Stick to the lit path between the habs. And look up, you can see Phobos."},
 			{"type": "scare", "at": 50.0, "kind": "drop"},

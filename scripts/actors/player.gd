@@ -324,6 +324,14 @@ func _setup_local() -> void:
 	flashlight.position = Vector3(0.25, -0.2, 0.0)
 	body.set_shadow_only(true) # you see your shadow but not your own body
 	view_model = ViewModel.new()
+	if Game.cmd.has("attach") and Game.cmd.has("weapon"): # dev: --weapon=ak47 --attach=optic:reddot,muzzle:silencer
+		var one := {}
+		for kv in String(Game.cmd["attach"]).split(","):
+			var pair := kv.split(":")
+			if pair.size() == 2:
+				one[pair[0]] = pair[1]
+		armor_loadout["attach"] = {String(Game.cmd["weapon"]): one}
+		armor_loadout = Armory.sanitize(armor_loadout)
 	var al := Armory.sanitize(armor_loadout)
 	view_model.sleeve_mat = Armory.skin_material(int(al["paint"]), int(al["camo"]))
 	view_model.gun_loadout = al
@@ -340,6 +348,39 @@ func _setup_local() -> void:
 		get_tree().create_timer(1.5).timeout.connect(_build_barricade)
 	if Game.cmd.has("weapon"): # dev flag: start holding this weapon
 		take_weapon(String(Game.cmd["weapon"]))
+
+
+## A weapon's stats with this survivor's Gunsmith attachments applied
+## (extended mag, suppressor, optic zoom, underbarrel launcher).
+func _wstat(id: String) -> Dictionary:
+	return Catalog.weapon_with(id, Armory.attachments(armor_loadout, id))
+
+
+const LAUNCHER_ROUNDS := 3
+var gl_ammo := LAUNCHER_ROUNDS # 40 mm grenades for the underbarrel launcher (refilled at ammo crates)
+var _gl_cool := 0.0
+
+
+## Fire the underbarrel grenade launcher (N): a 40 mm round on a shallow arc
+## that bursts on contact, like the Ripsaw's shells.
+func _fire_underbarrel(w: Dictionary) -> void:
+	if not w.get("launcher", false) or _gl_cool > 0.0 or reload_left > 0.0:
+		return
+	if gl_ammo <= 0:
+		Sfx.play_ui("dry_fire")
+		level.hud.show_center("No 40 mm rounds - refill at an ammo crate", 1.2)
+		_gl_cool = 0.4
+		return
+	gl_ammo -= 1
+	_gl_cool = 1.1
+	Sfx.play_ui("shot_launcher", 2.0, 0.04)
+	view_model.on_fire()
+	shake = maxf(shake, 1.2)
+	head.rotation.x = clampf(head.rotation.x + 0.05, deg_to_rad(-88), deg_to_rad(88))
+	var forward := -camera.global_transform.basis.z
+	var origin := camera.global_position + forward * 0.8 - camera.global_transform.basis.y * 0.12
+	level.request_throw.rpc_id(1, "shell", origin, forward * 34.0 + Vector3.UP * 1.5)
+	_make_noise()
 
 
 func _load_loadout() -> void:
@@ -360,7 +401,7 @@ func _load_loadout() -> void:
 
 
 func _fresh_ammo(id: String) -> void:
-	var w := Catalog.weapon(id)
+	var w := _wstat(id)
 	if int(w["slot"]) == 2:
 		ammo[id] = [float(w["mag"]), float(w.get("fuel", 0.0))]
 	else:
@@ -586,6 +627,7 @@ func _local_physics(delta: float) -> void:
 	melee_cooldown -= delta
 	_beam_hold -= delta
 	throw_cooldown -= delta
+	_gl_cool -= delta
 	noise_cooldown -= delta
 	_slide_cd -= delta
 	_boost_cd -= delta
@@ -597,7 +639,7 @@ func _local_physics(delta: float) -> void:
 	damage_flash = move_toward(damage_flash, 0.0, delta * 2.0)
 	scare_flash = move_toward(scare_flash, 0.0, delta * 1.5)
 	var can_act := _can_act() and not dead
-	var w := Catalog.weapon(weapon_id)
+	var w := _wstat(weapon_id)
 
 	if dead:
 		velocity.x = 0.0
@@ -736,6 +778,7 @@ func _local_physics(delta: float) -> void:
 					target_speed = CROUCH_SPEED
 				if aiming:
 					target_speed *= ADS_SPEED_MULT
+				target_speed *= float(w.get("weight", 1.0)) # a heavy rifle slows you down
 				if heal_progress > 0.0:
 					target_speed *= 0.35
 				if exhausted:
@@ -1067,7 +1110,7 @@ func switch_slot(i: int) -> void:
 	charge = 0.0
 	fire_cooldown = 0.35 * (0.55 if perks.has("fast_hands") else 1.0)
 	view_model.set_weapon(weapon_id)
-	var w := Catalog.weapon(weapon_id)
+	var w := _wstat(weapon_id)
 	if String(w["kind"]) in RELOADABLE and ammo[weapon_id][0] <= 0:
 		start_reload()
 
@@ -1101,7 +1144,7 @@ static func target_slot(held: Array, id: String, weapon_slot: int, current: int)
 
 func take_weapon(id: String) -> void:
 	bark("weapon")
-	var w := Catalog.weapon(id)
+	var w := _wstat(id)
 	var into := target_slot(slots, id, int(w.get("slot", 0)), slot)
 	slots[into] = id
 	_save_primaries()
@@ -1119,7 +1162,7 @@ func take_special(id: String) -> void:
 	_save_special()
 	slot = -1
 	switch_slot(2)
-	level.hud.show_center(Catalog.item_name(id).to_upper() + "\n" + String(Catalog.weapon(id).get("desc", "")), 4.0)
+	level.hud.show_center(Catalog.item_name(id).to_upper() + "\n" + String(_wstat(id).get("desc", "")), 4.0)
 
 
 func _save_primaries() -> void:
@@ -1147,9 +1190,9 @@ func _special_empty() -> void:
 
 
 func start_reload() -> void:
-	if ammo.has(weapon_id) and (ammo[weapon_id] as Array)[1] >= 0 and (ammo[weapon_id] as Array)[1] < float(Catalog.weapon(weapon_id).get("mag", 1)):
+	if ammo.has(weapon_id) and (ammo[weapon_id] as Array)[1] >= 0 and (ammo[weapon_id] as Array)[1] < float(_wstat(weapon_id).get("mag", 1)):
 		bark("low_ammo")
-	var w := Catalog.weapon(weapon_id)
+	var w := _wstat(weapon_id)
 	if String(w["kind"]) not in RELOADABLE or int(w["slot"]) == 2:
 		return
 	var a: Array = ammo[weapon_id]
@@ -1165,7 +1208,7 @@ func start_reload() -> void:
 
 
 func _finish_reload() -> void:
-	var w := Catalog.weapon(weapon_id)
+	var w := _wstat(weapon_id)
 	var a: Array = ammo[weapon_id]
 	var needed: int = int(ceilf(float(w["mag"]) - float(a[0])))
 	var take: int = needed if a[1] < 0 else mini(needed, int(a[1]))
@@ -1179,17 +1222,18 @@ func _finish_reload() -> void:
 
 func refill_ammo() -> void:
 	for id in ammo.keys():
-		var w := Catalog.weapon(id)
+		var w := _wstat(id)
 		if int(w["slot"]) == 2:
 			continue # specials can't be refilled
 		ammo[id][1] = int(w["reserve"])
 		if float(ammo[id][0]) <= 0.0:
 			ammo[id][0] = int(w["mag"])
+	gl_ammo = LAUNCHER_ROUNDS
 	Sfx.play_ui("pickup")
 
 
 func _fire() -> void:
-	var w := Catalog.weapon(weapon_id)
+	var w := _wstat(weapon_id)
 	var a: Array = ammo[weapon_id]
 	if a[0] <= 0:
 		if a[1] != 0:
@@ -1204,7 +1248,13 @@ func _fire() -> void:
 	_burst_t = float(w["rate"]) + 0.12
 	_sprint_block = 0.3
 	view_model.on_fire()
-	Sfx.play_ui(w["sound"], 1.0 if not w.get("bolt_action", false) else 5.0, 0.04)
+	if w.get("silenced", false):
+		Sfx.play_ui("shot_suppressed", -2.0, 0.06)
+	else:
+		Sfx.play_ui(w["sound"], 1.0 if not w.get("bolt_action", false) else 5.0, 0.04)
+	if float(w.get("kick", 0.0)) > 0.0: # heavy rifle: the whole view slams back
+		shake = maxf(shake, float(w["kick"]))
+		_recoil_debt += 0.02
 	if w.get("bolt_action", false):
 		bolt_t = 1.12
 		shake = maxf(shake, 1.6)
@@ -1251,7 +1301,8 @@ func _fire() -> void:
 		level.hud.show_hit(any_head)
 		Sfx.play_ui("headshot" if any_head else "hit_flesh", -10.0)
 	_remote_shot.rpc(muzzle_pos, ends, weapon_id)
-	_make_noise()
+	if not w.get("silenced", false): # suppressed shots don't carry: the infected don't hear them
+		_make_noise()
 	if a[0] <= 0:
 		start_reload()
 
@@ -1330,8 +1381,11 @@ func _fire_ray(w: Dictionary, spread: float) -> Array:
 func _remote_shot(from: Vector3, ends: Array, wid: String) -> void:
 	if level.pvp and level.pvp_match:
 		level.pvp_match.shot_at[peer_id] = Time.get_ticks_msec()
-	var w := Catalog.weapon(wid)
-	Sfx.play_3d(w["sound"], from, 5.0, 0.06, 160.0)
+	var w := _wstat(wid)
+	if w.get("silenced", false):
+		Sfx.play_3d("shot_suppressed", from, -4.0, 0.06, 30.0)
+	else:
+		Sfx.play_3d(w["sound"], from, 5.0, 0.06, 160.0)
 	_remote_flash = 0.06
 	for e in ends:
 		Fx.tracer(level.fx_root, from, e[0])
@@ -1656,6 +1710,8 @@ func _update_items(delta: float) -> void:
 			_throw("molotov")
 	if Input.is_action_just_pressed("ability") and not downed and not dead:
 		use_ability()
+	if Input.is_action_just_pressed("launcher") and not downed and not dead:
+		_fire_underbarrel(_wstat(weapon_id))
 
 
 # ---------------------------------------------------------------- class abilities

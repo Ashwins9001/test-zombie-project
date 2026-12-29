@@ -396,6 +396,7 @@ func _setup_input() -> void:
 	_keys("infrared", [KEY_Y])
 	_keys("throw_molotov", [KEY_K])
 	_keys("ability", [KEY_F])
+	_keys("launcher", [KEY_N])
 	_keys("shove", [KEY_Z])
 	_keys("inspect", [KEY_V])
 	_keys("flashlight", [KEY_L])
@@ -413,7 +414,7 @@ const REBINDABLE := [["move_forward", "Move forward"], ["move_back", "Move back"
 	["jump", "Jump"], ["sprint", "Sprint"], ["crouch", "Crouch / slide"], ["shoot", "Shoot"], ["aim", "Aim down sights"],
 	["reload", "Reload"], ["interact", "Use / revive"], ["melee", "Melee"], ["shove", "Shove"], ["weapon_primary", "Primary weapon 1"],
 	["weapon_primary2", "Primary weapon 2"], ["weapon_primary3", "Primary weapon 3"], ["weapon_secondary", "Sidearm"], ["weapon_special", "Special weapon"], ["use_medkit", "Trauma kit"], ["use_pills", "Combat stim"],
-	["throw_grenade", "Frag grenade"], ["throw_molotov", "Firebomb"], ["ability", "Class ability"], ["barricade", "Build barricade"], ["infrared", "Infrared sight"],
+	["throw_grenade", "Frag grenade"], ["throw_molotov", "Firebomb"], ["ability", "Class ability"], ["launcher", "Underbarrel launcher"], ["barricade", "Build barricade"], ["infrared", "Infrared sight"],
 	["flashlight", "Flashlight"], ["camera_toggle", "First / third person"], ["inspect", "Inspect weapon"]]
 
 ## Saved binds are {action: "k:<physical keycode>" or "m:<mouse button>"}.

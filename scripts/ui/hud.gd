@@ -511,7 +511,7 @@ func _process(delta: float) -> void:
 
 
 func _update_local(p, delta: float) -> void:
-	var w := Catalog.weapon(p.weapon_id)
+	var w: Dictionary = p._wstat(p.weapon_id)
 	var order: Array = p.SLOT_ORDER
 	for r in order.size():
 		var i: int = order[r]
@@ -541,6 +541,8 @@ func _update_local(p, delta: float) -> void:
 				ammo_label.text = "%d  /  %s" % [int(a[0]), "∞" if a[1] < 0 else str(int(a[1]))]
 				if p.reload_left > 0.0:
 					ammo_label.text = "RELOADING"
+				if w.get("launcher", false):
+					ammo_label.text += "   [N] 40mm x%d" % int(p.gl_ammo)
 			"chainsword":
 				ammo_label.text = "∞"
 			"flame" when int(w["slot"]) != 2:

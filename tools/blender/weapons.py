@@ -76,6 +76,76 @@ def rail(z0, z1, y, w=0.022, m=None):
     return ps
 
 
+def irons(name, front_z, front_base, rear_z, rear_base, axis):
+    """Flip-up iron sights as "<name>__irons": a front post with protective
+    ears and a rear ghost-ring aperture, both centred on the sight axis y =
+    `axis` (view_model.gd aims down that line). Hidden when an optic is fitted."""
+    ps = []
+    # Front: base block, post up to the axis, two ears either side.
+    ps.append(rbox((0, front_base + 0.006, front_z), (0.02, 0.012, 0.016), METAL, 0.002))
+    ps.append(rbox((0, (front_base + axis) / 2 + 0.003, front_z), (0.0035, axis - front_base, 0.004), STEEL, 0.0))
+    for sx in (-1, 1):
+        ps.append(rbox((sx * 0.009, (front_base + axis) / 2 + 0.006, front_z), (0.003, axis - front_base + 0.01, 0.012), METAL, 0.001))
+    # Rear: base block, a square aperture ring (hole 6 mm) and its ears.
+    ps.append(rbox((0, rear_base + 0.005, rear_z), (0.022, 0.01, 0.02), METAL, 0.002))
+    hole, t = 0.006, 0.0035
+    ps.append(rbox((0, axis + hole / 2 + t / 2, rear_z), (hole + 2 * t, t, 0.006), STEEL, 0.0))
+    ps.append(rbox((0, axis - hole / 2 - t / 2, rear_z), (hole + 2 * t, t, 0.006), STEEL, 0.0))
+    for sx in (-1, 1):
+        ps.append(rbox((sx * (hole / 2 + t / 2), axis, rear_z), (t, hole, 0.006), STEEL, 0.0))
+        ps.append(rbox((sx * 0.011, (rear_base + axis) / 2 + 0.004, rear_z), (0.003, axis - rear_base + 0.012, 0.016), METAL, 0.001))
+    ps.append(rbox((0, (rear_base + axis - hole / 2 - t) / 2 + 0.003, rear_z), (0.006, max(axis - hole / 2 - t - rear_base - 0.006, 0.002), 0.006), METAL, 0.0))
+    return finish(ps, name + "__irons")
+
+
+def build_attachments():
+    """Shared attachments, mounted by view_model.gd at each gun's mount points.
+    att_reddot / att_holo: origin at the bottom of the mount, sight axis 0.026 /
+    0.03 above it. att_silencer: origin at its back end, runs along -z.
+    att_launcher: origin at the top of its rail clamp, tube below and forward."""
+    # Red dot: a short tube with a tinted lens and an emitter.
+    def open_tube(a, b, r, t, m):
+        """A hollow tube (outer and inner wall, no end caps) you can look through."""
+        outer = cylinder("c", col, a, b, r, None, m, verts=24, cap=False)
+        inner = cylinder("c", col, a, b, r - t, None, m, verts=24, cap=False)
+        inner.data.flip_normals()
+        return [outer, inner]
+    rd = [rbox((0, 0.006, 0), (0.026, 0.012, 0.05), METAL, 0.003)]
+    rd += open_tube((0, 0.026, -0.022), (0, 0.026, 0.022), 0.017, 0.003, METAL)
+    rd += [
+        rcyl((0, 0.026, -0.0225), (0, 0.026, -0.0215), 0.014, LENS, v=24), # front glass (the dot is added in game)
+        rcyl((0.017, 0.026, 0.0), (0.024, 0.026, 0.0), 0.006, METAL, v=10)]
+    finish(rd, "att_reddot")
+    # Holographic: a squared hood around a flat window, battery box below.
+    ho = [rbox((0, 0.007, 0.0), (0.03, 0.014, 0.07), METAL, 0.003),
+        rbox((0, 0.026, 0.012), (0.034, 0.004, 0.045), METAL, 0.002),
+        rbox((0, 0.046, 0.012), (0.034, 0.004, 0.045), METAL, 0.002)]
+    for sx in (-1, 1):
+        ho.append(rbox((sx * 0.0165, 0.036, 0.012), (0.004, 0.024, 0.045), METAL, 0.002))
+    ho.append(rbox((0, 0.036, -0.008), (0.03, 0.017, 0.002), LENS, 0.0))
+    ring_bm = bmesh.new()
+    bmesh.ops.create_circle(ring_bm, segments=24, radius=0.006)
+    for k in range(4):  # the reticle: a ring of dots and a centre dot
+        a = k * math.pi / 2
+        ho.append(rbox((math.cos(a) * 0.006, 0.03 + math.sin(a) * 0.006, -0.009), (0.0012, 0.0012, 0.001), DOT, 0.0))
+    ho.append(rbox((0, 0.03, -0.009), (0.0012, 0.0012, 0.001), DOT, 0.0))
+    ring_bm.free()
+    finish(ho, "att_holo")
+    # Suppressor: a long can with baffle rings.
+    sp = [rcyl((0, 0, 0), (0, 0, -0.17), 0.019, METAL, v=24)]
+    for k in range(5):
+        sp.append(rcyl((0, 0, -0.025 - k * 0.03), (0, 0, -0.03 - k * 0.03), 0.0195, RUBBER, v=24))
+    sp.append(rcyl((0, 0, -0.17), (0, 0, -0.175), 0.008, RUBBER, v=12))
+    finish(sp, "att_silencer")
+    # Underbarrel grenade launcher: clamp, a fat 40 mm tube, a trigger housing.
+    gl = [rbox((0, -0.008, -0.06), (0.03, 0.016, 0.13), METAL, 0.003),
+        rcyl((0, -0.04, 0.0), (0, -0.04, -0.21), 0.024, OLIVE, v=24),
+        rcyl((0, -0.04, -0.211), (0, -0.04, -0.213), 0.019, RUBBER, v=24),
+        rbox((0, -0.07, 0.01), (0.02, 0.04, 0.03), METAL, 0.004),
+        rbox((0.026, -0.04, -0.1), (0.004, 0.012, 0.05), HAZARD, 0.0)]
+    finish(gl, "att_launcher")
+
+
 def grip(center, size, m, tilt):
     """Pistol grip with finger grooves and stippling bands."""
     ps = [rbox(center, size, m, 0.006, rot=(tilt, 0, 0))]
@@ -195,9 +265,10 @@ def build_smg():
     ps.append(rcyl((0, 0.01, -0.22), (0, 0.01, -0.33), 0.012, METAL, v=16)) # barrel
     ps.append(rcyl((0, 0.01, -0.33), (0, 0.01, -0.36), 0.016, METAL, v=8)) # flash hider
     ps += rail(-0.2, 0.05, 0.038, 0.022)
-    ps.append(rbox((0, 0.055, -0.04), (0.03, 0.03, 0.06), METAL, 0.006)) # reflex sight body
-    ps.append(rbox((0, 0.058, -0.071), (0.024, 0.022, 0.003), LENS, 0.0))
-    ps.append(rbox((0, 0.058, -0.06), (0.003, 0.003, 0.001), DOT, 0.0))
+    finish([rbox((0, 0.055, -0.04), (0.03, 0.03, 0.06), METAL, 0.006), # reflex sight body (smg__optic)
+        rbox((0, 0.058, -0.071), (0.024, 0.022, 0.003), LENS, 0.0),
+        rbox((0, 0.058, -0.06), (0.003, 0.003, 0.001), DOT, 0.0)], "smg__optic", (0, 0.04, -0.04))
+    irons("smg", -0.19, 0.047, 0.035, 0.047, 0.068)
     ps.append(rbox((0, -0.045, -0.12), (0.036, 0.03, 0.06), POLY, 0.006)) # mag well
     ps += grip((0, -0.07, 0.03), (0.035, 0.1, 0.045), POLY, 0.25)
     ps += trigger_guard(-0.02, 0.01, -0.035, -0.06, POLY)
@@ -275,7 +346,10 @@ def build_rifle():
     # 4x prism scope (ACOG-style) on a tall mount: a forged housing that
     # narrows towards the eyepiece, objective bell, eyepiece with rubber cup,
     # windage/elevation turrets and a fibre-optic illuminator on top. The
-    # sight axis is at y = 0.095.
+    # sight axis is at y = 0.095. It's its own object (rifle__optic) so the
+    # Gunsmith can swap it for irons or another optic.
+    main = ps
+    ps = []
     ps.append(rbox((0, 0.052, -0.06), (0.032, 0.014, 0.07), METAL, 0.003)) # mount base
     ps.append(rbox((0, 0.064, -0.06), (0.022, 0.014, 0.05), METAL, 0.003)) # riser
     ps.append(rcyl((0, 0.095, -0.12), (0, 0.095, -0.03), 0.021, METAL, r2=0.017, v=24)) # housing
@@ -289,8 +363,11 @@ def build_rifle():
     ps.append(rcyl((0.022, 0.095, -0.08), (0.032, 0.095, -0.08), 0.008, METAL, v=12)) # windage turret
     ps.append(rcyl((0, 0.116, -0.13), (0, 0.116, -0.04), 0.005, DOT, v=8)) # fibre optic
     ps.append(rbox((0, 0.116, -0.135), (0.012, 0.008, 0.012), METAL, 0.002)) # fibre cap
+    finish(ps, "rifle__optic", (0, 0.045, -0.06))
+    ps = main
+    irons("rifle", -0.405, 0.049, 0.075, 0.049, 0.074)
     # Foregrip and flashlight
-    ps.append(rcyl((0, -0.03, -0.32), (0, -0.09, -0.33), 0.015, POLY, v=12))
+    finish([rcyl((0, -0.03, -0.32), (0, -0.09, -0.33), 0.015, POLY, v=12)], "rifle__foregrip", (0, -0.03, -0.32))
     ps.append(rcyl((0.035, 0.012, -0.36), (0.035, 0.012, -0.42), 0.012, METAL, v=14))
     ps.append(rcyl((0.035, 0.012, -0.421), (0.035, 0.012, -0.423), 0.01, LENS, v=14))
     finish(ps, "rifle")
@@ -300,7 +377,22 @@ def build_rifle():
 
 # ---------------------------------------------------------------- sniper (Longwatch)
 def build_sniper():
+    """Longwatch: a heavy anti-materiel rail rifle. A thick fluted bull barrel,
+    a big slotted muzzle brake, a long 56 mm scope with a sunshade, a deployed
+    bipod and a chunky adjustable stock: it should look like it weighs 14 kg."""
     ps = []
+    ps.append(rcyl((0, 0.02, -0.2), (0, 0.02, -0.8), 0.02, METAL, v=24)) # bull barrel
+    ps.append(rcyl((0, 0.02, -0.8), (0, 0.02, -0.92), 0.03, METAL, v=8)) # muzzle brake
+    for k in range(3):
+        for sx in (-1, 1):
+            ps.append(rbox((sx * 0.03, 0.02, -0.83 - k * 0.03), (0.008, 0.03, 0.014), RUBBER, 0.0))
+    ps.append(rbox((0, 0.02, -0.92), (0.07, 0.045, 0.012), METAL, 0.004)) # brake baffle face
+    ps.append(rbox((0, -0.005, -0.3), (0.05, 0.045, 0.24), METAL, 0.006)) # forend tube
+    ps.append(rbox((0, 0.05, -0.3), (0.024, 0.008, 0.2), METAL, 0.002)) # top rail
+    # Deployed bipod, legs splayed forward.
+    for sx in (-1, 1):
+        ps.append(rcyl((sx * 0.02, -0.02, -0.4), (sx * 0.06, -0.2, -0.5), 0.007, METAL, v=8))
+        ps.append(rbox((sx * 0.06, -0.205, -0.5), (0.02, 0.01, 0.03), RUBBER, 0.003))
     ps.append(rcyl((0, 0.02, -0.2), (0, 0.02, -0.78), 0.014, METAL, v=20)) # fluted barrel
     for k in range(6):
         a = k * math.tau / 6
@@ -314,10 +406,14 @@ def build_sniper():
     ps.append(rbox((0, 0.04, 0.3), (0.04, 0.02, 0.1), WOOD, 0.008)) # cheek riser
     ps += trigger_guard(0.01, 0.06, -0.06, -0.09, METAL)
     # Scope with rings, turrets and lenses
-    ps.append(rcyl((0, 0.085, -0.22), (0, 0.085, 0.07), 0.016, METAL, v=24))
-    ps.append(rcyl((0, 0.085, -0.3), (0, 0.085, -0.2), 0.028, METAL, r2=0.017, v=24)) # objective bell
+    ps.append(rcyl((0, 0.085, -0.22), (0, 0.085, 0.07), 0.019, METAL, v=24))
+    ps.append(rcyl((0, 0.085, -0.34), (0, 0.085, -0.22), 0.036, METAL, r2=0.019, v=24)) # big objective bell
+    ps.append(rcyl((0, 0.085, -0.42), (0, 0.085, -0.34), 0.037, METAL, v=24)) # sunshade
+    ps.append(rcyl((0.0, 0.112, -0.06), (0.0, 0.118, -0.06), 0.015, METAL, v=16)) # heavy elevation turret
+    ps.append(rbox((0, -0.04, 0.3), (0.05, 0.06, 0.18), POLY, 0.008)) # stock spine
+    ps.append(rbox((0, -0.11, 0.34), (0.03, 0.05, 0.03), METAL, 0.004)) # monopod
     ps.append(rcyl((0, 0.085, 0.05), (0, 0.085, 0.11), 0.017, METAL, r2=0.024, v=24))
-    ps.append(rcyl((0, 0.085, -0.301), (0, 0.085, -0.303), 0.025, LENS, v=24))
+    ps.append(rcyl((0, 0.085, -0.341), (0, 0.085, -0.343), 0.033, LENS, v=24))
     ps.append(rcyl((0, 0.085, 0.111), (0, 0.085, 0.113), 0.02, LENS, v=24))
     ps.append(rcyl((0, 0.1, -0.06), (0, 0.112, -0.06), 0.011, METAL, v=14)) # elevation turret
     ps.append(rcyl((0.016, 0.085, -0.06), (0.028, 0.085, -0.06), 0.011, METAL, v=14)) # windage
@@ -332,6 +428,49 @@ def build_sniper():
         sphere("knob", col, (0.05, 0.003, 0.05), 0.011, METAL, segs=12)]
     finish(b, "sniper__bolt", (0, 0.02, 0.0))
     finish(mag_box((0, -0.05, -0.02), (0, -0.1, -0.02), 0.03, 0.07, 0.0, METAL), "sniper__mag", (0, -0.06, -0.02))
+
+
+# ---------------------------------------------------------------- AK-47
+def build_ak47():
+    """AK-47: stamped receiver with the long top cover, wooden handguard,
+    stock and pistol grip, gas tube over the barrel, the hooded front sight
+    post near the muzzle, the tangent rear sight, a slant brake, a curved
+    30-round mag (ak47__mag) and the charging handle on the right
+    (ak47__charge). Iron sight axis y = 0.062."""
+    ps = []
+    ps.append(rbox((0, 0.0, -0.04), (0.046, 0.06, 0.3), METAL, 0.004)) # receiver
+    ps.append(rcyl((0, 0.032, 0.1), (0, 0.032, -0.18), 0.022, METAL, v=16)) # rounded top cover
+    ps.append(rbox((0, 0.016, -0.04), (0.044, 0.03, 0.27), METAL, 0.003))
+    ps.append(rbox((0.024, 0.0, -0.06), (0.003, 0.018, 0.08), RUBBER, 0.0)) # ejection port
+    ps.append(rbox((0.025, -0.012, -0.02), (0.004, 0.01, 0.1), METAL, 0.001)) # safety lever
+    ps.append(rcyl((0, 0.008, -0.19), (0, 0.008, -0.62), 0.011, METAL, v=14)) # barrel
+    ps.append(rcyl((0, 0.034, -0.19), (0, 0.034, -0.42), 0.012, METAL, v=12)) # gas tube
+    ps.append(rbox((0, 0.03, -0.43), (0.026, 0.03, 0.03), METAL, 0.003)) # gas block
+    hg = loft("ak_hg", col, [(-0.19, 0.012, -0.018, 0.028), (-0.37, 0.012, -0.018, 0.026)], WOOD, ring=12, power=2.2)
+    ps.append(hg)
+    ps.append(rcyl((0, 0.036, -0.2), (0, 0.036, -0.37), 0.016, WOOD, v=12)) # upper handguard
+    # Front sight: block near the muzzle, a hooded post up to the axis.
+    ps.append(rbox((0, 0.02, -0.57), (0.022, 0.024, 0.03), METAL, 0.003))
+    ps.append(rbox((0, 0.045, -0.57), (0.004, 0.03, 0.004), STEEL, 0.0))
+    for sx in (-1, 1):
+        ps.append(rbox((sx * 0.009, 0.05, -0.57), (0.003, 0.036, 0.016), METAL, 0.001))
+    ps.append(rcyl((0, 0.067, -0.57), (0, 0.067, -0.565), 0.011, METAL, v=12)) # hood top
+    # Rear tangent sight with its notch at the axis.
+    ps.append(rbox((0, 0.05, -0.17), (0.03, 0.012, 0.05), METAL, 0.002))
+    ps.append(rbox((0, 0.058, -0.15), (0.022, 0.006, 0.04), METAL, 0.001, rot=(-0.12, 0, 0)))
+    for sx in (-1, 1):
+        ps.append(rbox((sx * 0.007, 0.062, -0.135), (0.008, 0.008, 0.004), STEEL, 0.0))
+    # Slant brake.
+    ps.append(rcyl((0, 0.008, -0.62), (0, 0.008, -0.67), 0.014, METAL, v=10))
+    ps.append(rbox((0, 0.016, -0.67), (0.028, 0.02, 0.012), METAL, 0.002, rot=(0.6, 0, 0)))
+    # Wooden pistol grip and fixed wooden stock.
+    ps += grip((0, -0.075, 0.05), (0.033, 0.1, 0.044), WOOD, 0.35)
+    ps += trigger_guard(-0.03, 0.02, -0.03, -0.06, METAL)
+    ps.append(loft("ak_stock", col, [(0.1, 0.02, -0.045, 0.012), (0.24, 0.022, -0.09, -0.005), (0.36, 0.024, -0.12, -0.02)], WOOD, ring=12, power=3.0))
+    ps.append(rbox((0, -0.045, 0.365), (0.05, 0.13, 0.012), METAL, 0.004))
+    finish(ps, "ak47")
+    finish(mag_box((0, -0.03, -0.11), (0, -0.21, -0.03), 0.028, 0.05, 0.09, METAL), "ak47__mag", (0, -0.04, -0.11))
+    finish([rbox((0.03, 0.012, -0.08), (0.02, 0.01, 0.012), METAL, 0.002)], "ak47__charge", (0.03, 0.012, -0.08))
 
 
 # ---------------------------------------------------------------- rocket launcher
@@ -521,7 +660,9 @@ def build_dmr():
     ps.append(rbox((0, -0.05, 0.22), (0.016, 0.014, 0.2), POLY, 0.004))
     ps.append(rbox((0, -0.015, 0.33), (0.04, 0.1, 0.02), RUBBER, 0.006))
     ps.append(rbox((0, 0.038, 0.2), (0.026, 0.012, 0.08), POLY, 0.004))
-    # Tube scope on rings; sight axis y = 0.1.
+    # Tube scope on rings; sight axis y = 0.1 (dmr__optic).
+    main = ps
+    ps = []
     ps.append(rcyl((0, 0.1, -0.2), (0, 0.1, 0.03), 0.017, METAL, v=24))
     ps.append(rcyl((0, 0.1, -0.26), (0, 0.1, -0.2), 0.024, METAL, r2=0.017, v=24))
     ps.append(rcyl((0, 0.1, -0.261), (0, 0.1, -0.263), 0.022, LENS, v=24))
@@ -529,6 +670,10 @@ def build_dmr():
     ps.append(rcyl((0, 0.12, -0.08), (0, 0.13, -0.08), 0.009, METAL, v=12))
     for z in (-0.15, -0.01):
         ps.append(rbox((0, 0.07, z), (0.02, 0.05, 0.016), METAL, 0.003))
+    finish(ps, "dmr__optic", (0, 0.045, -0.08))
+    ps = main
+    ps += rail(-0.17, 0.07, 0.033, 0.022)
+    irons("dmr", -0.49, 0.022, 0.08, 0.042, 0.066)
     finish(ps, "dmr")
     finish(mag_box((0, -0.065, -0.1), (0, -0.17, -0.09), 0.028, 0.05, 0.015, METAL), "dmr__mag", (0, -0.075, -0.1))
 
@@ -549,14 +694,15 @@ def build_lmg():
     ps.append(rcyl((0, 0.02, -0.6), (0, 0.02, -0.68), 0.014, METAL, v=12)) # barrel
     ps.append(rcyl((0, 0.02, -0.68), (0, 0.02, -0.72), 0.02, METAL, v=6))
     # Carry handle and a folded bipod under the shroud.
-    ps.append(rbox((0, 0.11, -0.22), (0.016, 0.014, 0.14), POLY, 0.004))
+    ps.append(rbox((0.05, 0.06, -0.22), (0.014, 0.016, 0.14), POLY, 0.004)) # carry handle, off to the side (clear of the sights)
     for z in (-0.16, -0.28):
-        ps.append(rbox((0, 0.085, z), (0.014, 0.04, 0.014), POLY, 0.003))
+        ps.append(rbox((0.042, 0.05, z), (0.02, 0.012, 0.014), POLY, 0.003))
+    irons("lmg", -0.58, 0.05, 0.06, 0.077, 0.098)
     for sx in (-1, 1):
         ps.append(rcyl((sx * 0.012, -0.015, -0.56), (sx * 0.014, -0.02, -0.34), 0.006, METAL, v=8))
     ps += grip((0, -0.09, 0.08), (0.038, 0.11, 0.048), POLY, 0.3)
     ps += trigger_guard(0.0, 0.05, -0.045, -0.075, METAL)
-    ps.append(rcyl((0, -0.04, -0.32), (0, -0.1, -0.33), 0.017, POLY, v=12)) # front grip
+    finish([rcyl((0, -0.04, -0.32), (0, -0.1, -0.33), 0.017, POLY, v=12)], "lmg__foregrip", (0, -0.04, -0.32)) # front grip
     ps.append(loft("lmg_stock", col, [(0.16, 0.03, -0.04, 0.04), (0.34, 0.032, -0.09, 0.034)], POLY, ring=12, power=3.5))
     ps.append(rbox((0, -0.03, 0.35), (0.05, 0.12, 0.016), RUBBER, 0.006))
     ps.append(rbox((0.036, 0.03, -0.05), (0.003, 0.006, 0.2), HAZARD, 0.0))
@@ -653,6 +799,8 @@ build_smg()
 build_shotgun("shotgun", WOOD, False)
 build_shotgun("auto_shotgun", POLY, True)
 build_rifle()
+build_ak47()
+build_attachments()
 build_sniper()
 build_rocket()
 build_knife()

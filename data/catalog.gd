@@ -56,6 +56,12 @@ const WEAPONS := {
 		"spread": 0.009, "move_spread": 0.035, "pellets": 1, "range": 120.0, "recoil": 0.01, "pierce": 2,
 		"ads_fov": 34.0, "scope": "acog",
 	},
+	"ak47": {
+		"name": "AK-47", "slot": 0, "kind": "gun", "model": "ak47", "sound": "shot_ak",
+		"damage": 44.0, "rate": 0.105, "auto": true, "mag": 30, "reserve": 300, "reload": 2.5,
+		"spread": 0.013, "move_spread": 0.042, "pellets": 1, "range": 110.0, "recoil": 0.017, "pierce": 2,
+		"ads_fov": 54.0, "desc": "Heavy 7.62 rounds on full auto. Hits harder than the carbine and kicks like it.",
+	},
 	"auto_shotgun": {
 		"name": "Riot Cannon", "slot": 0, "kind": "gun", "model": "auto_shotgun", "sound": "shot_shotgun",
 		"damage": 20.0, "rate": 0.28, "auto": true, "mag": 10, "reserve": 90, "reload": 3.0,
@@ -64,9 +70,11 @@ const WEAPONS := {
 	},
 	"sniper": {
 		"name": "Longwatch Rail Rifle", "slot": 0, "kind": "gun", "model": "sniper", "sound": "shot_sniper",
-		"damage": 190.0, "rate": 1.15, "auto": false, "mag": 10, "bolt_action": true, "reserve": 120, "reload": 3.0,
-		"spread": 0.002, "move_spread": 0.04, "pellets": 1, "range": 220.0, "recoil": 0.035, "pierce": 5,
-		"ads_fov": 20.0, "scope": true, "hip_penalty": 3.0,
+		"damage": 260.0, "rate": 1.35, "auto": false, "mag": 8, "bolt_action": true, "reserve": 96, "reload": 3.4,
+		"spread": 0.002, "move_spread": 0.05, "pellets": 1, "range": 260.0, "recoil": 0.06, "pierce": 6,
+		"ads_fov": 18.0, "scope": true, "hip_penalty": 3.5,
+		"ads_time": 0.34, "weight": 0.86, "kick": 2.8, # a heavy rifle: slow to shoulder, slows you down, hits like a truck
+		"desc": "Anti-materiel rail rifle. Slow, heavy, and nothing walks away from it.",
 	},
 	"dmr": {
 		"name": "Vanta Marksman", "slot": 0, "kind": "gun", "model": "dmr", "sound": "shot_magnum",
@@ -189,9 +197,9 @@ const WEAPONS := {
 }
 
 ## Guns on the rack in the chapter 1 shelter. Take one, swap any time.
-const STARTER_WEAPONS := ["arcblade", "chainsword", "sawcarbine", "smg", "akimbo_smg", "shotgun", "sniper", "rifle", "dmr", "lmg", "torch", "helion", "rocket", "cleaver", "sledge", "machete", "machine_pistol"]
+const STARTER_WEAPONS := ["arcblade", "chainsword", "sawcarbine", "smg", "akimbo_smg", "shotgun", "sniper", "rifle", "ak47", "dmr", "lmg", "torch", "helion", "rocket", "cleaver", "sledge", "machete", "machine_pistol"]
 ## Guns that turn up as random drops (crates, fallen troopers, power-up caches).
-const DROP_WEAPONS := ["smg", "shotgun", "rifle", "dmr", "lmg", "sawcarbine", "auto_shotgun", "sniper", "machine_pistol", "cleaver", "sledge", "machete", "akimbo_smg", "arcblade"]
+const DROP_WEAPONS := ["smg", "shotgun", "rifle", "ak47", "dmr", "lmg", "sawcarbine", "auto_shotgun", "sniper", "machine_pistol", "cleaver", "sledge", "machete", "akimbo_smg", "arcblade"]
 ## Specials that can turn up in side alleys and boss arenas.
 const SPECIAL_WEAPONS := ["lance", "ripsaw", "furnace", "breaker"]
 
@@ -200,7 +208,8 @@ const SHOP_ITEMS := [
 	{"id": "smg", "kind": "weapon", "price": 300, "desc": "Fast-firing and light. Big magazine, weak bullets."},
 	{"id": "shotgun", "kind": "weapon", "price": 350, "desc": "Devastating up close. Clears a doorway in one shot."},
 	{"id": "sniper", "kind": "weapon", "price": 450, "desc": "Scoped, huge damage, pierces a whole line of them."},
-	{"id": "rifle", "kind": "weapon", "price": 900, "desc": "Accurate full-auto with a red-dot sight."},
+	{"id": "rifle", "kind": "weapon", "price": 900, "desc": "Accurate full-auto with a 4x prism scope."},
+	{"id": "ak47", "kind": "weapon", "price": 950, "desc": "Hard-hitting 7.62 full-auto on iron sights. Kicks hard."},
 	{"id": "auto_shotgun", "kind": "weapon", "price": 1200, "desc": "Semi-automatic shotgun. Hordes evaporate."},
 	{"id": "chainsword", "kind": "weapon", "price": 400, "desc": "Greatsword with a chainsaw edge. Unlimited use."},
 	{"id": "torch", "kind": "weapon", "price": 700, "desc": "Flamethrower. Refill fuel at ammo piles."},
@@ -280,6 +289,53 @@ const MONEY := {
 
 const HEADSHOT_MULTIPLIER := 3.0
 const MAX_HEALTH := 100.0
+
+
+## Gunsmith attachments: what fits each gun, slot by slot. The first entry of
+## each slot is the default. "factory" means the optic the gun ships with.
+const ATTACH_NAMES := {
+	"iron": "Iron sights", "reddot": "Red dot", "holo": "Holographic", "acog": "4x prism scope", "factory": "Factory scope",
+	"none": "None", "silencer": "Suppressor", "standard": "Standard", "extended": "Extended (+50%)", "launcher": "Grenade launcher",
+}
+const ATTACH_SLOTS := [["optic", "OPTIC"], ["muzzle", "MUZZLE"], ["mag", "MAGAZINE"], ["under", "UNDERBARREL"]]
+const GUN_ATTACH := {
+	"pistol": {"optic": ["iron", "reddot"], "muzzle": ["none", "silencer"], "mag": ["standard", "extended"]},
+	"machine_pistol": {"optic": ["iron", "reddot"], "muzzle": ["none", "silencer"], "mag": ["standard", "extended"]},
+	"smg": {"optic": ["reddot", "iron", "holo"], "muzzle": ["none", "silencer"], "mag": ["standard", "extended"]},
+	"rifle": {"optic": ["acog", "iron", "reddot", "holo"], "muzzle": ["none", "silencer"], "mag": ["standard", "extended"], "under": ["none", "launcher"]},
+	"ak47": {"optic": ["iron", "reddot", "holo"], "muzzle": ["none", "silencer"], "mag": ["standard", "extended"], "under": ["none", "launcher"]},
+	"dmr": {"optic": ["factory", "iron", "reddot", "holo"], "muzzle": ["none", "silencer"], "mag": ["standard", "extended"], "under": ["none", "launcher"]},
+	"lmg": {"optic": ["iron", "reddot", "holo"], "muzzle": ["none", "silencer"], "mag": ["standard", "extended"]},
+	"sniper": {"optic": ["factory"], "muzzle": ["none", "silencer"], "mag": ["standard", "extended"]},
+	"shotgun": {"optic": ["iron", "reddot", "holo"], "muzzle": ["none", "silencer"], "mag": ["standard", "extended"]},
+	"auto_shotgun": {"optic": ["iron", "reddot", "holo"], "muzzle": ["none", "silencer"], "mag": ["standard", "extended"]},
+}
+## ADS zoom with each optic (the gun's own ads_fov is used for "factory"/"acog").
+const OPTIC_FOV := {"iron": 56.0, "reddot": 52.0, "holo": 50.0}
+
+
+## A weapon's stats with its Gunsmith attachments applied: the extended mag,
+## suppressor (silent: the infected don't hear it), optic zoom and the
+## underbarrel launcher. `attach` is {slot: choice} (see Armory.attachments).
+static func weapon_with(id: String, attach: Dictionary) -> Dictionary:
+	var w: Dictionary = weapon(id)
+	if attach.is_empty() or not GUN_ATTACH.has(id):
+		return w
+	w = w.duplicate()
+	if attach.get("mag", "standard") == "extended" and w.has("mag"):
+		w["mag"] = int(round(float(w["mag"]) * 1.5))
+		w["reload"] = float(w["reload"]) * 1.1
+	if attach.get("muzzle", "none") == "silencer":
+		w["silenced"] = true
+		w["damage"] = float(w["damage"]) * 0.95
+	var optic := String(attach.get("optic", (GUN_ATTACH[id]["optic"] as Array)[0]))
+	if OPTIC_FOV.has(optic):
+		w["scope"] = false
+		var base_fov := float(w.get("ads_fov", 0.0))
+		w["ads_fov"] = maxf(base_fov, float(OPTIC_FOV[optic])) if base_fov > 0.0 else 0.0
+	if attach.get("under", "none") == "launcher":
+		w["launcher"] = true
+	return w
 
 
 static func weapon(id: String) -> Dictionary:

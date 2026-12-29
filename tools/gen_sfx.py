@@ -214,6 +214,9 @@ def gunshot(p, seed):
     f = p["boom_hz"] * (0.45 + 0.55 * np.exp(-t * 18))
     ph = 2 * np.pi * np.cumsum(f) / SR
     buf += (np.sin(ph) + 0.3 * np.sin(2 * ph)) * np.exp(-t * p["boom_decay"]) * p["boom"]
+    if p.get("boom2", 0) > 0: # a second, sub-bass slam (the heavy rifle's chest hit)
+        f2 = 42 * (0.5 + 0.5 * np.exp(-t * 10))
+        buf += np.sin(2 * np.pi * np.cumsum(f2) / SR) * np.exp(-t * 7) * p["boom2"]
     # Supersonic crack: N-wave right at the start.
     if p.get("crack", 0) > 0:
         L = int(0.00035 * SR)
@@ -265,7 +268,19 @@ GUNS = {
     # Rail rifle: savage crack, deep boom, very long echo down the street.
     "shot_sniper": dict(dur=0.75, blast_decay=14, blast_f0=8500, blast_f1=280, blast_rate=18, air=1.1,
         boom_hz=68, boom_decay=12, boom=2.0, body=3.0, body_decay=13, crack=2.0, snap=1.6, mech=[],
-        tail=2.9, size=1.5, wet=0.65, drive=7.0, variants=3),
+        tail=3.4, size=1.7, wet=0.65, drive=7.5, variants=3, boom2=1.4),
+    # AK-47: heavier 7.62 thump than the carbine, a lower clatter of the bolt.
+    "shot_ak": dict(dur=0.42, blast_decay=22, blast_f0=6200, blast_f1=380, blast_rate=26, air=0.9,
+        boom_hz=78, boom_decay=15, boom=1.8, body=2.8, body_decay=20, crack=1.3, snap=1.5, mech=[(0.03, BOLT, 0.3)],
+        tail=1.7, size=1.1, wet=0.5, drive=6.5, variants=5),
+    # Suppressed: no crack or boom, a dull "thup" and the action cycling.
+    "shot_suppressed": dict(dur=0.18, blast_decay=70, blast_f0=1800, blast_f1=500, blast_rate=50, air=0.15,
+        boom_hz=140, boom_decay=55, boom=0.35, body=1.2, body_decay=60, crack=0.0, snap=0.25, mech=[(0.012, BOLT, 0.5)],
+        tail=0.35, size=0.4, wet=0.15, drive=2.5, variants=4),
+    # 40 mm launcher: a hollow "thoonk".
+    "shot_launcher": dict(dur=0.4, blast_decay=30, blast_f0=1400, blast_f1=200, blast_rate=20, air=0.3,
+        boom_hz=95, boom_decay=20, boom=2.2, body=1.5, body_decay=25, crack=0.0, snap=0.4, mech=[(0.05, SLIDE, 0.4)],
+        tail=0.9, size=0.8, wet=0.35, drive=3.0, variants=2),
 }
 
 

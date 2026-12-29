@@ -115,6 +115,7 @@ var _jolt_rv := Vector3.ZERO
 var _mag_dropped := false
 var _drops: Array = [] # [node, velocity, spin, age] of spent mags falling out of view
 var ads_time := 0.18
+var _ads_mult := 1.0
 var _knife_sleeve: MeshInstance3D # re-aimed every frame from the wrist to an off-screen shoulder
 var _arm_sleeve: MeshInstance3D
 
@@ -126,6 +127,7 @@ func set_weapon(id: String) -> void:
 	_switch = 1.0
 	var cw: Dictionary = Catalog.weapon(id) if id != "" else {}
 	swing_scale = float(cw.get("swing", 0.8)) / 0.8 if String(cw.get("kind", "")) == "melee" else 1.0
+	_ads_mult = float(cw.get("ads_time", 0.18)) / 0.18 # heavy rifles are slower to shoulder
 	if gun:
 		gun.queue_free()
 	gun = Node3D.new()
@@ -134,6 +136,7 @@ func set_weapon(id: String) -> void:
 	saw_chain = null
 	_chain = {}
 	flame_particles = null
+	_silenced = false
 	parts = {}
 	_rest = {}
 	_gore_mats = []
@@ -433,7 +436,7 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 	_sprint = move_toward(_sprint, 1.0 if sprinting and not aiming else 0.0, delta * 6.0)
 	_slide = move_toward(_slide, 1.0 if sliding else 0.0, delta * 7.0)
 	_crouch = move_toward(_crouch, 1.0 if crouching else 0.0, delta * 6.0)
-	_ads = move_toward(_ads, 1.0 if aiming else 0.0, delta / ads_time) # 0.18 s to raise the sights (Quickdraw: faster)
+	_ads = move_toward(_ads, 1.0 if aiming else 0.0, delta / (ads_time * _ads_mult)) # 0.18 s to raise the sights (Quickdraw: faster)
 	_retract = lerpf(_retract, clampf(1.0 - (wall_dist - 0.4) / 0.6, 0.0, 1.0), delta * 10.0)
 	_sway = _sway.lerp(Vector2.ZERO, delta * 8.0)
 	_sway = _sway.clamp(Vector2(-0.08, -0.08), Vector2(0.08, 0.08))
@@ -930,6 +933,19 @@ func _build(id: String) -> void:
 				length = 0.8
 				grip = Vector3(0, 0.0, 0.18)
 				fore = Vector3(0, 0.0, -0.18)
+			"ak47":
+				sight_height = 0.062
+				length = 0.68
+				fore = Vector3(0, -0.04, -0.28)
+				grip = Vector3(0, -0.075, 0.05)
+			"sniper":
+				length = 0.93
+				fore = Vector3(0, -0.04, -0.34)
+		var fit := _fit_attachments(id, gmap)
+		if fit.has("length"):
+			length = fit["length"]
+		if fit.has("fore"):
+			fore = fit["fore"]
 	_model_children = gun.get_child_count()
 	muzzle = Node3D.new()
 	muzzle.position = Vector3(0, 0.02, -length)
@@ -938,6 +954,10 @@ func _build(id: String) -> void:
 		_build_flame()
 	if id not in ["breaker", "lance", "furnace", "torch", "chainsword", "singularity", "puppeteer", "chronos", "cleaver", "sledge", "machete", "arcblade"]:
 		_build_flash()
+		if _silenced and flash: # a suppressor all but hides the flash
+			flash.scale = Vector3.ONE * 0.3
+			if flash_light:
+				flash_light.light_energy *= 0.2
 	if not display:
 		_build_hands(grip, fore)
 
@@ -1255,6 +1275,117 @@ func _model_mesh(mesh_name: String, map: Dictionary, parent: Node3D) -> MeshInst
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
 	return mi
+
+
+## Where the Gunsmith attachments go on each modelled gun (gun-local, metres):
+## rail = top of the optic rail, oz = optic centre z, mz = [y, z] of the muzzle,
+## ul = [y, z] of the underbarrel clamp (no key = no launcher), irons = the
+## iron sight line, mount = an optic needs a mount block first (the AK).
+const MOUNTS := {
+	"pistol": {"rail": 0.044, "oz": 0.0, "mz": [0.022, -0.162], "irons": 0.04, "mag": 1.35},
+	"machine_pistol": {"rail": 0.045, "oz": -0.03, "mz": [0.019, -0.19], "irons": 0.045, "mag": 1.3},
+	"smg": {"rail": 0.045, "oz": -0.05, "mz": [0.01, -0.36], "irons": 0.068, "mag": 1.4},
+	"rifle": {"rail": 0.047, "oz": -0.08, "mz": [0.005, -0.66], "ul": [-0.026, -0.27], "irons": 0.074, "mag": 1.35},
+	"ak47": {"rail": 0.058, "oz": -0.03, "mz": [0.008, -0.68], "ul": [-0.02, -0.22], "irons": 0.062, "mag": 1.3, "mount": true},
+	"dmr": {"rail": 0.04, "oz": -0.08, "mz": [0.008, -0.79], "ul": [-0.025, -0.3], "irons": 0.066, "mag": 1.4},
+	"lmg": {"rail": 0.075, "oz": -0.05, "mz": [0.02, -0.72], "irons": 0.098, "mag": 1.2},
+	"sniper": {"rail": 0.05, "oz": -0.3, "mz": [0.02, -0.926], "irons": 0.085, "mag": 1.4, "can": 1.6},
+	"shotgun": {"rail": 0.049, "oz": -0.02, "mz": [0.025, -0.66], "irons": 0.05, "tube": true},
+	"auto_shotgun": {"rail": 0.049, "oz": -0.02, "mz": [0.025, -0.66], "irons": 0.05, "mag": 1.3},
+}
+## The optic each gun ships with (its own "<gun>__optic" model part).
+const FACTORY_OPTIC := {"rifle": "acog", "dmr": "factory", "sniper": "factory"}
+
+
+## Fit this survivor's Gunsmith attachments to the modelled gun: swap the
+## optic (factory / irons / red dot / holo), screw on a suppressor, stretch the
+## magazine and clamp a grenade launcher under the barrel. Sets sight_height
+## for the chosen sight; returns {"length": muzzle distance, "fore": support
+## hand} when they change.
+func _fit_attachments(id: String, gmap: Dictionary) -> Dictionary:
+	var out := {}
+	if not MOUNTS.has(id) or weapon_id.begins_with("akimbo_") or gun_loadout == null:
+		return out
+	var m: Dictionary = MOUNTS[id]
+	var at: Dictionary = Armory.attachments(gun_loadout, id)
+	if at.is_empty():
+		return out
+	var g := glb()
+	var metal: Material = gmap["GunMetal"]
+	# Optic.
+	var optic := String(at.get("optic", "iron"))
+	var factory := String(FACTORY_OPTIC.get(id, ""))
+	if parts.has("optic"):
+		(parts["optic"] as Node3D).visible = optic == factory
+	if parts.has("irons"):
+		(parts["irons"] as Node3D).visible = optic == "iron"
+	if optic == "iron":
+		sight_height = float(m["irons"])
+	elif optic in ["reddot", "holo"] and optic != factory:
+		var rail: float = float(m["rail"])
+		if m.get("mount", false): # the AK has no top rail: a side-mount plate over the dust cover
+			_part(Vector3(0.03, 0.008, 0.075), Vector3(0, rail - 0.004, float(m["oz"])), metal)
+			_part(Vector3(0.006, 0.03, 0.05), Vector3(-0.027, rail - 0.02, float(m["oz"])), metal)
+		var key := "att_" + optic
+		if g.has(key):
+			var mi := _model_mesh(key, gmap, gun)
+			mi.position = Vector3(0, rail, float(m["oz"]))
+			# See-through glass and a bright reticle that floats on it.
+			var lens := StandardMaterial3D.new()
+			lens.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			lens.albedo_color = Color(0.55, 0.75, 1.0, 0.12)
+			lens.roughness = 0.05
+			lens.metallic_specular = 0.9
+			for i in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(i)
+				if sm and sm.resource_name == "Lens":
+					mi.set_surface_override_material(i, lens)
+			var dot := MeshInstance3D.new()
+			var dm := SphereMesh.new()
+			dm.radius = 0.0011
+			dm.height = 0.0022
+			dot.mesh = dm
+			dot.material_override = Mat.glow(Color(1.0, 0.15, 0.08), 6.0, false)
+			dot.position = Vector3(0, 0.026 if optic == "reddot" else 0.03, -0.012)
+			dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_layer(dot)
+			mi.add_child(dot)
+		sight_height = rail + (0.026 if optic == "reddot" else 0.03)
+	# Suppressor.
+	var mz: Array = m["mz"]
+	if at.get("muzzle", "none") == "silencer" and g.has("att_silencer"):
+		var can := _model_mesh("att_silencer", gmap, gun)
+		var sc: float = float(m.get("can", 1.0))
+		can.transform = Transform3D(Basis().scaled(Vector3(sc, sc, 1.0 + (sc - 1.0) * 0.5)), Vector3(0, float(mz[0]), float(mz[1]) + 0.005))
+		out["length"] = -float(mz[1]) + 0.17 * (1.0 + (sc - 1.0) * 0.5)
+		_silenced = true
+	# Extended magazine: the same mag, longer (or an extension on a tube).
+	if at.get("mag", "standard") == "extended":
+		if parts.has("mag") and parts["mag"] is Node3D:
+			var mg: Node3D = parts["mag"]
+			var k: float = float(m.get("mag", 1.35))
+			mg.scale = Vector3(1.0, k, 1.0) if id != "lmg" else Vector3(k, k, k)
+			_rest["mag"] = mg.transform
+		elif m.get("tube", false):
+			_cyl(0.017, 0.08, Vector3(0, -0.012, -0.59), metal)
+	# Underbarrel grenade launcher: hides the vertical foregrip; the support
+	# hand moves onto the launcher tube.
+	if at.get("under", "none") == "launcher" and m.has("ul") and g.has("att_launcher"):
+		var ul: Array = m["ul"]
+		var gl := _model_mesh("att_launcher", gmap, gun)
+		gl.position = Vector3(0, float(ul[0]), float(ul[1]))
+		if not gmap.has("Olive"): # factory finish: an olive drab tube
+			for i in gl.mesh.get_surface_count():
+				var sm := gl.mesh.surface_get_material(i)
+				if sm and sm.resource_name == "Olive":
+					gl.set_surface_override_material(i, Mat.surface("rusty_metal_02", 0.8, Color(0.3, 0.33, 0.22), 0.6, 0.5))
+		if parts.has("foregrip"):
+			(parts["foregrip"] as Node3D).visible = false
+		out["fore"] = Vector3(0, float(ul[0]) - 0.065, float(ul[1]) - 0.1)
+	return out
+
+
+var _silenced := false
 
 
 ## Replace the box placeholder gun with the modelled one (and its moving parts).

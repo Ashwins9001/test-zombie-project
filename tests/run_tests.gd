@@ -174,7 +174,7 @@ func test_weapon_models_exist() -> void:
 		names[String(n.name)] = true
 		stack.append_array(n.get_children())
 	inst.free()
-	for id in ["sawcarbine", "dmr", "lmg", "machine_pistol", "cleaver", "sledge", "machete", "pistol", "rifle", "smg", "shotgun", "sniper"]:
+	for id in ["sawcarbine", "ak47", "dmr", "lmg", "machine_pistol", "cleaver", "sledge", "machete", "pistol", "rifle", "smg", "shotgun", "sniper"]:
 		check(names.has(id), "weapons.glb has %s" % id)
 	for part in ["sawcarbine__mag", "dmr__mag", "lmg__mag", "machine_pistol__slide", "machine_pistol__mag"]:
 		check(names.has(part), "weapons.glb has %s" % part)

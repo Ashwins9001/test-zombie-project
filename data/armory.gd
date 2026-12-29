@@ -6,6 +6,7 @@ extends RefCounted
 ##   {"set": "vanguard", "paint": 3, "trim": 1, "visor": 0}
 
 const Mat = preload("res://scripts/fx/materials.gd")
+const Catalog = preload("res://data/catalog.gd")
 
 # suit: the body suit itself takes the paint (skin-tight sets).
 # helmet: covers the head (hair hidden).
@@ -200,9 +201,43 @@ static func sanitize(l) -> Dictionary:
 				if v > 0:
 					guns[String(k)] = v
 		d["guns"] = guns
+		var at := {}
+		var a = l.get("attach", {})
+		if a is Dictionary:
+			for k in a:
+				var gid := String(k)
+				if not Catalog.GUN_ATTACH.has(gid) or not (a[k] is Dictionary):
+					continue
+				var fits: Dictionary = Catalog.GUN_ATTACH[gid]
+				var one := {}
+				for slot in fits:
+					var v := String(a[k].get(slot, ""))
+					if v in (fits[slot] as Array):
+						one[slot] = v
+				if not one.is_empty():
+					at[gid] = one
+		d["attach"] = at
 	else:
 		d["guns"] = {}
+		d["attach"] = {}
 	return d
+
+
+## The Gunsmith attachments fitted to a gun: {slot: choice} for every slot
+## the gun has (defaults filled in).
+static func attachments(l, weapon_id: String) -> Dictionary:
+	var id := weapon_id.trim_prefix("akimbo_")
+	if not Catalog.GUN_ATTACH.has(id):
+		return {}
+	var fits: Dictionary = Catalog.GUN_ATTACH[id]
+	var have: Dictionary = {}
+	if l is Dictionary and l.get("attach", {}) is Dictionary:
+		have = l.get("attach", {}).get(id, {})
+	var out := {}
+	for slot in fits:
+		var v := String(have.get(slot, ""))
+		out[slot] = v if v in (fits[slot] as Array) else String((fits[slot] as Array)[0])
+	return out
 
 
 static var _gun_cache := {}

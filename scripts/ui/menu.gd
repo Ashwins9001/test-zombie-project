@@ -69,6 +69,26 @@ func _ready() -> void:
 	add_child(Sfx.make_loop_player("drone", -20.0))
 	add_child(Sfx.make_loop_player("score_piano_loop", -6.0))
 	_handle_command_line.call_deferred()
+	if Game.cmd.has("gs_shot"): # dev: --gs_shot=C:/dir saves Gunsmith shots of attachment builds (nothing is saved)
+		var gdir := String(Game.cmd["gs_shot"])
+		await get_tree().create_timer(2.0).timeout
+		_go_setup(false)
+		_open_gunsmith()
+		var builds := [["ak47", {}], ["ak47", {"optic": "reddot", "muzzle": "silencer", "mag": "extended", "under": "launcher"}],
+			["rifle", {}], ["rifle", {"optic": "holo", "muzzle": "silencer", "under": "launcher"}], ["rifle", {"optic": "iron"}],
+			["sniper", {}], ["sniper", {"muzzle": "silencer", "mag": "extended"}], ["smg", {"optic": "iron", "mag": "extended"}],
+			["lmg", {"optic": "reddot"}], ["dmr", {"optic": "iron", "under": "launcher"}], ["shotgun", {"optic": "holo", "mag": "extended", "muzzle": "silencer"}],
+			["pistol", {"optic": "reddot", "muzzle": "silencer"}]]
+		for i in builds.size():
+			var b: Array = builds[i]
+			_gs_index = _gs_weapons.find(b[0])
+			_loadout["attach"] = {b[0]: b[1]}
+			_gs_yaw = 1.57
+			_gs_refresh()
+			await get_tree().create_timer(0.8).timeout
+			get_viewport().get_texture().get_image().save_png(gdir + "/gs_%02d_%s.png" % [i, b[0]])
+		get_tree().quit()
+		return
 	if Game.cmd.has("menu_shot"): # dev: --menu_shot=C:/dir saves title.png and setup.png, then quits
 		var dir := String(Game.cmd["menu_shot"])
 		await get_tree().create_timer(4.0).timeout
@@ -1896,6 +1916,7 @@ var _gs_index := 0
 var _gs_name: Label
 var _gs_camo_label: Label
 var _gs_camo_buttons: Array = []
+var _gs_attach_rows := {} # slot -> [row HBox, value Label]
 
 
 func _build_gunsmith() -> void:
@@ -1990,13 +2011,30 @@ func _build_gunsmith() -> void:
 	h.add_child(_gs_name)
 	h.add_child(UI.button(">", func(): _gs_pick(1), 46))
 	col.add_child(h)
+	col.add_child(UI.label("// ATTACHMENTS", 13, Color(CYAN, 0.8)))
+	for sl in Catalog.ATTACH_SLOTS:
+		var slot_id: String = sl[0]
+		var row := HBoxContainer.new()
+		var cap := UI.label(String(sl[1]), 15, Color(0.7, 0.78, 0.88))
+		cap.custom_minimum_size = Vector2(130, 34)
+		cap.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(cap)
+		row.add_child(UI.button("<", func(): _gs_cycle_attach(slot_id, -1), 40))
+		var val := UI.label("", 17, BONE)
+		val.custom_minimum_size = Vector2(200, 34)
+		val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		val.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(val)
+		row.add_child(UI.button(">", func(): _gs_cycle_attach(slot_id, 1), 40))
+		col.add_child(row)
+		_gs_attach_rows[slot_id] = [row, val]
 	col.add_child(UI.label("// CAMO", 13, Color(CYAN, 0.8)))
 	var grid := GridContainer.new()
 	grid.columns = 3
 	grid.add_theme_constant_override("h_separation", 5)
 	grid.add_theme_constant_override("v_separation", 5)
 	var scroll := ScrollContainer.new() # 40+ camos: scroll through them
-	scroll.custom_minimum_size = Vector2(420, 330)
+	scroll.custom_minimum_size = Vector2(420, 200)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.add_child(grid)
 	col.add_child(scroll)
@@ -2020,7 +2058,7 @@ func _build_gunsmith() -> void:
 		setup_screen.visible = true
 		_rebuild_hero(), 160))
 	col.add_child(btns)
-	col.add_child(UI.label("Drag the gun to turn it. Each gun keeps its own camo.", 13, Color(0.5, 0.55, 0.65)))
+	col.add_child(UI.label("Drag the gun to turn it. Each gun keeps its own camo and attachments.\nSuppressed shots don't draw the infected. N fires the grenade launcher.", 13, Color(0.5, 0.55, 0.65)))
 
 
 func _open_gunsmith() -> void:
@@ -2040,6 +2078,23 @@ func _gs_set_camo(i: int) -> void:
 	_gs_save()
 
 
+## Step a Gunsmith attachment slot of the shown gun through what fits it.
+func _gs_cycle_attach(slot_id: String, dir: int) -> void:
+	var id: String = _gs_weapons[_gs_index]
+	var fits: Dictionary = Catalog.GUN_ATTACH.get(id, {})
+	if not fits.has(slot_id):
+		return
+	var opts: Array = fits[slot_id]
+	var cur: Dictionary = Armory.attachments(_loadout, id)
+	var i := opts.find(cur.get(slot_id, opts[0]))
+	cur[slot_id] = opts[posmod(i + dir, opts.size())]
+	if not _loadout.has("attach") or not (_loadout["attach"] is Dictionary):
+		_loadout["attach"] = {}
+	_loadout["attach"][id] = cur
+	Sfx.play_ui("mag_in", -6.0)
+	_gs_save()
+
+
 func _gs_save() -> void:
 	_loadout = Armory.sanitize(_loadout)
 	Game.settings["armor"] = _loadout.duplicate(true)
@@ -2055,6 +2110,13 @@ func _gs_refresh() -> void:
 	for i in _gs_camo_buttons.size():
 		_gs_camo_buttons[i].button_pressed = i == cur
 	_gs_camo_label.text = "Equipped: %s" % Armory.GUN_CAMOS[cur][0]
+	var fits: Dictionary = Catalog.GUN_ATTACH.get(id, {})
+	var at: Dictionary = Armory.attachments(_loadout, id)
+	for slot_id in _gs_attach_rows:
+		var r: Array = _gs_attach_rows[slot_id]
+		var has_slot: bool = fits.has(slot_id) and (fits[slot_id] as Array).size() > 1
+		(r[0] as Control).modulate.a = 1.0 if has_slot else 0.35
+		(r[1] as Label).text = String(Catalog.ATTACH_NAMES.get(at.get(slot_id, ""), "-")) if fits.has(slot_id) else "-"
 	if _gs_gun:
 		_gs_gun.queue_free()
 	var gun := ViewModel.new()
@@ -2062,6 +2124,8 @@ func _gs_refresh() -> void:
 	gun.gun_loadout = _loadout
 	gun.set_weapon(id)
 	_gs_pivot.add_child(gun)
-	gun.position = Vector3(0, -0.05, 0.25)
-	gun.scale = Vector3.ONE * 1.7
+	var long_gun := {"sniper": 1.05, "lmg": 1.2, "dmr": 1.2, "rifle": 1.3, "ak47": 1.3, "shotgun": 1.3, "auto_shotgun": 1.3, "sawcarbine": 1.3, "rocket": 1.2}
+	var k: float = float(long_gun.get(id, 1.7))
+	gun.position = Vector3(0, -0.05, 0.25 * k / 1.7)
+	gun.scale = Vector3.ONE * k
 	_gs_gun = gun

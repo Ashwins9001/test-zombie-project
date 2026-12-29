@@ -79,7 +79,7 @@ static func map(index: int) -> Dictionary:
 
 
 ## Guns allowed in class builds (hitscan only: no launchers, flamers or wonder weapons).
-const PRIMARIES := ["rifle", "smg", "shotgun", "auto_shotgun", "sniper", "akimbo_smg"]
+const PRIMARIES := ["rifle", "ak47", "smg", "shotgun", "auto_shotgun", "sniper", "akimbo_smg"]
 const SECONDARIES := ["pistol", "revolver", "akimbo_revolver"]
 const LETHALS := ["frag", "none"]
 
