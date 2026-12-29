@@ -535,7 +535,7 @@ func _update_truck() -> void:
 			status = "  -  ARRIVED"
 		Truck.State.DESTROYED:
 			status = "  -  DESTROYED"
-	truck_label.text = "ROOK'S TRUCK" + status
+	truck_label.text = ("ROOK'S WAR RIG" if level.chapter.get("truck", {}).get("chase", false) else "ROOK'S TRUCK") + status
 
 
 func _update_boss() -> void:

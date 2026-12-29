@@ -35,7 +35,7 @@ var settings := {"mouse_sensitivity": 1.0, "volume": 0.8, "fullscreen": false, "
 	"fov": 95.0, "vsync": true, "render_scale": 1.0, "preset": 2,
 	"shadows": true, "volumetric_fog": true, "reflections": true, "ssao": true, "bloom": true,
 	"film_fx": true, "msaa": false, "aniso": true, "brightness": 1.0, "ssil": true,
-	"ink": true, "lofi": true, "smog": true, "armor": {"set": "ranger", "paint": 0, "trim": 0, "visor": 1}}
+	"ink": true, "lofi": true, "smog": true, "difficulty": 1, "binds": {}, "armor": {"set": "ranger", "paint": 0, "trim": 0, "visor": 1}}
 
 ## Graphics presets: [shadows, volumetric_fog, reflections, ssao, bloom, film_fx, msaa, aniso, render_scale]
 const PRESETS := [
@@ -58,6 +58,7 @@ func _ready() -> void:
 	_parse_args()
 	_setup_input()
 	load_settings()
+	apply_binds()
 	reset_loadout()
 	# Godot asks Windows for the high-performance (NVIDIA/AMD) GPU automatically
 	# on laptops with two GPUs. This line shows which one actually got picked.
@@ -84,6 +85,23 @@ func current_chapter() -> Dictionary:
 	return Campaign.CHAPTERS[clampi(chapter_index, 0, Campaign.CHAPTERS.size() - 1)]
 
 
+## Difficulty: chosen on the host's menu and sent to everyone when the
+## campaign starts, so every peer plays by the same numbers.
+const DIFFICULTIES := ["RECRUIT", "VETERAN", "NIGHTMARE", "DARK MATTER"]
+const DIFFICULTY_DESC := ["Enemies are weaker and hit softer. Hordes are smaller.", "The intended experience.",
+	"Tougher, harder-hitting infected and bigger hordes.", "Everything wants you dead. Half as much health regenerates."]
+const DIFFICULTY_TABLE := {
+	"enemy_hp": [0.7, 1.0, 1.45, 2.0],
+	"player_damage": [0.55, 1.0, 1.5, 2.2],
+	"horde": [0.7, 1.0, 1.3, 1.7],
+	"regen": [1.3, 1.0, 0.8, 0.5],
+}
+var difficulty := 1
+
+func difficulty_value(key: String) -> float:
+	return float(DIFFICULTY_TABLE[key][clampi(difficulty, 0, 3)])
+
+
 func is_last_chapter() -> bool:
 	return chapter_index >= Campaign.CHAPTERS.size() - 1
 
@@ -93,11 +111,12 @@ func is_last_chapter() -> bool:
 func start_campaign(from_chapter: int = 0) -> void:
 	if not multiplayer.is_server():
 		return
-	_begin_campaign.rpc(from_chapter)
+	_begin_campaign.rpc(from_chapter, int(settings.get("difficulty", 1)))
 
 
 @rpc("authority", "call_local", "reliable")
-func _begin_campaign(from_chapter: int) -> void:
+func _begin_campaign(from_chapter: int, diff: int = 1) -> void:
+	difficulty = diff
 	reset_loadout()
 	in_campaign = true
 	showing_ending = false
@@ -327,6 +346,78 @@ func _setup_input() -> void:
 	_mouse("shoot", MOUSE_BUTTON_LEFT)
 	_mouse("aim", MOUSE_BUTTON_RIGHT)
 	_mouse("shove", MOUSE_BUTTON_MIDDLE)
+
+
+## Rebindable actions, in the order the Controls screen lists them.
+const REBINDABLE := [["move_forward", "Move forward"], ["move_back", "Move back"], ["move_left", "Move left"], ["move_right", "Move right"],
+	["jump", "Jump"], ["sprint", "Sprint"], ["crouch", "Crouch / slide"], ["shoot", "Shoot"], ["aim", "Aim down sights"],
+	["reload", "Reload"], ["interact", "Use / revive"], ["melee", "Melee"], ["shove", "Shove"], ["weapon_primary", "Primary weapon"],
+	["weapon_secondary", "Sidearm"], ["weapon_special", "Special weapon"], ["use_medkit", "Trauma kit"], ["use_pills", "Combat stim"],
+	["throw_grenade", "Frag grenade"], ["throw_molotov", "Firebomb"], ["barricade", "Build barricade"], ["infrared", "Infrared sight"],
+	["flashlight", "Flashlight"], ["camera_toggle", "First / third person"], ["inspect", "Inspect weapon"]]
+
+## Saved binds are {action: "k:<physical keycode>" or "m:<mouse button>"}.
+func apply_binds() -> void:
+	var binds: Dictionary = settings.get("binds", {}) if settings.get("binds", {}) is Dictionary else {}
+	for action in binds.keys():
+		if not InputMap.has_action(action):
+			continue
+		var ev := decode_bind(String(binds[action]))
+		if ev == null:
+			continue
+		InputMap.action_erase_events(action)
+		InputMap.action_add_event(action, ev)
+
+
+func decode_bind(code: String) -> InputEvent:
+	if code.begins_with("k:"):
+		var k := InputEventKey.new()
+		k.physical_keycode = int(code.substr(2)) as Key
+		return k
+	if code.begins_with("m:"):
+		var m := InputEventMouseButton.new()
+		m.button_index = int(code.substr(2)) as MouseButton
+		return m
+	return null
+
+
+func encode_bind(ev: InputEvent) -> String:
+	if ev is InputEventKey:
+		var kc: int = ev.physical_keycode if ev.physical_keycode != 0 else ev.keycode
+		return "k:%d" % kc
+	if ev is InputEventMouseButton:
+		return "m:%d" % ev.button_index
+	return ""
+
+
+func bind_label(action: String) -> String:
+	var names: Array = []
+	for ev in InputMap.action_get_events(action):
+		if ev is InputEventKey:
+			var kc: int = ev.physical_keycode if ev.physical_keycode != 0 else ev.keycode
+			names.append(OS.get_keycode_string(kc).to_upper())
+		elif ev is InputEventMouseButton:
+			names.append({1: "LMB", 2: "RMB", 3: "MMB", 4: "WHEEL UP", 5: "WHEEL DOWN", 8: "MOUSE 4", 9: "MOUSE 5"}.get(ev.button_index, "MOUSE %d" % ev.button_index))
+	return " / ".join(names)
+
+
+func set_bind(action: String, ev: InputEvent) -> void:
+	var code := encode_bind(ev)
+	if code == "":
+		return
+	settings["binds"][action] = code
+	InputMap.action_erase_events(action)
+	InputMap.action_add_event(action, decode_bind(code))
+	save_settings()
+
+
+func reset_binds() -> void:
+	settings["binds"] = {}
+	for a in InputMap.get_actions():
+		if not String(a).begins_with("ui_"):
+			InputMap.erase_action(a)
+	_setup_input()
+	save_settings()
 
 
 func _keys(action: String, keys: Array) -> void:

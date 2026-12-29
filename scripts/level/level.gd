@@ -182,6 +182,11 @@ func _ready() -> void:
 	hud = Hud.new()
 	hud.level = self
 	add_child(hud)
+	var minimap := preload("res://scripts/ui/minimap.gd").new()
+	minimap.level = self
+	hud.add_child(minimap)
+	if chapter.get("cracker_outro", false) and not info.get("beacon", {}).is_empty():
+		info["beacon"]["node"].prompt = "Hold E: upload the dig logs and arm the planet cracker"
 	cutscene = Cutscene.new()
 	cutscene.level = self
 	add_child(cutscene)
@@ -197,7 +202,7 @@ func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	Game.graphics_changed.connect(_apply_graphics)
 	_apply_graphics()
-	_play_intro()
+	_intro_when_loaded()
 	if Game.cmd.has("eva_test"): # dev: --eva_test=DIR runs the Kestrel EVA and warp, saving screenshots
 		_dev_eva.call_deferred(String(Game.cmd["eva_test"]))
 	if Game.cmd.has("shot"): # dev flag: --shot=C:/path.png [--shot_delay=S] saves a screenshot, --shot_tp uses third person
@@ -297,13 +302,13 @@ func _build_environment() -> void:
 	# A night sky is nearly black, so most of the fill comes from a cool
 	# blue-grey colour instead: dark and moody, but you can see shapes.
 	# By day the bright sky itself lights the scene.
-	_ambient = AMBIENT if not daylight else 0.9
+	_ambient = (AMBIENT if not daylight else 0.9) * float(chapter.get("ambient_mult", 1.0))
 	env.ambient_light_energy = _ambient
 	env.ambient_light_sky_contribution = 0.25 if not daylight else 0.85
 	env.ambient_light_color = (chapter.get("ambient_color", Color(0.27, 0.3, 0.38)) as Color).lightened(0.3)
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	_exposure = EXPOSURE if not daylight else 0.95
+	_exposure = (EXPOSURE if not daylight else 0.95) * float(chapter.get("exposure_mult", 1.0))
 	env.tonemap_exposure = _exposure
 	env.ssao_enabled = true
 	env.ssao_radius = 1.2
@@ -1004,10 +1009,33 @@ func _on_nav_baked() -> void:
 
 # ---------------------------------------------------------------- cutscenes
 
+## Nothing talks until the level is really there: navigation baked, you've
+## spawned, and a few frames have rendered (no voices over a loading hitch).
+func _intro_when_loaded() -> void:
+	cinematic = true # no events or radio until we're in
+	var waited := 0.0
+	while waited < 30.0 and not (_nav_baked and local_player != null and is_instance_valid(local_player)):
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	for i in 8:
+		await get_tree().process_frame
+	await get_tree().create_timer(0.4).timeout
+	cinematic = false
+	_play_intro()
+
+
 ## The chapter's opening fly-through (once per chapter; restarts skip it).
 func _play_intro() -> void:
 	if chapter.get("pod_intro", false):
 		_play_pod_intro()
+		return
+	if chapter.get("warp_intro", false):
+		var skipw: bool = Game.seen_cutscenes.has(Game.chapter_index) or Game.cmd.has("skipcutscene") or DisplayServer.get_name() == "headless"
+		if skipw:
+			hud.show_intro(chapter)
+		else:
+			Game.seen_cutscenes[Game.chapter_index] = true
+			_warp_intro_sequence()
 		return
 	var seen: bool = Game.seen_cutscenes.has(Game.chapter_index)
 	if seen or Game.cmd.has("skipcutscene") or DisplayServer.get_name() == "headless":
@@ -1102,6 +1130,9 @@ func _play_pod_intro() -> void:
 		get_tree().create_timer(4.0).timeout.connect(_start_tutorial)
 		return
 	Game.seen_cutscenes[Game.chapter_index] = true
+	if not Game.seen_cutscenes.has("prologue"):
+		Game.seen_cutscenes["prologue"] = true
+		await _play_prologue()
 	_pod_sequence(k, spot, dir, side, hatch)
 
 
@@ -1535,6 +1566,15 @@ func _play_outro() -> void:
 	if chapter.get("warp", false):
 		_play_warp()
 		return
+	if chapter.get("cracker_outro", false):
+		var headless_c := DisplayServer.get_name() == "headless" and not Game.cmd.has("forcecutscene")
+		if headless_c or Game.cmd.has("skipcutscene"):
+			print("[Level] chapter outro (planet cracker, skipped)")
+			if multiplayer.is_server():
+				_complete()
+		else:
+			_play_cracker()
+		return
 	var lines: Array = chapter.get("outro", [])
 	var headless := DisplayServer.get_name() == "headless" and not Game.cmd.has("forcecutscene") # --forcecutscene: run it headless too (tests)
 	var skip: bool = lines.is_empty() or Game.cmd.has("skipcutscene") or headless
@@ -1620,12 +1660,68 @@ func _try_spawn_players(force: bool = false) -> void:
 		player_spawner.spawn({"peer": id, "name": Net.player_name(id), "look": int(Net.players[id]["index"]), "armor": Net.players[id].get("armor", {}),
 			"pos": pos, "yaw": yaw})
 	_place_screamers()
+	_populate_office()
 	if heli and Game.cmd.has("heliplay") and multiplayer.is_server():
 		get_tree().create_timer(0.5).timeout.connect(func(): heli.request_pilot(ids[0]))
 	if Game.cmd.has("autodoor") or start_at >= 0.0 or Game.cmd.has("heliplay"): # dev/test flag: open the shelter door automatically
 		get_tree().create_timer(2.0).timeout.connect(func(): request_interact("Door"))
 	if Game.cmd.has("testhorde"): # dev/test flag: send a horde right away
 		get_tree().create_timer(6.0).timeout.connect(func(): director.start_horde(15))
+	if Game.cmd.has("endtest"): # dev/test flag: into the end zone, light the beacon, fight the final stand
+		get_tree().create_timer(5.0).timeout.connect(func():
+			var ez: AABB = info["end_zone"]
+			for p in get_players():
+				p.global_position = ez.get_center() + Vector3(0, -ez.size.y * 0.5 + 1.2, 0)
+			get_tree().create_timer(1.0).timeout.connect(func(): request_interact("Beacon")))
+	if Game.cmd.has("wondertest") and info.has("wonder_case"): # dev/test flag: stand at the wonder case, report the prompt, open it
+		get_tree().create_timer(4.0).timeout.connect(func():
+			var wc: Vector3 = info["wonder_case"]
+			var fwd := Builder.dir_at(path, Builder.progress_of(path, wc))
+			local_player.global_position = wc - fwd * 2.0
+			local_player.rotation.y = atan2(fwd.x, fwd.z) + PI
+			local_player.head.rotation.x = -0.5
+			get_tree().create_timer(1.5).timeout.connect(func():
+				var t = local_player.interact_target
+				print("[Test] wonder case target: ", t.name if t and is_instance_valid(t) else "none")
+				request_interact("WonderCase")))
+	if Game.cmd.has("wonderfire"): # dev/test flag: --wonderfire=blackhole|control|freeze fires it at the nearest infected and reports
+		get_tree().create_timer(8.0).timeout.connect(func():
+			var d0 := Builder.progress_of(path, local_player.global_position)
+			for i in 10:
+				var sp := Builder.point_at(path, d0 + 10.0 + (i % 3) * 2.0) + Vector3(randf_range(-3, 3), 0.3, randf_range(-3, 3))
+				spawn_zombie("husk", sp, false))
+		get_tree().create_timer(11.0).timeout.connect(func():
+			var kind := String(Game.cmd["wonderfire"])
+			var nz = nearest_zombie(local_player.global_position)
+			if nz == null:
+				print("[Test] no infected to shoot")
+				return
+			var from: Vector3 = local_player.camera.global_position
+			var before := 0
+			for z in get_tree().get_nodes_in_group("zombies"):
+				if not z.is_dead():
+					before += 1
+			print("[Test] firing %s at %.1f m, %d infected alive" % [kind, from.distance_to(nz.global_position), before])
+			request_wonder(kind, from, (nz.global_position + Vector3.UP - from).normalized())
+			for t in [1.0, 4.0, 9.0]:
+				get_tree().create_timer(t).timeout.connect(func():
+					var c := {0: 0, 1: 0, 2: 0, 3: 0, 4: 0}
+					var alive := 0
+					for z in get_tree().get_nodes_in_group("zombies"):
+						if not z.is_dead():
+							alive += 1
+							c[z.status] = c.get(z.status, 0) + 1
+					print("[Test] +%.0fs: %d alive  frozen %d  charmed %d  pulled %d  brawling %d" % [t, alive, c[1], c[2], c[3], c[4]])))
+	if Game.cmd.has("tp"): # dev/test flag: --tp=x,y,z,yaw_degrees,pitch_degrees puts player 1 there (for screenshots)
+		get_tree().create_timer(4.0).timeout.connect(func():
+			var v := String(Game.cmd["tp"]).split(",")
+			if local_player and v.size() >= 3:
+				local_player.global_position = Vector3(float(v[0]), float(v[1]), float(v[2]))
+				if v.size() >= 4:
+					local_player.rotation.y = deg_to_rad(float(v[3]))
+				if v.size() >= 5:
+					local_player.head.rotation.x = deg_to_rad(float(v[4]))
+				local_player.velocity = Vector3.ZERO)
 	if Game.cmd.has("autoshelter"): # dev/test flag: jump everyone into the shelter and light the beacon (tests the outro)
 		get_tree().create_timer(5.0).timeout.connect(func():
 			var ez: AABB = info["end_zone"]
@@ -1655,6 +1751,19 @@ func spawn_zombie(type: String, pos: Vector3, aggro: bool, extra: Dictionary = {
 	var data := {"type": type, "pos": pos, "aggro": aggro, "seed": randi(), "id": _zombie_id}
 	data.merge(extra)
 	zombie_spawner.spawn(data)
+
+
+## Host: the Halvorsen office is already occupied - infected standing among
+## the cubicles on every floor, waiting for you to come up the stairs.
+func _populate_office() -> void:
+	if not multiplayer.is_server() or not chapter.get("office_floors", false):
+		return
+	var pts: Array = info.get("office_spawns", [])
+	pts.shuffle()
+	var n := int(round(10 * Game.difficulty_value("horde")))
+	for i in mini(n, pts.size()):
+		var t: String = "husk" if randf() < 0.75 else ["runner", "leaper", "berserker"].pick_random()
+		spawn_zombie(t, pts[i], false, {"yaw": randf() * TAU})
 
 
 ## Host: hide a few dormant Screamers at dark spots along the route.
@@ -1883,6 +1992,8 @@ func _tick_events(delta: float) -> void:
 					_start_holdout(i)
 				"swarm":
 					_start_swarm(e, front)
+				"avalanche":
+					_avalanche.rpc(front)
 	if finale_state == 2:
 		finale_left -= delta
 		if finale_left <= 0.0:
@@ -1917,6 +2028,116 @@ func _tick_end_conditions(delta: float) -> void:
 	# Finale: everyone alive on the end of the pier once the ferry is ready.
 	if finale_state == 3 and _all_alive_in_end_zone():
 		_play_ending.rpc()
+
+
+## Host: the beacon is lit, and every infected in the area heard it. One
+## last horde comes, nothing new spawns after it, and every one still
+## standing anywhere on the map comes for you. The chapter ends only when
+## the last of them is dead.
+var _final_stand := false
+
+func _start_final_stand() -> void:
+	_final_stand = true
+	if Game.cmd.has("autoshelter"): # tests: skip straight to the outro
+		get_tree().create_timer(2.0).timeout.connect(func(): _play_outro.rpc())
+		return
+	director.paused = true
+	director.final_stand = true
+	var count := int(round((10 + 3 * alive_player_count()) * Game.difficulty_value("horde")))
+	# They come in where you came in: through the front door and up the stairs.
+	for i in count:
+		get_tree().create_timer(0.35 * i).timeout.connect(func():
+			if not _finished:
+				spawn_zombie("husk" if randf() < 0.8 else director._pick_special(), _final_stand_spawn(), true))
+	_set_objective_all.rpc("Kill every last one - the beacon drew them in")
+	await get_tree().create_timer(5.0).timeout
+	var last := -1
+	var stuck := 0.0
+	while not _finished:
+		var left := 0
+		var players := get_players()
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if z.is_dead():
+				continue
+			left += 1
+			if z.target == null and not players.is_empty(): # everyone comes for you
+				var best = null
+				var bd := INF
+				for p in players:
+					if p.dead:
+						continue
+					var d: float = p.global_position.distance_to(z.global_position)
+					if d < bd:
+						bd = d
+						best = p
+				if best:
+					z.aggro(best)
+		left += director._horde_queue
+		_pull_stragglers()
+		stuck = stuck + 0.5 if left == last else 0.0
+		if stuck > 60.0 and left <= 3: # a straggler wedged somewhere unreachable: the Bloom takes it
+			for z in get_tree().get_nodes_in_group("zombies"):
+				if not z.is_dead():
+					z.server_damage(99999.0, 0)
+			stuck = 0.0
+		if left != last:
+			last = left
+			_set_objective_all.rpc("Kill every last one: %d infected left" % left if left > 0 else "Area clear")
+		if left == 0:
+			break
+		await get_tree().create_timer(0.5).timeout
+	if _finished:
+		return
+	_radio.rpc("COMMAND", "That's the last of them. Area clear - well done.")
+	await get_tree().create_timer(3.0).timeout
+	_play_outro.rpc()
+
+
+## Where the beacon's horde comes in: the office entrance in Chapter 1,
+## otherwise a hidden spot 15-45 m from the team.
+func _final_stand_spawn() -> Vector3:
+	if info.has("office_entry"):
+		return (info["office_entry"] as Vector3) + Vector3(randf_range(-4.0, 4.0), 0, randf_range(0.0, 6.0))
+	var p = spawn_point_for_director(15.0, 45.0)
+	return p if p != null else (info["end_zone"] as AABB).get_center()
+
+
+## Final stand: anything still far away (stuck on a roof, dormant in an
+## alley, lost on the navmesh) is moved in close, so every infected left is
+## one you can actually reach and kill.
+var _pull_t := 0.0
+
+func _pull_stragglers() -> void:
+	_pull_t -= 0.5
+	if _pull_t > 0.0:
+		return
+	_pull_t = 4.0
+	var players := get_players()
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z.is_dead() or z.is_boss:
+			continue
+		var near := INF
+		for p in players:
+			if not p.dead:
+				near = minf(near, p.global_position.distance_to(z.global_position))
+		if near > 40.0:
+			z.global_position = _final_stand_spawn()
+			z.net_position = z.global_position
+			z.velocity = Vector3.ZERO
+
+
+## The nearest living infected (for the final-stand waypoint).
+func nearest_zombie(from: Vector3):
+	var best = null
+	var bd := INF
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z.is_dead():
+			continue
+		var d: float = z.global_position.distance_to(from)
+		if d < bd:
+			bd = d
+			best = z
+	return best
 
 
 func _all_alive_in_end_zone() -> bool:
@@ -2366,6 +2587,15 @@ func waypoint() -> Dictionary:
 		return {}
 	var green := Color(0.35, 1.0, 0.5)
 	var amber := Color(1.0, 0.75, 0.3)
+	if objective.begins_with("Kill every last one"):
+		var nz = nearest_zombie(me.global_position)
+		if nz:
+			return {"pos": nz.global_position + Vector3.UP * 2.2, "label": "NEAREST INFECTED", "color": Color(1.0, 0.3, 0.25)}
+	if info.has("summit") and not me.ice_climbing:
+		var sxf: Transform3D = info["summit"]["xf"]
+		var lp: Vector3 = sxf.affine_inverse() * me.global_position
+		if lp.y < float(info["summit"]["h"]) - 2.0 and lp.z > -1.0 and lp.z < 60.0:
+			return {"pos": sxf * Vector3(0, 1.8, 1.0), "label": "CLIMB THE ICE FACE  (E)", "color": Color(0.5, 0.85, 1.0)}
 	if heli:
 		match heli.state:
 			HeliScript.State.PARKED:
@@ -2389,8 +2619,30 @@ func waypoint() -> Dictionary:
 	if not b.is_empty() and b["node"].enabled:
 		var bp: Vector3 = b["node"].global_position
 		if heli or me.global_position.distance_to(bp) < 45.0:
-			return {"pos": bp, "label": ("CAVE CACHE" if chapter.get("style") == "mountain" else ("ROOF BEACON" if chapter.get("office_tower", false) else "SHELTER")), "color": Color(1.0, 0.35, 0.25)}
-	return {}
+			return {"pos": bp, "label": ("CAVE CACHE" if chapter.get("style") == "mountain" else ("UPLINK MAST" if chapter.get("cracker_outro", false) else ("TOP FLOOR BEACON" if chapter.get("office_floors", false) else "SHELTER"))), "color": Color(1.0, 0.35, 0.25)}
+	# Always something to follow: the start door, the rig, the ice seal, then the route ahead.
+	var dn = info["interactables"].get("Door")
+	if not door_open and dn != null and is_instance_valid(dn) and dn.enabled and not chapter.get("pod_intro", false):
+		return {"pos": dn.global_position + Vector3.UP * 0.6, "label": "LOWER THE RAMP" if chapter.get("warp_intro", false) else "OPEN THE DOOR", "color": green}
+	if truck and truck.state != TruckScript.State.ARRIVED and truck.state != TruckScript.State.DESTROYED and not truck.is_aboard(me) and truck.driver_peer != me.peer_id:
+		return {"pos": truck.global_position + Vector3.UP * 3.0, "label": "GET ON THE WAR RIG" if chapter.get("truck", {}).get("chase", false) else "GET ON THE TRUCK", "color": green}
+	var wc = info["interactables"].get("WonderCase")
+	if wc != null and is_instance_valid(wc) and wc.enabled and wc.visible and me.global_position.distance_to(wc.global_position) < 70.0:
+		return {"pos": wc.global_position + Vector3.UP * 1.2, "label": "WONDER CASE", "color": Color(0.75, 0.4, 1.0)}
+	var seal = info["interactables"].get("IceSealUse")
+	if seal != null and is_instance_valid(seal) and seal.enabled and me.global_position.distance_to(seal.global_position) < 40.0:
+		return {"pos": seal.global_position + Vector3.UP, "label": "BREAK THE ICE SEAL", "color": Color(0.5, 0.85, 1.0)}
+	var L: float = info["length"]
+	var d := Builder.progress_of(path, me.global_position)
+	if d > L - 6.0:
+		return {}
+	var ahead := Builder.point_at(path, minf(d + 30.0, L))
+	return {"pos": ahead + Vector3.UP * 1.6, "label": "%s   %d M" % [_short_objective(), int(L - d)], "color": amber}
+
+
+func _short_objective() -> String:
+	var t := String(chapter.get("objective", "GO")).to_upper()
+	return t if t.length() < 34 else t.substr(0, 31) + "..."
 
 
 ## In the air: the rescue roof being worked on, or Mercy General's pad.
@@ -2721,7 +2973,10 @@ func on_truck_state(old: int, new: int) -> void:
 			if old == TruckScript.State.BLOCKED or old == TruckScript.State.PARKED:
 				_set_objective_all.rpc(chapter["objective"])
 		TruckScript.State.ARRIVED:
-			_radio.rpc("ROOK", "End of the line! Get into that shelter and light the beacon. I'll meet you at the pier!")
+			if truck and truck.driver_peer != 0:
+				truck.driver_peer = 0
+				_driver_changed.rpc(0)
+			_radio.rpc("ROOK", "End of the line! Get into that shelter and light the beacon. I'll meet you at the pier!" if not chapter.get("truck", {}).get("chase", false) else "Survey station! Everybody out - get to the lifter pad and light the beacon!")
 			_set_objective_all.rpc("Get into the shelter and light the beacon")
 		TruckScript.State.DESTROYED:
 			_truck_lost = true
@@ -2834,6 +3089,26 @@ func request_interact(node_name: String) -> void:
 		"pickup":
 			_interact_done.rpc(node_name)
 			_grant_item.rpc_id(sender, it.data["item"])
+		"powerup":
+			_interact_done.rpc(node_name)
+			_grant_perk.rpc_id(sender, it.data["perk"])
+		"wonder_case":
+			_interact_done.rpc(node_name)
+			_open_wonder_case.rpc_id(sender)
+		"ice_seal":
+			_interact_done.rpc(node_name)
+			_break_ice.rpc()
+			director.start_horde(8 + 2 * alive_player_count())
+		"truck_wheel":
+			if truck == null:
+				return
+			if truck.driver_peer == 0:
+				truck.driver_peer = sender
+			elif truck.driver_peer == sender:
+				truck.driver_peer = 0
+			else:
+				return
+			_driver_changed.rpc(truck.driver_peer)
 		"special":
 			_interact_done.rpc(node_name)
 			_grant_special.rpc_id(sender, it.data["weapon"])
@@ -2843,9 +3118,9 @@ func request_interact(node_name: String) -> void:
 				director.start()
 				get_tree().create_timer(1.5).timeout.connect(_bake_navigation)
 		"beacon":
-			if _all_alive_in_end_zone():
+			if _all_alive_in_end_zone() and not _final_stand:
 				_beacon_lit.rpc()
-				get_tree().create_timer(2.0).timeout.connect(func(): _play_outro.rpc())
+				_start_final_stand()
 			else:
 				_tell.rpc_id(sender, "Everyone still alive has to be inside first.")
 		"eva_harness":
@@ -2922,6 +3197,229 @@ func _grant_item(item: String) -> void:
 
 
 @rpc("authority", "call_local", "reliable")
+func _driver_changed(peer: int) -> void:
+	if truck == null:
+		return
+	truck.driver_peer = peer
+	var wheel = info["interactables"].get("TruckWheel")
+	var me := multiplayer.get_unique_id()
+	if wheel:
+		wheel.prompt = "Hand the wheel back to Rook" if peer == me else "Take the wheel from Rook"
+		wheel.enabled = peer == 0 or peer == me
+	if local_player and is_instance_valid(local_player):
+		local_player.set_driving(peer == me)
+	if peer == 0:
+		hud.show_line("ROOK", "My rig again. Get in the back and shoot!")
+	elif peer == me:
+		hud.show_line("ROOK", "She's all yours. W to floor it, S to brake, A and D to weave. Don't scratch her.")
+	else:
+		hud.show_line("ROOK", "%s's driving. Lord help us." % Net.players.get(peer, {}).get("name", "Someone") if Net.players.get(peer) is Dictionary else "Someone else is driving.")
+
+
+@rpc("authority", "call_local", "reliable")
+func _grant_perk(kind: String) -> void:
+	if local_player and is_instance_valid(local_player):
+		local_player.grant_perk(kind)
+
+
+## The wonder-weapon case: pick one of three prototypes.
+@rpc("authority", "call_local", "reliable")
+func _open_wonder_case() -> void:
+	Sfx.play_ui("pickup")
+	var layer := CanvasLayer.new()
+	layer.layer = 40
+	add_child(layer)
+	var UI = preload("res://scripts/ui/ui_theme.gd")
+	var panel := PanelContainer.new()
+	layer.add_child(panel)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	panel.offset_left = -470
+	panel.offset_right = 470
+	panel.offset_top = -170
+	panel.offset_bottom = 170
+	panel.theme = UI.get_theme()
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 12)
+	panel.add_child(col)
+	col.add_child(UI.label("SAINT VEYRA PROTOTYPE CASE  -  CHOOSE ONE", 26, Color(0.35, 0.95, 1.0)))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	col.add_child(row)
+	# Freeze your controls while you choose (so the click doesn't fire and the
+	# mouse stays free). Click a card, or press 1 / 2 / 3.
+	if local_player and is_instance_valid(local_player):
+		local_player.input_enabled = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var ids := ["singularity", "puppeteer", "chronos"]
+	var state := {"done": false}
+	var choose := func(id: String) -> void:
+		if state["done"]:
+			return
+		state["done"] = true
+		layer.queue_free()
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if local_player and is_instance_valid(local_player):
+			local_player.take_special(id)
+			local_player.input_enabled = true
+			hud.show_center("%s  -  press 3 to equip" % String(Catalog.weapon(id)["name"]).to_upper(), 3.0)
+		Sfx.play_ui("pickup")
+	for k in ids.size():
+		var id: String = ids[k]
+		var w := Catalog.weapon(id)
+		var c := VBoxContainer.new()
+		c.custom_minimum_size = Vector2(290, 0)
+		var b := UI.button("[%d]  %s" % [k + 1, String(w["name"]).to_upper()], func(): choose.call(id), 290)
+		c.add_child(b)
+		var d := UI.label(String(w["desc"]), 16, Color(0.8, 0.82, 0.86))
+		d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		c.add_child(d)
+		row.add_child(c)
+	col.add_child(UI.label("Click one, or press 1, 2 or 3", 14, Color(0.6, 0.65, 0.72)))
+	while not state["done"]:
+		await get_tree().process_frame
+		if Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		for k in 3:
+			if Input.is_physical_key_pressed(KEY_1 + k) or Input.is_physical_key_pressed(KEY_KP_1 + k):
+				choose.call(ids[k])
+				break
+
+
+## Wonder weapons: the host finds where the shot lands and applies it.
+@rpc("any_peer", "call_local", "reliable")
+func request_wonder(kind: String, origin: Vector3, dir: Vector3) -> void:
+	if not multiplayer.is_server():
+		return
+	# The shot stops at the first wall OR infected it meets.
+	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * 45.0, LAYER_WORLD | 4)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var point: Vector3 = hit["position"] - dir * 0.5 if not hit.is_empty() else origin + dir * 45.0
+	match kind:
+		"blackhole":
+			point = origin + dir * minf(18.0, origin.distance_to(point))
+			point.y = maxf(point.y, origin.y - 0.4)
+			_wonder_fx.rpc(kind, point)
+			for k in 12: # pulses for ~3.6 s, sweeping up anything that wanders close
+				get_tree().create_timer(k * 0.3).timeout.connect(func():
+					for z in get_tree().get_nodes_in_group("zombies"):
+						if not z.is_dead() and z.global_position.distance_to(point) < 15.0 and z.status != 3:
+							z.server_status(3, 4.0, point + Vector3.UP * 0.6))
+		"control":
+			_wonder_fx.rpc(kind, point)
+			# Half of them turn (every other one, nearest first); the rest fight back.
+			var caught: Array = []
+			for z in get_tree().get_nodes_in_group("zombies"):
+				if not z.is_dead() and not z.is_boss and z.global_position.distance_to(point) < 14.0:
+					caught.append(z)
+			caught.sort_custom(func(a, b): return a.global_position.distance_to(point) < b.global_position.distance_to(point))
+			var turned: Array = []
+			for i in caught.size():
+				if i % 2 == 0 or caught.size() == 1:
+					caught[i].server_status(2, 25.0)
+					turned.append(caught[i])
+			for i in caught.size():
+				if i % 2 == 1 and caught.size() > 1:
+					var z2 = caught[i]
+					z2.status = 4
+					z2._status_t = 25.0
+					z2.target = turned[mini(i / 2, turned.size() - 1)]
+		"freeze":
+			_wonder_fx.rpc(kind, origin)
+			for z in get_tree().get_nodes_in_group("zombies"):
+				if not z.is_dead() and z.global_position.distance_to(origin) < 32.0:
+					z.server_status(1, 8.0)
+
+
+@rpc("authority", "call_local", "reliable")
+func _wonder_fx(kind: String, point: Vector3) -> void:
+	match kind:
+		"blackhole":
+			var hole := Node3D.new()
+			fx_root.add_child(hole)
+			hole.global_position = point + Vector3.UP * 0.6
+			var core := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			sm.radius = 0.7
+			sm.height = 1.4
+			core.mesh = sm
+			var black := StandardMaterial3D.new()
+			black.albedo_color = Color.BLACK
+			black.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			core.material_override = black
+			hole.add_child(core)
+			var ring := MeshInstance3D.new()
+			var tm := TorusMesh.new()
+			tm.inner_radius = 0.9
+			tm.outer_radius = 2.2
+			ring.mesh = tm
+			ring.material_override = Mat.emissive(Color(0.65, 0.3, 1.0), 6.0)
+			ring.scale = Vector3(1, 0.08, 1)
+			ring.rotation.x = 0.35
+			hole.add_child(ring)
+			var l := OmniLight3D.new()
+			l.light_color = Color(0.6, 0.3, 1.0)
+			l.light_energy = 6.0
+			l.omni_range = 14.0
+			hole.add_child(l)
+			Sfx.play_3d("drone", point, 10.0, 0.0, 60.0)
+			Sfx.play_3d("blink", point, 8.0, 0.0, 60.0)
+			var tw := hole.create_tween()
+			hole.scale = Vector3.ONE * 0.1
+			tw.tween_property(hole, "scale", Vector3.ONE, 0.35)
+			tw.parallel().tween_property(ring, "rotation:y", TAU * 6.0, 4.0)
+			tw.tween_property(hole, "scale", Vector3.ONE * 0.05, 0.3)
+			tw.tween_callback(func():
+				Fx.explosion(fx_root, hole.global_position)
+				hole.queue_free())
+		"control":
+			Fx.burst(fx_root, point + Vector3.UP, Color(0.3, 1.0, 0.35), 90)
+			Sfx.play_3d("blink", point, 6.0, 0.0, 50.0)
+			var l2 := OmniLight3D.new()
+			l2.light_color = Color(0.3, 1.0, 0.3)
+			l2.light_energy = 8.0
+			l2.omni_range = 10.0
+			fx_root.add_child(l2)
+			l2.global_position = point + Vector3.UP
+			l2.create_tween().tween_property(l2, "light_energy", 0.0, 1.2).finished.connect(l2.queue_free)
+		"freeze":
+			Sfx.play_ui("drone", 0.0)
+			Sfx.play_3d("glass", point, 4.0, 0.0, 60.0)
+			var layer := CanvasLayer.new()
+			layer.layer = 30
+			add_child(layer)
+			var tint := ColorRect.new()
+			tint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			tint.color = Color(0.5, 0.75, 1.0, 0.0)
+			layer.add_child(tint)
+			if local_player and local_player.global_position.distance_to(point) < 32.0:
+				var tw2 := tint.create_tween()
+				tw2.tween_property(tint, "color:a", 0.22, 0.25)
+				tw2.tween_interval(7.3)
+				tw2.tween_property(tint, "color:a", 0.0, 0.5)
+				tw2.tween_callback(layer.queue_free)
+			else:
+				layer.queue_free()
+			var wave := MeshInstance3D.new()
+			var ws := SphereMesh.new()
+			ws.radius = 1.0
+			ws.height = 2.0
+			wave.mesh = ws
+			var wm := StandardMaterial3D.new()
+			wm.albedo_color = Color(0.6, 0.85, 1.0, 0.25)
+			wm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			wm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			wm.cull_mode = BaseMaterial3D.CULL_DISABLED
+			wave.material_override = wm
+			fx_root.add_child(wave)
+			wave.global_position = point
+			var tw3 := wave.create_tween()
+			tw3.tween_property(wave, "scale", Vector3.ONE * 32.0, 0.6)
+			tw3.parallel().tween_property(wm, "albedo_color:a", 0.0, 0.6)
+			tw3.tween_callback(wave.queue_free)
+
+
+@rpc("authority", "call_local", "reliable")
 func _grant_special(id: String) -> void:
 	Sfx.play_ui("pickup")
 	if local_player and is_instance_valid(local_player):
@@ -2941,8 +3439,94 @@ func _open_door() -> void:
 		it.enabled = false
 	var door: Node3D = info["start_door"]
 	var tween := create_tween()
+	if chapter.get("warp_intro", false):
+		# The cargo ramp: hydraulics hiss, it swings down onto the sand, dust blows in.
+		tween.tween_property(door, "rotation:x", -PI * 0.46, 2.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		tween.parallel().tween_property(door, "position", door.position + Vector3(0, -1.1, -1.25), 2.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		tween.tween_callback(func():
+			Sfx.play_3d("slam", door.global_position, 4.0)
+			Fx.burst(fx_root, door.global_position, Color(0.8, 0.5, 0.3), 80))
+		Sfx.play_3d("door", door.global_position, 6.0)
+		Sfx.play_3d("blink", door.global_position, 0.0)
+		hud.show_line("VESPER", "Ramp's down. Welcome to Mars. Watch your oxygen and watch your backs.")
+		return
 	tween.tween_property(door, "position:y", door.position.y + 2.6, 1.2).set_trans(Tween.TRANS_SINE)
 	Sfx.play_3d("door", door.global_position, 4.0)
+
+
+## The Ascent: the mountain lets go. A roar, the ground shakes, a wall of
+## snow buries the trail behind you (no going back).
+@rpc("authority", "call_local", "reliable")
+func _avalanche(front: float) -> void:
+	Sfx.play_ui("thunder", 6.0)
+	Sfx.play_ui("boss_roar", -6.0)
+	hud.show_line("MARIGOLD", "AVALANCHE! Get against the cliff and keep moving uphill!")
+	var behind := Builder.point_at(path, maxf(front - 28.0, 2.0))
+	var fwd := Builder.dir_at(path, maxf(front - 28.0, 2.0))
+	var wall := StaticBody3D.new()
+	wall.collision_layer = LAYER_WORLD
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(builder.half_width * 2.0 + 20.0, 6.0, 4.0)
+	cs.shape = bs
+	wall.add_child(cs)
+	var mi := MeshInstance3D.new()
+	var bm := SphereMesh.new()
+	bm.radius = 1.0
+	bm.height = 1.0
+	mi.mesh = bm
+	mi.material_override = Mat.flat(Color(0.92, 0.95, 1.0), 0.9, 0.0)
+	mi.scale = Vector3(bs.size.x * 0.6, 4.0, 4.0)
+	wall.add_child(mi)
+	add_child(wall)
+	wall.global_transform = Transform3D(Basis(Vector3.UP, atan2(-fwd.x, -fwd.z)), behind + Vector3.UP * 1.0)
+	wall.position.y += 12.0
+	var tw := create_tween()
+	tw.tween_property(wall, "position:y", wall.position.y - 12.0, 1.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	for k in 6:
+		get_tree().create_timer(k * 0.3).timeout.connect(func():
+			if not is_inside_tree():
+				return
+			Fx.burst(fx_root, behind + Vector3(randf_range(-8, 8), randf_range(1, 6), randf_range(-3, 3)), Color(0.95, 0.97, 1.0), 60))
+	if local_player and is_instance_valid(local_player):
+		var lp_ref: WeakRef = weakref(local_player)
+		for k in 14:
+			get_tree().create_timer(k * 0.25).timeout.connect(func():
+				var lp = lp_ref.get_ref()
+				if lp != null:
+					lp.shake = maxf(lp.shake, 1.4 - k * 0.08))
+
+
+## Host: a survivor started up the ice face. The infected below follow them
+## up - a wave of climbers, then a few more while anyone's still on the wall.
+var _climbers_sent := 0.0
+
+@rpc("any_peer", "call_local", "reliable")
+func request_climbers(_peer: int) -> void:
+	if not multiplayer.is_server() or not info.has("summit"):
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - _climbers_sent < 12.0:
+		return
+	_climbers_sent = now
+	var sm: Dictionary = info["summit"]
+	var xf: Transform3D = sm["xf"]
+	var n := int(round((5 + 2 * alive_player_count()) * Game.difficulty_value("horde")))
+	for i in n:
+		var t := 1.2 + i * 0.7
+		get_tree().create_timer(t).timeout.connect(func():
+			var start := xf * Vector3(randf_range(-4.0, 4.0), 0.2, randf_range(5.0, 14.0))
+			spawn_zombie("runner" if randf() < 0.35 else "husk", start, true, {"climb": true}))
+
+
+@rpc("authority", "call_local", "reliable")
+func _break_ice() -> void:
+	var seal = info.get("ice_seal")
+	if seal and is_instance_valid(seal):
+		Fx.burst(fx_root, seal.global_position, Color(0.7, 0.9, 1.0), 140)
+		Sfx.play_3d("glass", seal.global_position, 8.0, 0.0, 60.0)
+		seal.queue_free()
+	hud.show_line("MARIGOLD", "Ice is down - and every Bloomed on the mountain heard that. Get inside and light the beacon!")
 
 
 @rpc("authority", "call_local", "reliable")
@@ -3118,6 +3702,8 @@ func _stat_kill(special: bool, reward: int = 0, headshot: bool = false) -> void:
 	if special:
 		Game.stats["specials"] += 1
 	hud.on_kill(reward, headshot, special)
+	if local_player and is_instance_valid(local_player):
+		local_player.add_grime(0.012 if not headshot else 0.02)
 	if local_player and is_instance_valid(local_player) and randf() < (0.5 if special else 0.12):
 		local_player.bark("kill")
 
@@ -3806,6 +4392,244 @@ func _play_warp() -> void:
 	tw.tween_callback(func():
 		if multiplayer.is_server():
 			_complete())
+
+
+## The story so far: four narrated title cards over black, before Chapter 1.
+func _play_prologue() -> void:
+	cinematic = true
+	var layer := CanvasLayer.new()
+	layer.layer = 70
+	add_child(layer)
+	var black := ColorRect.new()
+	black.color = Color.BLACK
+	black.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(black)
+	var UI = preload("res://scripts/ui/ui_theme.gd")
+	var head := UI.label("PROLOGUE", 18, Color(0.35, 0.95, 1.0))
+	layer.add_child(head)
+	head.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	head.offset_top = 120
+	head.offset_left = -300
+	head.offset_right = 300
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var text := UI.label("", 30, Color(0.9, 0.92, 0.95))
+	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	layer.add_child(text)
+	text.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	text.offset_left = -560
+	text.offset_right = 560
+	text.offset_top = -120
+	text.offset_bottom = 120
+	var hint := UI.label("SPACE to skip", 14, Color(0.6, 0.65, 0.7))
+	layer.add_child(hint)
+	hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	hint.offset_left = -200
+	hint.offset_top = -50
+	add_child(Sfx.make_loop_player("drone", -14.0))
+	for line in Campaign.PROLOGUE:
+		text.text = String(line[1])
+		text.modulate.a = 0.0
+		var tw := create_tween()
+		tw.tween_property(text, "modulate:a", 1.0, 0.8)
+		Sfx.play_voice(String(line[0]), String(line[1]))
+		var dur := clampf(String(line[1]).length() * 0.065, 4.5, 9.0)
+		var t := 0.0
+		var skip := false
+		while t < dur:
+			t += get_process_delta_time()
+			if Input.is_action_just_pressed("jump"):
+				skip = true
+				break
+			await get_tree().process_frame
+		if skip:
+			break
+	var tw2 := create_tween()
+	tw2.tween_property(black, "color:a", 0.0, 0.6)
+	tw2.parallel().tween_property(text, "modulate:a", 0.0, 0.4)
+	await tw2.finished
+	layer.queue_free()
+	cinematic = false
+
+
+## Finale intro: the Long Night drops out of warp over Mars and sets down.
+## You're left in the cargo bay to lower the ramp yourself (E at the door).
+func _warp_intro_sequence() -> void:
+	cinematic = true
+	var lines: Array = chapter.get("cutscene", [])
+	var layer := CanvasLayer.new()
+	layer.layer = 50
+	add_child(layer)
+	var rect := ColorRect.new()
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sm := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = WARP_SHADER
+	sm.shader = sh
+	rect.material = sm
+	layer.add_child(rect)
+	var fade := ColorRect.new()
+	fade.color = Color(0, 0, 0, 0)
+	fade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(fade)
+	var cam := Camera3D.new()
+	cam.fov = 72.0
+	cam.far = 4000.0
+	add_child(cam)
+	cam.current = true
+	var door: Vector3 = (info["start_door"] as Node3D).global_position
+	var dir := Builder.dir_at(path, 0.0)
+	var land := door - dir * 4.0
+	var s0 := land + Vector3.UP * 380.0 - dir * 420.0
+	var s1 := land + Vector3.UP * 7.0 - dir * 3.0
+	var rumble: AudioStreamPlayer = Sfx.make_loop_player("wind", -10.0)
+	add_child(rumble)
+	Sfx.play_ui("rocket_fire", 2.0)
+	var T := 16.0
+	var t := 0.0
+	var li := 0
+	var line_at := [0.2, 3.2, 8.0, 12.2]
+	var landed := false
+	while t < T:
+		var dt := get_process_delta_time()
+		t += dt
+		sm.set_shader_parameter("amount", clampf(1.0 - t / 2.4, 0.0, 1.0))
+		var k := clampf((t - 1.8) / 11.4, 0.0, 1.0)
+		var e := 1.0 - pow(1.0 - k, 3.0)
+		var jitter := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * (0.25 * (1.0 - e) + (0.4 if absf(t - 13.2) < 0.6 else 0.0))
+		cam.global_position = s0.lerp(s1, e) + jitter
+		var look := land + dir * lerpf(60.0, 30.0, e) + Vector3.DOWN * lerpf(40.0, 1.0, e)
+		cam.look_at(look, Vector3.UP)
+		while li < lines.size() and li < line_at.size() and t >= float(line_at[li]):
+			hud.show_line(String(lines[li][0]), String(lines[li][1]))
+			Sfx.play_voice(String(lines[li][0]), String(lines[li][1]))
+			li += 1
+		if t > 13.2 and not landed:
+			landed = true
+			Sfx.play_ui("slam", 4.0)
+			Sfx.play_ui("thunder", -2.0)
+			Fx.burst(fx_root, land + dir * 4.0, Color(0.8, 0.5, 0.3), 120)
+		if t > T - 1.4:
+			fade.color.a = clampf((t - (T - 1.4)) / 1.2, 0.0, 1.0)
+		await get_tree().process_frame
+	cam.queue_free()
+	rumble.queue_free()
+	if local_player and is_instance_valid(local_player):
+		local_player.camera.current = true
+	cinematic = false
+	hud.show_intro(chapter)
+	hud.set_objective("Lower the cargo ramp (E at the ramp control)")
+	var tw := create_tween()
+	tw.tween_property(fade, "color:a", 0.0, 1.0)
+	tw.tween_callback(layer.queue_free)
+
+
+## Finale ending: the warhead goes down the dig shaft and Mars comes apart,
+## seen from the Long Night as it climbs away. Then the ending screen.
+func _play_cracker() -> void:
+	cinematic = true
+	var lines: Array = chapter.get("outro", [])
+	var layer := CanvasLayer.new()
+	layer.layer = 55
+	add_child(layer)
+	var rect := ColorRect.new()
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rect.color = Color.BLACK
+	var sm := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = PLANET_CRACK_SHADER
+	sm.shader = sh
+	rect.material = sm
+	layer.add_child(rect)
+	rect.modulate.a = 0.0
+	create_tween().tween_property(rect, "modulate:a", 1.0, 1.2)
+	Sfx.play_ui("rocket_fire", 3.0)
+	var T := 34.0
+	var t := 0.0
+	var li := 0
+	var line_at := [0.5, 6.0, 10.5, 15.0]
+	var boom := false
+	while t < T:
+		t += get_process_delta_time()
+		var p := clampf((t - 9.0) / 22.0, 0.0, 1.0) # the strike starts after the launch order
+		sm.set_shader_parameter("p", p)
+		while li < lines.size() and li < line_at.size() and t >= float(line_at[li]):
+			hud.show_line(String(lines[li][0]), String(lines[li][1]))
+			Sfx.play_voice(String(lines[li][0]), String(lines[li][1]))
+			li += 1
+		if p > 0.62 and not boom:
+			boom = true
+			Sfx.play_ui("big_blast" if Sfx.streams.has("big_blast") else "explosion", 6.0)
+			Sfx.play_ui("thunder", 4.0)
+		await get_tree().process_frame
+	cinematic = false
+	if multiplayer.is_server():
+		_complete()
+
+
+const PLANET_CRACK_SHADER := """
+shader_type canvas_item;
+uniform float p = 0.0;
+float h(vec2 v) { return fract(sin(dot(v, vec2(12.9898, 78.233))) * 43758.5453); }
+float noise(vec2 v) {
+	vec2 i = floor(v); vec2 f = fract(v); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y);
+}
+float fbm(vec2 v) { float a = 0.5; float s = 0.0; for (int i = 0; i < 5; i++) { s += a * noise(v); v *= 2.03; a *= 0.5; } return s; }
+void fragment() {
+	vec2 uv = (UV - 0.5) * vec2(1.777, 1.0);
+	vec3 col = vec3(step(0.9975, h(floor(UV * vec2(900.0, 500.0))))) * 0.9;
+	float R = 0.3;
+	float split = smoothstep(0.62, 1.0, p);
+	float ang = atan(uv.y, uv.x);
+	float wedge = floor((ang + 3.14159) / 6.28318 * 7.0);
+	float wa = (wedge + 0.5) / 7.0 * 6.28318 - 3.14159;
+	vec2 off = vec2(cos(wa), sin(wa)) * split * 0.38 * (0.6 + 0.8 * h(vec2(wedge, 3.0)));
+	vec2 q = uv - off;
+	float r = length(q);
+	float qa = atan(q.y, q.x);
+	float same = 1.0 - step(0.5, abs(floor((qa + 3.14159) / 6.28318 * 7.0) - wedge));
+	float inside = step(r, R * (1.0 - split * 0.15)) * (split > 0.001 ? same : 1.0);
+	if (inside > 0.5) {
+		float z = sqrt(max(R * R - r * r, 0.0)) / R;
+		vec3 n = normalize(vec3(q / R, z));
+		float light = clamp(dot(n, normalize(vec3(-0.6, 0.4, 0.7))), 0.05, 1.0);
+		float m = fbm(q * 9.0 + 2.0);
+		vec3 mars = mix(vec3(0.45, 0.16, 0.07), vec3(0.85, 0.45, 0.22), m);
+		mars = mix(mars, vec3(0.9, 0.85, 0.8), smoothstep(0.8, 0.95, abs(q.y) / R) * 0.7); // polar caps
+		col = mars * light;
+		float crack = smoothstep(0.32, 0.62, p);
+		float c = 1.0 - smoothstep(0.0, 0.012 + 0.05 * crack, abs(fbm(q * 5.0 + 7.0) - 0.5));
+		col = mix(col, vec3(1.0, 0.45, 0.08) * 2.5, c * crack);
+		col += vec3(1.0, 0.5, 0.1) * split * 1.5 * (1.0 - r / R); // molten interior
+	}
+	// the atmosphere rim
+	float rim = smoothstep(0.03, 0.0, abs(length(uv) - R)) * (1.0 - split);
+	col += vec3(0.9, 0.45, 0.3) * rim * 0.4;
+	// the warhead: a bright streak falling into the planet
+	float wt = clamp((p - 0.04) / 0.26, 0.0, 1.0);
+	if (p > 0.04 && p < 0.32) {
+		vec2 wp = mix(vec2(0.75, -0.42), vec2(0.0, 0.0), wt);
+		float d = length(uv - wp);
+		col += vec3(1.0, 0.9, 0.7) * smoothstep(0.012, 0.0, d) * 3.0;
+		vec2 tail = normalize(vec2(0.75, -0.42));
+		float along = dot(uv - wp, tail);
+		float across = length((uv - wp) - tail * along);
+		col += vec3(1.0, 0.6, 0.3) * smoothstep(0.006, 0.0, across) * step(0.0, along) * smoothstep(0.25, 0.0, along);
+	}
+	// impact flash and the core blast
+	col += vec3(1.0, 0.8, 0.5) * smoothstep(0.06, 0.0, abs(p - 0.31)) * smoothstep(0.15, 0.0, length(uv));
+	col += vec3(1.0, 0.7, 0.4) * smoothstep(0.08, 0.0, abs(p - 0.64)) * 3.0 * smoothstep(0.5, 0.0, length(uv));
+	// debris ring
+	float ring = smoothstep(0.02, 0.0, abs(length(uv) - (R + split * 0.55))) * split * (1.0 - split) * 4.0;
+	col += vec3(1.0, 0.55, 0.25) * ring * fbm(vec2(atan(uv.y, uv.x) * 6.0, 1.0) * 3.0);
+	col = mix(col, vec3(1.0), smoothstep(0.93, 1.0, p));
+	COLOR = vec4(col, 1.0);
+}
+"""
 
 
 const WARP_SHADER := """

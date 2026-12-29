@@ -58,7 +58,7 @@ func build(parent: Node3D, ch: Dictionary) -> Dictionary:
 	chapter = ch
 	rng.seed = int(ch["seed"])
 	style = ch["style"]
-	half_width = 11.0 if style == "highway" else KERB
+	half_width = 11.0 if style == "highway" else (16.0 if style == "wasteland" else KERB)
 	width = half_width * 2.0
 	for e in ch["events"]:
 		if e["type"] == "finale":
@@ -93,12 +93,19 @@ func build(parent: Node3D, ch: Dictionary) -> Dictionary:
 		_landing_district()
 	elif chapter.get("office_tower", false):
 		_office_tower()
+	elif chapter.get("office_floors", false):
+		_office_floors()
 	elif style == "mountain":
-		_cave()
+		_summit_climb()
+	elif style == "wasteland":
+		_end_room()
+		_lifter()
 	else:
 		_end_room()
 	if info.has("coast_x"):
 		_ocean()
+	_place_recorders()
+	_place_wonder_case()
 	_flush_multimeshes()
 	return info
 
@@ -250,8 +257,15 @@ func _ground() -> void:
 		for sg in segs:
 			var L: float = sg["len"]
 			var node: Node3D = sg["node"]
-			# The glacier under the trail, plus a strip past the open ledge (right).
-			Props.box(node, Vector3(-8.0, -0.5, -L * 0.5 + 12.0), Vector3(width + 46.0, 1.0, L + 64.0), _snow_mat, true)
+			# The glacier under the trail, plus a strip past the open ledge (right),
+			# split by a crevasse you cross on a narrow ledge against the cliff.
+			var cz := -L * 0.42
+			var gap := 4.0
+			var z_near := 44.0
+			var z_far := -L - 20.0
+			Props.box(node, Vector3(-8.0, -0.5, (z_near + cz + gap) * 0.5), Vector3(width + 46.0, 1.0, z_near - (cz + gap)), _snow_mat, true)
+			Props.box(node, Vector3(-8.0, -0.5, (cz - gap + z_far) * 0.5), Vector3(width + 46.0, 1.0, (cz - gap) - z_far), _snow_mat, true)
+			_crevasse(node, cz, gap)
 			# The ledge's rock face dropping into the valley.
 			Props.box(node, Vector3(half_width + 9.0, -14.0, -L * 0.5 + 12.0), Vector3(2.0, 27.0, L + 64.0), _facade_mat(), false)
 		return
@@ -265,7 +279,7 @@ func _ground() -> void:
 
 
 func _sidewalks(length: float, z0: float) -> void:
-	if style in ["highway", "desert", "station", "mars", "mountain"]: # open roads, sand, decks, regolith and trails have no kerbs
+	if style in ["highway", "desert", "station", "mars", "mountain", "wasteland"]: # open roads, sand, decks, regolith and trails have no kerbs
 		return
 	var wet: bool = chapter["rain"]
 	var pave := Mat.surface("concrete_pavement", 2.5, Color(0.75, 0.75, 0.75), 0.6 if wet else 1.0)
@@ -295,6 +309,13 @@ func _street(s: Dictionary) -> void:
 			_buildings(side, z_start, z_end)
 		_station_interior(z_start, z_end)
 		_pickups(length)
+		_powerups(length)
+		_spawn_points(length)
+		return
+	if style == "wasteland":
+		_wasteland(length)
+		_pickups(length)
+		_powerups(length)
 		_spawn_points(length)
 		return
 	if style == "mountain":
@@ -302,6 +323,7 @@ func _street(s: Dictionary) -> void:
 			_buildings(side, z_start, z_end)
 		_mountain_props(length)
 		_pickups(length)
+		_powerups(length)
 		_spawn_points(length)
 		return
 	if style == "mars":
@@ -310,6 +332,7 @@ func _street(s: Dictionary) -> void:
 		_mars_props(length)
 		_lamps(length)
 		_pickups(length)
+		_powerups(length)
 		_spawn_points(length)
 		return
 	if style == "highway":
@@ -323,6 +346,7 @@ func _street(s: Dictionary) -> void:
 	_street_props(length)
 	_lamps(length)
 	_pickups(length)
+	_powerups(length)
 	_spawn_points(length)
 
 
@@ -389,6 +413,8 @@ func _facade_mat() -> Material:
 			return Mat.surface("sand_01", 6.0, Color(0.6, 0.32, 0.2).darkened(rng.randf() * 0.2))
 		"mountain": # frost-dark granite
 			return Mat.surface("concrete_wall_008", 7.0, Color(0.36, 0.38, 0.42).darkened(rng.randf() * 0.25))
+		"wasteland": # wind-carved sandstone
+			return Mat.surface("sandstone_brick_wall_01", 6.0, Color(0.9, 0.72, 0.52).darkened(rng.randf() * 0.25))
 		"desert": # sandstone blocks, some lime-washed in ochre
 			if rng.randf() < 0.7:
 				return Mat.surface("sandstone_brick_wall_01", 3.0, Color(1.0, 0.92, 0.82).darkened(rng.randf() * 0.2))
@@ -737,6 +763,9 @@ func _intersection(x: Dictionary) -> void:
 		_station_light(Vector3(0, STATION_H - 0.3, 0))
 		info["spawn_points"].append(_g(-exit_dir * 5.0 + Vector3(0, 0, -6.5)))
 		return
+	if style == "wasteland":
+		info["spawn_points"].append(_g(-exit_dir * 5.0 + Vector3(0, 0, -6.5)))
+		return
 	if style == "mountain":
 		_flare(Vector3(-exit_dir.x * (hw - 1.5), 0, -(hw - 1.5)))
 		info["spawn_points"].append(_g(-exit_dir * 5.0 + Vector3(0, 0, -6.5)))
@@ -770,6 +799,9 @@ func _intersection(x: Dictionary) -> void:
 ## A building closing off one side of an intersection.
 func _closed_side(d: Vector3) -> void:
 	var hw := width * 0.5
+	if style == "wasteland": # just more dunes
+		_dune(d * (hw + 10.0), 12.0)
+		return
 	if style == "mountain": # a rock wall with a drift and pines, no buildings
 		var mh := _building_height()
 		var malong := Vector3(absf(d.z), 0, absf(d.x))
@@ -908,6 +940,8 @@ func _room_shell(front_z: float, dir: float, exterior: Material) -> Vector3:
 	var interior := Mat.surface("plastered_wall_04", 3.0, Color(0.7, 0.68, 0.62))
 	if style == "mountain": # a timber hut cut into the rock
 		interior = Mat.surface("weathered_planks", 1.5, Color(0.55, 0.42, 0.3))
+	if chapter.get("warp_intro", false) and dir > 0.0: # the Long Night's cargo bay: ribbed grey hull plating
+		interior = Mat.surface("rusty_metal_02", 2.0, Color(0.42, 0.44, 0.47), 0.6, 0.7)
 	var hw := half_width + 1.0
 	var height := 12.0
 	var wall_z := front_z + dir * WALL * 0.5
@@ -1017,7 +1051,16 @@ func _start_room() -> void:
 	var door := Props.box(root, Vector3(0, 1.25, front + WALL * 0.5), Vector3(2.0, 2.5, 0.12), door_mat, true)
 	door.name = "StartDoor"
 	info["start_door"] = door
-	_interactable("Door", Vector3(0, 1.2, front + WALL + 0.7), "door", "Open the shelter door")
+	_interactable("Door", Vector3(0, 1.2, front + WALL + 0.7), "door", "Lower the ramp" if chapter.get("warp_intro", false) else "Open the shelter door")
+	if chapter.get("warp_intro", false): # the start room is the Long Night's cargo bay
+		_sign("LONG NIGHT  -  CARGO BAY 2  -  RAMP CONTROL", Vector3(0, 2.9, front + WALL + 0.25), 0.0, Color(1.0, 0.6, 0.2))
+		var amber := OmniLight3D.new()
+		amber.light_color = Color(1.0, 0.55, 0.2)
+		amber.light_energy = 2.5
+		amber.omni_range = 8.0
+		amber.position = Vector3(0, 2.6, front + WALL + 2.0)
+		amber.set_script(preload("res://scripts/fx/flicker.gd"))
+		root.add_child(amber)
 	for p in [Vector3(-0.8, 0.1, c.z - 1.0), Vector3(0.8, 0.1, c.z - 1.0), Vector3(-0.8, 0.1, c.z + 1.5), Vector3(0.8, 0.1, c.z + 1.5)]:
 		info["player_spawns"].append(_g(p))
 	info["start_zone"] = root.transform * AABB(Vector3(-ROOM_HALF, -1.0, front), Vector3(ROOM_HALF * 2.0, 4.0, ROOM_DEPTH + 0.6))
@@ -1035,7 +1078,7 @@ func _start_room() -> void:
 			x = -2.6 + 5.2 * float(i) / float(rack.size() - 1)
 		var id: String = rack[i]
 		var it := _interactable("Rack%d" % i, Vector3(x, 1.2, back - 0.2), "weapon", "Take the " + Catalog.item_name(id), 0.0, true, {"weapon": id})
-		it.radius = 2.0
+		it.radius = 2.8
 		var gun := ViewModel.new()
 		gun.display = true
 		gun.set_weapon(id)
@@ -1342,6 +1385,163 @@ func _hospital_tower() -> void:
 ## Its emergency stairwell climbs eight flights (24 m) to a setback terrace
 ## where the beacon is: the chapter ends up there instead of in a shelter. The
 ## glass body of the tower keeps rising behind the terrace.
+## Lights Out ends in the Halvorsen field office: three storeys you fight
+## through floor by floor. Each floor's ramp is at the opposite end from the
+## last, so you cross every office (cubicles, desks, a caved-in ceiling) to
+## reach the next. The shelter and its beacon are on the top floor.
+func _office_floors() -> void:
+	var F: float = -float(_seg["len"]) - 0.5
+	var W := 10.0 # half width
+	var D := 16.0 # depth
+	var FH := 4.0 # floor height
+	var z0 := F
+	var z1 := F - D
+	var shell := Mat.surface("plastered_wall_04", 4.0, Color(0.32, 0.34, 0.38))
+	var inner := Mat.surface("plastered_wall_04", 3.0, Color(0.62, 0.6, 0.55))
+	var carpet := Mat.surface("concrete_pavement", 2.0, Color(0.25, 0.27, 0.32))
+	var desk_mat := Mat.surface("weathered_planks", 1.0, Color(0.45, 0.33, 0.22))
+	var part_mat := Mat.flat(Color(0.35, 0.38, 0.42), 0.8, 0.0)
+	var glass_lit := Mat.emissive(Color(0.75, 0.85, 1.0), 0.8)
+	var ceiling_light := Mat.emissive(Color(0.9, 0.95, 1.0), 3.0)
+	# Outer walls (front has the entrance), 3 storeys plus a parapet.
+	var H := FH * 3.0 + 1.0
+	Props.box(root, Vector3(-(W + 1.5) * 0.5 - 0.75, H * 0.5, z0), Vector3(W - 1.5, H, WALL), shell, true)
+	Props.box(root, Vector3((W + 1.5) * 0.5 + 0.75, H * 0.5, z0), Vector3(W - 1.5, H, WALL), shell, true)
+	Props.box(root, Vector3(0, 2.6 + (H - 2.6) * 0.5, z0), Vector3(3.0, H - 2.6, WALL), shell, true)
+	Props.box(root, Vector3(0, H * 0.5, z1), Vector3(W * 2.0, H, WALL), shell, true)
+	for side in [-1.0, 1.0]:
+		Props.box(root, Vector3(side * W, H * 0.5, (z0 + z1) * 0.5), Vector3(WALL, H, D), shell, true)
+	# Rows of lit and dead windows on the front.
+	for fl in 3:
+		for k in 8:
+			var wx := -W + 1.25 + k * 2.5
+			if absf(wx) < 2.0 and fl == 0:
+				continue
+			Props.box(root, Vector3(wx, fl * FH + 2.2, z0 + 0.17), Vector3(1.4, 1.2, 0.03), glass_lit if rng.randf() < 0.3 else Mat.flat(Color(0.03, 0.04, 0.05), 0.1, 0.8), false)
+	_sign("HALVORSEN  FIELD OFFICE", Vector3(0, 3.2, z0 + 0.2), PI, Color(0.35, 0.95, 1.0))
+	# Slabs with stair openings: floor 1's opening is at the back right, floor 2's at the front left.
+	var holes := [Rect2(), Rect2(2.0, z1, 8.0, 3.6), Rect2(-10.0, z0 - 3.6, 8.0, 3.6)] # x, z, w, d (z grows +)
+	for fl in [1, 2, 3]:
+		var y: float = fl * FH
+		var hole: Rect2 = holes[fl] if fl < 3 else Rect2()
+		if hole.size == Vector2.ZERO:
+			Props.box(root, Vector3(0, y - 0.15, (z0 + z1) * 0.5), Vector3(W * 2.0, 0.3, D), carpet, true)
+		else:
+			# Four pieces around the hole.
+			var hx0 := hole.position.x
+			var hx1 := hole.position.x + hole.size.x
+			var hz0 := hole.position.y
+			var hz1 := hole.position.y + hole.size.y
+			if hz0 > z1:
+				Props.box(root, Vector3(0, y - 0.15, (z1 + hz0) * 0.5), Vector3(W * 2.0, 0.3, hz0 - z1), carpet, true)
+			if hz1 < z0:
+				Props.box(root, Vector3(0, y - 0.15, (hz1 + z0) * 0.5), Vector3(W * 2.0, 0.3, z0 - hz1), carpet, true)
+			if hx0 > -W:
+				Props.box(root, Vector3((-W + hx0) * 0.5, y - 0.15, (hz0 + hz1) * 0.5), Vector3(hx0 + W, 0.3, hz1 - hz0), carpet, true)
+			if hx1 < W:
+				Props.box(root, Vector3((hx1 + W) * 0.5, y - 0.15, (hz0 + hz1) * 0.5), Vector3(W - hx1, 0.3, hz1 - hz0), carpet, true)
+	Props.box(root, Vector3(0, 0.01, (z0 + z1) * 0.5), Vector3(W * 2.0, 0.04, D), carpet, false)
+	# Ramps (stairs) up through each hole: floor 0 -> 1 rising toward +x at the back,
+	# floor 1 -> 2 rising toward -x at the front.
+	# Each flight runs the length of its stairwell and tops out exactly at the
+	# edge of the next floor's slab (the hole's inner edge), so you step off flush.
+	_office_stairs(Vector3(9.4, 0.0, z1 + 1.8), -1.0, FH, 7.4) # ground -> 1: back wall, up toward the middle (lands at x = 2)
+	_office_stairs(Vector3(-9.4, FH, z0 - 1.8), 1.0, FH, 7.4) # 1 -> 2: front wall, up toward the middle (lands at x = -2)
+	info["office_entry"] = _g(Vector3(0, 0.2, z0 + 3.0))
+	# Office lighting: rows of fluorescent panels on every floor (a few flicker).
+	var flick := preload("res://scripts/fx/flicker.gd")
+	for fl in 3:
+		for k in 3:
+			for r in 2:
+				var lp := Vector3(-6.0 + k * 6.0, fl * FH + FH - 0.35, z0 - 4.5 - r * 7.0)
+				Props.box(root, lp, Vector3(1.6, 0.06, 0.5), ceiling_light, false)
+				var l := OmniLight3D.new()
+				l.light_color = Color(0.88, 0.94, 1.0)
+				l.light_energy = 2.2
+				l.omni_range = 8.5
+				l.position = lp + Vector3.DOWN * 0.3
+				if rng.randf() < 0.15:
+					l.set_script(flick)
+				root.add_child(l)
+	# Office clutter on every floor: cubicle partitions and desks, leaving a
+	# winding path from the ramp you came up to the next one.
+	for fl in 3:
+		var y: float = fl * FH
+		for row in 3:
+			var rz := z0 - 4.5 - row * 3.6
+			for col in 4:
+				var rx := -7.5 + col * 5.0
+				if fl == 0 and absf(rx) < 3.0 and row == 0:
+					continue # keep the lobby entrance clear
+				if (fl == 0 and rx > 1.5 and row == 2) or (fl == 1 and rx < -1.5 and row == 0) or (fl == 1 and absf(rx) < 3.0 and row == 2) or (fl == 2 and absf(rx) < 3.0 and row == 0):
+					continue # stair feet and landings
+				if rng.randf() < 0.25:
+					continue # gaps you weave through
+				Props.box(root, Vector3(rx, y + 0.65, rz), Vector3(3.2, 1.3, 0.08), part_mat, true)
+				Props.box(root, Vector3(rx + 1.6, y + 0.65, rz + 0.8), Vector3(0.08, 1.3, 1.6), part_mat, true)
+				Props.box(root, Vector3(rx - 0.4, y + 0.38, rz + 0.7), Vector3(1.6, 0.06, 0.8), desk_mat, true)
+		info["spawn_points"].append(_g(Vector3(-7.0, y + 0.2, z1 + 2.0)))
+		info["spawn_points"].append(_g(Vector3(7.0, y + 0.2, z0 - 2.0)))
+		if not info.has("office_spawns"):
+			info["office_spawns"] = []
+		for k2 in 5: # standing in the aisles between the cubicle rows
+			info["office_spawns"].append(_g(Vector3(rng.randf_range(-8.0, 8.0), y + 0.2, z0 - 2.7 - (k2 % 3) * 3.6 - 0.2)))
+	# Floor 1: the ceiling caved in; crouch under a fallen beam to get through.
+	var beam := Props.box(root, Vector3(-1.0, FH + 1.1, z0 - 8.0), Vector3(0.5, 0.5, 9.0), Mat.surface("rusty_metal_02", 1.0, Color(0.4, 0.38, 0.36), 0.8, 0.6), true)
+	beam.rotation.z = 0.15
+	# Top floor: the shelter (end zone) and the beacon, back right.
+	var top := FH * 2.0
+	info["end_zone"] = root.transform * AABB(Vector3(1.0, top - 1.0, z1 + 0.5), Vector3(8.5, 4.0, 9.0))
+	var bp := Vector3(6.5, top, z1 + 2.5)
+	var steel := Mat.surface("rusty_metal_02", 1.0, Color(0.5, 0.52, 0.55), 0.8, 0.7)
+	Props.cylinder(root, bp + Vector3(0, 0.6, 0), 0.08, 1.2, steel)
+	var head_mat := Mat.emissive(Color(1.0, 0.15, 0.08), 0.2).duplicate() as StandardMaterial3D
+	var head := Props.box(root, bp + Vector3(0, 1.3, 0), Vector3(0.35, 0.3, 0.35), head_mat, false)
+	var it := _interactable("Beacon", bp + Vector3(0, 1.0, 0), "beacon", "Light the beacon (everyone must be on the top floor)", 1.5)
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.2, 0.1)
+	light.light_energy = 0.0
+	light.omni_range = 14.0
+	light.position = bp + Vector3(0, 1.6, 0)
+	root.add_child(light)
+	info["beacon"] = {"node": it, "head": head, "mat": head_mat, "light": light}
+	var ammo := _interactable("Ammo1", Vector3(2.5, top, z1 + 1.0), "ammo", "Refill ammo", 0.0, true)
+	Props.item_visual(ammo, "ammo")
+
+
+## A clear flight of office stairs: 16 solid steps (a smooth ramp underneath
+## for walking), handrails, glowing step edges, a lit "STAIRS UP" sign.
+func _office_stairs(start: Vector3, dir: float, h: float, run: float = 7.6) -> void:
+	var steps := 16
+	var w := 3.0
+	var stair := Mat.surface("concrete_pavement", 1.5, Color(0.62, 0.62, 0.6))
+	var nosing := Mat.emissive(Color(1.0, 0.75, 0.3), 1.2)
+	var rail := Mat.flat(Color(0.75, 0.6, 0.15), 0.4, 0.8)
+	var sh := h / steps
+	var sr := run / steps
+	for i in steps:
+		var sx := start.x + dir * (i + 0.5) * sr
+		var top := start.y + (i + 1) * sh
+		Props.box(root, Vector3(sx, (start.y + top) * 0.5, start.z), Vector3(sr + 0.02, top - start.y, w), stair, false)
+		Props.box(root, Vector3(sx + dir * sr * 0.45, top + 0.005, start.z), Vector3(0.05, 0.02, w - 0.2), nosing, false)
+	var slope := sqrt(run * run + h * h)
+	var ramp := Props.box(root, Vector3(start.x + dir * run * 0.5, start.y + h * 0.5 - 0.05 * run / slope, start.z), Vector3(slope + 0.3, 0.1, w), null, true)
+	ramp.rotation.z = atan2(h, run) * dir
+	for ch in ramp.get_children():
+		if ch is MeshInstance3D:
+			ch.visible = false
+	for side in [-1.0, 1.0]:
+		var r := Props.box(root, Vector3(start.x + dir * run * 0.5, start.y + h * 0.5 + 0.95, start.z + side * (w * 0.5 - 0.05)), Vector3(slope, 0.06, 0.06), rail, false)
+		r.rotation.z = atan2(h, run) * dir
+	_sign("STAIRS  UP", start + Vector3(-dir * 0.6, 2.4, 0), PI * 0.5 * dir, Color(0.3, 1.0, 0.5))
+	var l := OmniLight3D.new()
+	l.light_color = Color(1.0, 0.85, 0.6)
+	l.light_energy = 1.8
+	l.omni_range = 7.0
+	l.position = start + Vector3(dir * run * 0.5, h * 0.5 + 2.0, 0)
+	root.add_child(l)
+
+
 func _office_tower() -> void:
 	var F: float = -float(_seg["len"]) - 0.5
 	var H := 24.0
@@ -1938,6 +2138,115 @@ func _pickups(length: float) -> void:
 				break
 
 
+const PERKS := {"endurance": Color(0.3, 1.0, 0.45), "quickhands": Color(1.0, 0.75, 0.2), "swiftness": Color(0.35, 0.8, 1.0), "vitality": Color(1.0, 0.25, 0.3)}
+var _wonder_placed := false
+
+## A power-up canister: a glowing capsule on a little stand. Plus, once per
+## chapter (in the middle of the route), the prototype wonder-weapon case.
+func _powerups(length: float) -> void:
+	if length < 40.0 or chapter.get("space", false) and chapter.get("eva_only", false):
+		return
+	var kinds := PERKS.keys()
+	var kind: String = kinds[rng.randi() % kinds.size()]
+	for attempt in 30:
+		var x := rng.randf_range(-half_width + 3.0, half_width - 3.0)
+		var z := rng.randf_range(-length + 12.0, -12.0)
+		if _is_free(x, z, 1.0):
+			_powerup_node(Vector3(x, 0.0, z), kind)
+			_seg["occupied"].append([x, z, 1.0])
+			break
+
+
+func _powerup_node(pos: Vector3, kind: String) -> void:
+	var col: Color = PERKS[kind]
+	var labels := {"endurance": "ENDURANCE (sprint longer)", "quickhands": "QUICK HANDS (faster reloads)", "swiftness": "SWIFTNESS (move faster)", "vitality": "VITALITY (+50 health)"}
+	var it := _interactable("Perk%d" % _pickup_count, pos, "powerup", "Take " + String(labels[kind]), 0.0, false, {"perk": kind})
+	it.radius = 2.8
+	_pickup_count += 1
+	var stand := MeshInstance3D.new()
+	var sm := CylinderMesh.new()
+	sm.top_radius = 0.18
+	sm.bottom_radius = 0.24
+	sm.height = 0.5
+	stand.mesh = sm
+	stand.material_override = Mat.flat(Color(0.15, 0.16, 0.18), 0.4, 0.8)
+	stand.position.y = 0.25
+	it.add_child(stand)
+	var cap := MeshInstance3D.new()
+	var cm := CapsuleMesh.new()
+	cm.radius = 0.11
+	cm.height = 0.42
+	cap.mesh = cm
+	cap.material_override = Mat.emissive(col, 4.0)
+	cap.position.y = 0.78
+	it.add_child(cap)
+	var l := OmniLight3D.new()
+	l.light_color = col
+	l.light_energy = 1.4
+	l.omni_range = 3.5
+	l.position.y = 0.9
+	it.add_child(l)
+
+
+## One wonder case per chapter, always in the same place: on the main route,
+## 40% of the way along, at the side of the road. A violet beam marks it from
+## far off, and the waymarker points at it once you're within 70 m.
+func _place_wonder_case() -> void:
+	if chapter.get("eva_only", false) or not info.has("path"):
+		return
+	var L: float = info["length"]
+	var d := L * 0.4
+	var pos := point_at(info["path"], d)
+	var fwd := dir_at(info["path"], d)
+	var right := Vector3(-fwd.z, 0, fwd.x)
+	pos += right * minf(3.5, half_width - 2.0)
+	var prev := root
+	root = base
+	_wonder_case(base.to_local(pos))
+	root = prev
+	info["wonder_case"] = pos
+
+
+func _wonder_case(pos: Vector3) -> void:
+	var it := _interactable("WonderCase", pos, "wonder_case", "Open the prototype case (choose a wonder weapon)", 0.8)
+	it.radius = 3.0
+	var case_mat := Mat.flat(Color(0.08, 0.08, 0.1), 0.3, 0.8)
+	var glow := Mat.emissive(Color(0.65, 0.3, 1.0), 4.0)
+	var b := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(1.4, 0.45, 0.7)
+	b.mesh = bm
+	b.material_override = case_mat
+	b.position.y = 0.22
+	it.add_child(b)
+	var strip := MeshInstance3D.new()
+	var sbm := BoxMesh.new()
+	sbm.size = Vector3(1.42, 0.04, 0.72)
+	strip.mesh = sbm
+	strip.material_override = glow
+	strip.position.y = 0.36
+	it.add_child(strip)
+	var l := OmniLight3D.new()
+	l.light_color = Color(0.65, 0.3, 1.0)
+	l.light_energy = 2.5
+	l.omni_range = 5.0
+	l.position.y = 0.8
+	it.add_child(l)
+	var beam := MeshInstance3D.new() # a column of violet light, visible down the street
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.25
+	cm.bottom_radius = 0.25
+	cm.height = 14.0
+	beam.mesh = cm
+	var bmat := Mat.emissive(Color(0.65, 0.3, 1.0), 2.0).duplicate() as StandardMaterial3D
+	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bmat.albedo_color.a = 0.35
+	beam.material_override = bmat
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	beam.position.y = 7.0
+	it.add_child(beam)
+
+
 func _spawn_points(length: float) -> void:
 	var z := -6.0
 	while z > -length + 3.0:
@@ -2111,6 +2420,127 @@ func _station_light(pos: Vector3) -> void:
 
 ## One plot beside the path: a pressurised hab on legs, a greenhouse dome, a
 ## solar array farm or a rock outcrop, with the basalt cliff wall behind.
+# ---------------------------------------------------------------- wasteland
+## The Glass Flats: open desert the war rig races across. Rolling dunes,
+## wind-carved rock, sheets of black glass, burnt-out convoys, bleached bones.
+var _sand_mat: Material
+
+func _dune(pos: Vector3, r: float) -> void:
+	if _sand_mat == null:
+		_sand_mat = Mat.surface("sand_01", 4.0, Color(1.0, 0.88, 0.7), 1.0)
+	var d := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 1.0
+	sm.height = 1.0
+	sm.radial_segments = 16
+	sm.rings = 6
+	d.mesh = sm
+	d.material_override = _sand_mat
+	d.position = pos + Vector3(0, -r * 0.08, 0)
+	d.scale = Vector3(r * rng.randf_range(1.2, 2.2), r * rng.randf_range(0.25, 0.45), r)
+	d.rotation.y = rng.randf() * TAU
+	root.add_child(d)
+
+
+func _wasteland(length: float) -> void:
+	var rock := _facade_mat()
+	var glass := Mat.flat(Color(0.02, 0.03, 0.035), 0.04, 0.7)
+	var teal := Mat.emissive(Color(0.15, 0.9, 0.8), 1.5)
+	var hw := half_width
+	# Dunes rolling away on both sides, and rock outcrops / mesas further out.
+	var z := 0.0
+	while z > -length:
+		for side in [-1.0, 1.0]:
+			_dune(Vector3(side * rng.randf_range(hw + 6.0, hw + 22.0), 0, z - rng.randf_range(0.0, 10.0)), rng.randf_range(6.0, 12.0))
+			if rng.randf() < 0.35:
+				var h := rng.randf_range(8.0, 22.0)
+				var m := Props.box(root, Vector3(side * rng.randf_range(hw + 26.0, hw + 45.0), h * 0.5, z - rng.randf_range(0.0, 14.0)),
+					Vector3(rng.randf_range(8.0, 16.0), h, rng.randf_range(8.0, 16.0)), rock, false)
+				m.rotation.y = rng.randf() * TAU
+		z -= rng.randf_range(12.0, 20.0)
+	# Invisible fences far out so nobody wanders off into the glass forever.
+	for side in [-1.0, 1.0]:
+		var body := StaticBody3D.new()
+		body.collision_layer = Props.LAYER_WORLD
+		body.collision_mask = 0
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = Vector3(1.0, 10.0, length + 2.0)
+		cs.shape = bs
+		body.add_child(cs)
+		body.position = Vector3(side * (hw + 4.0), 5.0, -length * 0.5)
+		root.add_child(body)
+	# On the road: glass sheets, wrecks of the convoys that tried before, bones, rocks.
+	z = -10.0
+	while z > -length + 8.0:
+		var x := rng.randf_range(-hw + 2.0, hw - 2.0)
+		var near_center := absf(x) < 4.0
+		match rng.randi() % 5:
+			0: # a sheet of black glass, glowing teal in its cracks
+				var g := Props.box(root, Vector3(x, 0.02, z), Vector3(rng.randf_range(3.0, 7.0), 0.04, rng.randf_range(2.0, 5.0)), glass, false)
+				g.rotation.y = rng.randf() * TAU
+				var c := Props.box(root, Vector3(x, 0.05, z), Vector3(rng.randf_range(1.5, 3.0), 0.02, 0.06), teal, false)
+				c.rotation.y = rng.randf() * TAU
+			1: # a burnt-out convoy truck, off the line
+				if not near_center:
+					Props.wreck(root, Vector3(x, 0, z), rng.randf() * TAU, rng.randi(), rng.randf() < 0.2)
+			2: # a boulder
+				if not near_center:
+					Props.rock(root, Vector3(x, 0, z), rng.randi(), rng.randf() * TAU, rng.randf_range(0.6, 1.2))
+			3: # bleached bones and a skull
+				var bone := Mat.flat(Color(0.9, 0.86, 0.76), 0.6)
+				for b in 5:
+					var bn := Props.cylinder(root, Vector3(x + rng.randf_range(-1.0, 1.0), 0.05, z + rng.randf_range(-1.0, 1.0)), 0.03, rng.randf_range(0.3, 0.7), bone, Vector3(PI / 2.0, rng.randf() * TAU, 0))
+					bn.name = "Bone"
+			4: # glass spikes growing out of the sand
+				if not near_center:
+					for k in rng.randi_range(3, 6):
+						var sp := MeshInstance3D.new()
+						var cm := CylinderMesh.new()
+						cm.top_radius = 0.0
+						cm.bottom_radius = rng.randf_range(0.15, 0.35)
+						cm.height = rng.randf_range(1.0, 2.8)
+						cm.radial_segments = 5
+						sp.mesh = cm
+						sp.material_override = glass if k % 3 else teal
+						sp.position = Vector3(x + rng.randf_range(-1.2, 1.2), cm.height * 0.4, z + rng.randf_range(-1.2, 1.2))
+						sp.rotation = Vector3(rng.randf_range(-0.4, 0.4), 0, rng.randf_range(-0.4, 0.4))
+						root.add_child(sp)
+		z -= rng.randf_range(7.0, 13.0)
+
+
+## The orbital lifter Halcyon on its pad beside the survey station.
+func _lifter() -> void:
+	var F: float = -float(_seg["len"]) - 0.5
+	var hull := Mat.flat(Color(0.82, 0.83, 0.86), 0.35, 0.6)
+	var dark := Mat.flat(Color(0.12, 0.13, 0.15), 0.4, 0.8)
+	var pad_c := Vector3(-18.0, 0, F - 4.0)
+	Props.cylinder(root, pad_c + Vector3(0, 0.1, 0), 9.0, 0.2, Mat.flat(Color(0.25, 0.25, 0.27), 0.7, 0.2))
+	Props.cylinder(root, pad_c + Vector3(0, 9.0, 0), 2.8, 18.0, hull)
+	var nose := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.0
+	cm.bottom_radius = 2.8
+	cm.height = 6.0
+	nose.mesh = cm
+	nose.material_override = hull
+	nose.position = pad_c + Vector3(0, 21.0, 0)
+	root.add_child(nose)
+	for a in 4:
+		var ang := a * PI / 2.0
+		var fin := Props.box(root, pad_c + Vector3(cos(ang) * 3.4, 3.0, sin(ang) * 3.4), Vector3(0.3, 6.0, 2.4), dark, true)
+		fin.rotation.y = -ang
+	for a2 in 3:
+		var ang2 := a2 * TAU / 3.0
+		var l := OmniLight3D.new()
+		l.light_color = Color(1.0, 0.5, 0.2)
+		l.light_energy = 3.0
+		l.omni_range = 8.0
+		l.position = pad_c + Vector3(cos(ang2) * 2.0, 0.8, sin(ang2) * 2.0)
+		root.add_child(l)
+	_sign("LIFTER HALCYON  -  SURVEY STATION GF-3", pad_c + Vector3(0, 12.0, 3.0), 0.0, Color(1.0, 0.6, 0.2))
+
+
 # ---------------------------------------------------------------- mountain
 ## The ascent of Mount Kell: a switchback trail between granite cliffs that
 ## climb higher the further you go, snow-capped, pines on the ledges, red
@@ -2174,6 +2604,130 @@ func _mountain_plot(side: float, z_start: float, w: float) -> void:
 	root.add_child(drift)
 	for t in rng.randi_range(1, 3): # pines on the ledge
 		_pine(Vector3(x0 - side * rng.randf_range(0.5, 2.0), 0, cz + rng.randf_range(-w * 0.4, w * 0.4)), rng.randf_range(5.0, 9.0))
+
+
+## Story recorders ("recorder" events): a blinking field recorder lying by
+## the side of the route. Press E to play it (voiced, for you alone).
+func _place_recorders() -> void:
+	var prev := root
+	root = base
+	var n := 0
+	for e in chapter.get("events", []):
+		if e.get("type", "") != "recorder":
+			continue
+		var d := float(e["at"])
+		var pos := point_at(info["path"], d)
+		var fwd := dir_at(info["path"], d)
+		var right := Vector3(-fwd.z, 0, fwd.x)
+		pos += right * (half_width - 3.0)
+		var it := _interactable("Recorder%d" % n, pos, "recorder", "Play the recording (%s)" % String(e["speaker"]).capitalize(), 0.0, true,
+			{"speaker": e["speaker"], "text": e["text"]})
+		it.radius = 2.8
+		var box := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.3, 0.12, 0.2)
+		box.mesh = bm
+		box.material_override = Mat.flat(Color(0.9, 0.55, 0.1), 0.5, 0.4)
+		box.position.y = 0.06
+		it.add_child(box)
+		var blink := OmniLight3D.new()
+		blink.light_color = Color(1.0, 0.25, 0.1)
+		blink.light_energy = 1.5
+		blink.omni_range = 3.0
+		blink.position.y = 0.3
+		blink.set_script(preload("res://scripts/fx/flicker.gd"))
+		it.add_child(blink)
+		n += 1
+	root = prev
+
+
+## A ladder against a wall. Its local -Z faces the wall; you climb from the
+## +Z side (player._ladder_tick). h = how high it goes.
+func _ladder(parent: Node3D, pos: Vector3, h: float, yaw: float) -> void:
+	var l := Node3D.new()
+	l.name = "Ladder"
+	l.position = pos
+	l.rotation.y = yaw
+	l.set_meta("h", h)
+	l.add_to_group("ladders")
+	parent.add_child(l)
+	var steel := Mat.flat(Color(0.75, 0.55, 0.15), 0.4, 0.8)
+	for x in [-0.25, 0.25]:
+		Props.box(l, Vector3(x, h * 0.5 + 0.3, 0.05), Vector3(0.05, h + 0.6, 0.05), steel, false)
+	var y := 0.3
+	while y < h + 0.2:
+		Props.box(l, Vector3(0, y, 0.05), Vector3(0.5, 0.035, 0.035), steel, false)
+		y += 0.3
+
+
+## The Ascent's crevasse: a bottomless blue crack across the glacier,
+## crossed Everest-style on aluminium ladders lashed end to end and laid flat,
+## with fixed ropes either side. Fall in and you lose health and climb out
+## where you started (level._check_falls).
+func _crevasse(node: Node3D, cz: float, gap: float) -> void:
+	_mountain_mats()
+	var depth := 45.0
+	var wide := width + 46.0
+	var ice := Mat.flat(Color(0.45, 0.62, 0.78), 0.1, 0.0)
+	var deep := Mat.flat(Color(0.02, 0.04, 0.08), 0.9, 0.0)
+	Props.box(node, Vector3(-8.0, -depth, cz), Vector3(wide, 1.0, gap * 2.0), deep, true) # far, far down
+	for zz in [cz + gap + 0.5, cz - gap - 0.5]: # sheer ice walls
+		Props.box(node, Vector3(-8.0, -depth * 0.5, zz), Vector3(wide, depth, 1.0), ice, true)
+	for k in 6: # snow overhangs and icicles at the lip
+		var x := rng.randf_range(-KERB, KERB)
+		for zz2 in [cz + gap - 0.1, cz - gap + 0.1]:
+			var ic := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.12
+			cm.bottom_radius = 0.0
+			cm.height = rng.randf_range(0.6, 1.6)
+			ic.mesh = cm
+			ic.material_override = ice
+			ic.position = Vector3(x, -cm.height * 0.5, zz2)
+			node.add_child(ic)
+	# The ladder bridge: two ladders end to end, lying flat, lashed with rope.
+	var alu := Mat.flat(Color(0.78, 0.8, 0.84), 0.3, 0.9)
+	var rope := Mat.flat(Color(0.9, 0.35, 0.05), 0.6, 0.0)
+	var span := gap * 2.0 + 2.4
+	for x in [-0.27, 0.27]:
+		Props.box(node, Vector3(x, 0.0, cz), Vector3(0.05, 0.07, span), alu, false)
+	var z := cz + span * 0.5 - 0.15
+	while z > cz - span * 0.5:
+		Props.box(node, Vector3(0, 0.02, z), Vector3(0.56, 0.035, 0.04), alu, false)
+		z -= 0.3
+	var walk := Props.box(node, Vector3(0, -0.04, cz), Vector3(0.62, 0.08, span), alu, true) # what you actually walk on
+	for ch in walk.get_children():
+		if ch is MeshInstance3D:
+			ch.visible = false
+	Props.box(node, Vector3(0, 0.03, cz), Vector3(0.62, 0.05, 0.12), rope, false) # the lashing in the middle
+	for x2 in [-0.7, 0.7]: # fixed-rope handrails, staked into the ice both sides
+		for e in [1.0, -1.0]:
+			Props.cylinder(node, Vector3(x2, 0.55, cz + e * (span * 0.5 + 0.4)), 0.035, 1.1, _bark_mat)
+		Props.cylinder(node, Vector3(x2, 1.0, cz), 0.012, span + 0.8, rope, Vector3(PI / 2.0, 0, 0))
+	var l := OmniLight3D.new() # a faint blue glow from the depths
+	l.light_color = Color(0.3, 0.6, 1.0)
+	l.light_energy = 1.2
+	l.omni_range = 12.0
+	l.position = Vector3(0, -6.0, cz)
+	node.add_child(l)
+	info["crevasse"] = {"y": (node.transform * Vector3(0, 0, cz)).y, "respawn": node.transform * Vector3(0, 0.4, cz + gap + 2.5),
+		"center": node.transform * Vector3(0, 0, cz), "gap": gap}
+
+
+## A rock step across the trail: a 3.5 m sheer face with two fixed ladders.
+## The far side slopes back down, so whatever is waiting up there can come at you.
+func _rock_step(node: Node3D, z0: float) -> void:
+	var rock := _facade_mat()
+	var x0 := -(KERB + 3.5)
+	var x1 := half_width + 7.0
+	var cx := (x0 + x1) * 0.5
+	var h := 3.5
+	Props.box(node, Vector3(cx, h * 0.5, z0 - 3.0), Vector3(x1 - x0, h, 6.0), rock, true)
+	Props.box(node, Vector3(cx, h + 0.15, z0 - 3.0), Vector3(x1 - x0, 0.3, 6.0), _snow_mat, false)
+	var ramp := Props.box(node, Vector3(cx, h * 0.5 - 0.3, z0 - 6.0 - 4.0), Vector3(x1 - x0, 0.6, 8.6), rock, true)
+	ramp.rotation.x = -atan2(h, 8.0)
+	for x in [-4.0, 4.0]:
+		_ladder(node, Vector3(x, 0.0, z0 + 0.05), h, 0.0)
 
 
 ## The open side of the trail: a snow berm, boulders and a rope fence at the
@@ -2397,9 +2951,69 @@ func _mountain_props(length: float) -> void:
 ## The Saint Veyra cache: a cave in the summit rock where the trail ends.
 ## Crystal light, research crates, a rack of prototype weapons, a case of
 ## combat serums, and the beacon (the chapter ends in here).
-func _cave() -> void:
+## Transform from root's space to the level's (root may be nested).
+func _root_xf() -> Transform3D:
+	var xf := root.transform
+	var n := root.get_parent()
+	while n != null and n != base:
+		xf = (n as Node3D).transform * xf
+		n = n.get_parent()
+	return xf
+
+
+## The summit: a 16 m cliff across the end of the trail and one way up, two
+## long fixed ladders side by side. The infected climb the face with you
+## (level.gd starts them when you reach the foot). The cave is on top.
+const SUMMIT_H := 16.0
+
+func _summit_climb() -> void:
 	_mountain_mats()
-	var F: float = -float(_seg["len"]) - 0.5
+	var L: float = _seg["len"]
+	var seg: Node3D = _seg["node"]
+	var foot: Vector3 = seg.transform * Vector3(0, 0, -L + 8.0)
+	var fwd := -seg.transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	var cliff := Node3D.new()
+	cliff.name = "Summit"
+	base.add_child(cliff)
+	cliff.transform = Transform3D(Basis(Vector3.UP, atan2(-fwd.x, -fwd.z)), foot)
+	var prev := root
+	root = cliff
+	var CH := SUMMIT_H
+	var rock := Mat.surface("concrete_wall_008", 6.0, Color(0.3, 0.32, 0.36))
+	Props.box(root, Vector3(0, CH * 0.5 - 3.0, -22.0), Vector3(90.0, CH + 6.0, 44.0), rock, true) # the cliff and plateau
+	Props.box(root, Vector3(0, CH + 0.06, -22.0), Vector3(90.0, 0.12, 44.0), _snow_mat, false)
+	for x in [-34.0, -24.0, -14.0, -7.0, 7.0, 14.0, 24.0, 34.0]: # crags breaking up the face, clear of the ladders
+		_crag(Vector3(x + rng.randf_range(-1.5, 1.5), -2.0, -1.5), CH * rng.randf_range(1.05, 1.5), rng.randf_range(3.5, 6.0), 0.0)
+	# A sheet of blue water-ice down the middle of the face: the climbing line.
+	Props.box(root, Vector3(0, CH * 0.5 - 0.5, 0.1), Vector3(9.0, CH + 1.0, 0.25), Mat.flat(Color(0.55, 0.75, 0.95), 0.08, 0.0), false)
+	var climb := _interactable("IceClimb", Vector3(0, 1.2, 1.2), "ice_climb", "Draw your ice axes and climb", 0.0, true)
+	climb.radius = 4.5
+	for k in 4: # work lights bolted to the face
+		var lamp := OmniLight3D.new()
+		lamp.light_color = Color(1.0, 0.85, 0.6)
+		lamp.light_energy = 1.6
+		lamp.omni_range = 7.0
+		lamp.position = Vector3(0, 2.0 + k * 4.0, 1.2)
+		root.add_child(lamp)
+		Props.box(root, Vector3(0, 2.0 + k * 4.0, 0.15), Vector3(0.3, 0.2, 0.2), Mat.emissive(Color(1.0, 0.85, 0.6), 4.0), false)
+	_sign("SAINT VEYRA CACHE  -  ICE FACE  -  16 M", Vector3(-6.5, 3.0, 0.3), 0.0, Color(1.0, 0.6, 0.2))
+	info["summit"] = {"xf": cliff.transform, "h": CH}
+	# The cave sits back from the cliff edge, on the plateau.
+	var top := Node3D.new()
+	top.name = "SummitTop"
+	top.position = Vector3(0, CH, -9.0)
+	cliff.add_child(top)
+	root = top
+	_cave(0.0)
+	root = prev
+
+
+func _cave(F: float = INF) -> void:
+	_mountain_mats()
+	if F == INF:
+		F = -float(_seg["len"]) - 0.5
 	var hw := half_width + 1.0
 	var rock := Mat.surface("concrete_wall_008", 5.0, Color(0.28, 0.3, 0.34))
 	var H := 26.0
@@ -2436,6 +3050,12 @@ func _cave() -> void:
 		root.add_child(ic)
 	_flare(Vector3(-3.2, 0, F + 1.0))
 	_flare(Vector3(3.2, 0, F + 1.0))
+	# The survey team froze the cache door shut: break the ice (hold E).
+	var ice_wall := Props.box(root, Vector3(0, 2.25, F - 1.0), Vector3(5.0, 4.5, 1.6), Mat.flat(Color(0.6, 0.82, 1.0), 0.05, 0.0), true)
+	ice_wall.name = "IceSeal"
+	info["ice_seal"] = ice_wall
+	var seal_it := _interactable("IceSealUse", Vector3(0, 1.2, F + 0.6), "ice_seal", "Break the ice seal on the cache (hold E)", 3.0)
+	seal_it.radius = 3.0
 	# The chamber: 14 m wide, 12 m deep, 5.5 m high.
 	var cz := F - 8.0
 	Props.box(root, Vector3(-7.5, 3.0, cz), Vector3(1.0, 6.0, 13.0), rock, true)
@@ -2521,7 +3141,7 @@ func _cave() -> void:
 		sl.position = Vector3(0, 0.3, 0)
 		it.add_child(sl)
 	# The beacon and the end zone: the whole chamber.
-	info["end_zone"] = root.transform * AABB(Vector3(-7.0, -1.0, cz - 6.0), Vector3(14.0, 5.0, 12.0))
+	info["end_zone"] = _root_xf() * AABB(Vector3(-7.0, -1.0, cz - 6.0), Vector3(14.0, 5.0, 12.0))
 	var bp := Vector3(-3.0, 0, cz - 2.0)
 	Props.cylinder(root, bp + Vector3(0, 0.6, 0), 0.08, 1.2, steel)
 	var head_mat := Mat.emissive(Color(1.0, 0.15, 0.08), 0.2).duplicate() as StandardMaterial3D

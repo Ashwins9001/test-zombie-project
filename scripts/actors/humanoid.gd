@@ -799,6 +799,24 @@ func _pose_survivor_crouch(speed: float) -> void:
 
 
 ## Limp, sprawled limbs for a corpse. The owner rotates the whole body to the floor.
+## Ice-axe climbing on a vertical face: arms overhead, swinging alternately,
+## knees driving up, chest against the ice. `t` advances with height climbed.
+func pose_climb(t: float) -> void:
+	var s := sin(t * PI * 2.0)
+	l_shoulder.rotation = Vector3(2.7 + s * 0.35, 0.0, 0.25)
+	r_shoulder.rotation = Vector3(2.7 - s * 0.35, 0.0, -0.25)
+	l_elbow.rotation.x = 0.5 - s * 0.35
+	r_elbow.rotation.x = 0.5 + s * 0.35
+	l_hip.rotation = Vector3(0.55 - s * 0.35, 0, 0)
+	r_hip.rotation = Vector3(0.55 + s * 0.35, 0, 0)
+	l_knee.rotation.x = -(0.9 - s * 0.4)
+	r_knee.rotation.x = -(0.9 + s * 0.4)
+	hips.position.y = 0.95
+	hips.rotation = Vector3.ZERO
+	spine.rotation = Vector3(-0.12, s * 0.08, 0)
+	head.rotation = Vector3(-0.35, 0, 0)
+
+
 func pose_dead() -> void:
 	pose = Pose.DEAD
 	if external:

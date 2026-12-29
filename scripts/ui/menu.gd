@@ -682,9 +682,23 @@ void fragment() {
 	help.visible = false
 	main_panel.add_child(_rail_button("04", "ARMORY", "Body, face, hair, armour sets, paint and visor.", _open_armory))
 	main_panel.add_child(_rail_button("05", "GUNSMITH", "Camos for every weapon: tiger, damascus, diamond, dark matter...", _open_gunsmith))
-	main_panel.add_child(_rail_button("06", "GUNSHIP PLAYTEST", "Take Vesper's gunship Corvid up for a free flight.", _on_heli_playtest))
+	var diff_btn := _rail_button("06", "", "", func(): pass)
+	var set_diff_text := func():
+		var d := clampi(int(Game.settings.get("difficulty", 1)), 0, 3)
+		diff_btn.text = "06   DIFFICULTY:  %s" % Game.DIFFICULTIES[d]
+		if _hint:
+			_hint.text = "> " + Game.DIFFICULTY_DESC[d]
+	diff_btn.pressed.connect(func():
+		Game.settings["difficulty"] = (int(Game.settings.get("difficulty", 1)) + 1) % 4
+		Game.save_settings()
+		set_diff_text.call())
+	diff_btn.mouse_entered.connect(func(): set_diff_text.call())
+	set_diff_text.call()
+	main_panel.add_child(diff_btn)
 	main_panel.add_child(_rail_button("07", "SETTINGS", "Graphics, field of view, audio and quality.", func(): settings_panel.visible = true))
-	main_panel.add_child(_rail_button("08", "CONTROLS", "Every key binding, slides and slide-cancelling.", func(): help.visible = not help.visible))
+	main_panel.add_child(_rail_button("08", "CONTROLS", "Rebind any key or mouse button.", func():
+		help.visible = not help.visible
+		_refresh_binds()))
 	var row2 := HBoxContainer.new()
 	row2.add_theme_constant_override("separation", 8)
 	row2.add_child(_rail_button("<", "BACK", "Back to the signal.", _go_title, 196))
@@ -812,8 +826,72 @@ void fragment() {
 	help.offset_top = -380
 	help.offset_right = -56
 	help.offset_bottom = -50
-	var help_text := UI.label("CONTROLS\n\nWASD move   SHIFT sprint (uses stamina)   SPACE jump\nC / CTRL crouch  -  while running: SLIDE\n(jump during a slide to slide-cancel with a speed boost)\nLEFT CLICK shoot   RIGHT CLICK aim down sights\nG melee   R reload   Z / MMB shove   V inspect   E use / revive\nT first / third person   L flashlight   Y infrared sight   B build barricade\nHELICOPTER: mouse steer  W/S A/D  SPACE/C up/down  SHIFT boost  LMB nose gun  RMB missiles\n1 / 2 / 3 / wheel switch weapons (3 = special)\nH trauma kit   Q combat stim   X grenade   F firebomb\nESC menu   F11 fullscreen\n\nStick together. Reach the next shelter.", 17, Color(0.8, 0.78, 0.74))
-	help.add_child(help_text)
+	var hcol := VBoxContainer.new()
+	hcol.add_theme_constant_override("separation", 6)
+	help.add_child(hcol)
+	var htop := HBoxContainer.new()
+	htop.add_child(UI.label("CONTROLS  //  click a binding, then press a key", 16, Color(CYAN, 0.9)))
+	hcol.add_child(htop)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(520, 300)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	hcol.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	for pair in Game.REBINDABLE:
+		var action: String = pair[0]
+		var row := HBoxContainer.new()
+		var lab := UI.label(String(pair[1]), 16, Color(0.82, 0.84, 0.88))
+		lab.custom_minimum_size = Vector2(250, 0)
+		row.add_child(lab)
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(230, 32)
+		b.add_theme_font_size_override("font_size", 15)
+		b.pressed.connect(func():
+			_rebinding = action
+			b.text = "PRESS A KEY...  (ESC cancels)")
+		row.add_child(b)
+		list.add_child(row)
+		_bind_buttons[action] = b
+	var hb2 := HBoxContainer.new()
+	hb2.add_theme_constant_override("separation", 8)
+	hb2.add_child(UI.button("RESET DEFAULTS", func():
+		Game.reset_binds()
+		_refresh_binds(), 250))
+	hb2.add_child(UI.button("CLOSE", func(): help.visible = false, 250))
+	hcol.add_child(hb2)
+	hcol.add_child(UI.label("Slide: crouch while sprinting. Slide-cancel: jump mid-slide for a speed boost.", 13, Color(0.7, 0.72, 0.76)))
+	_refresh_binds()
+
+
+var _rebinding := ""
+var _bind_buttons := {}
+
+func _refresh_binds() -> void:
+	for action in _bind_buttons.keys():
+		(_bind_buttons[action] as Button).text = Game.bind_label(action)
+
+
+func _input(event: InputEvent) -> void:
+	if _rebinding == "":
+		return
+	var ok := false
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.physical_keycode == KEY_ESCAPE or event.keycode == KEY_ESCAPE:
+			_rebinding = ""
+			_refresh_binds()
+			get_viewport().set_input_as_handled()
+			return
+		ok = true
+	elif event is InputEventMouseButton and event.pressed:
+		ok = true
+	if ok:
+		Game.set_bind(_rebinding, event)
+		_rebinding = ""
+		_refresh_binds()
+		Sfx.play_ui("helmet_click", -6.0, 0.0)
+		get_viewport().set_input_as_handled()
 
 
 func _pick_chapter(dir: int) -> void:
@@ -835,7 +913,7 @@ func _update_dossier() -> void:
 	_dossier["obj"].text = "OBJECTIVE  //  " + String(ch.get("objective", "")).to_upper()
 	var terrain := {"residential": "crash site, suburbs", "downtown": "downtown", "industrial": "flooded depot", "highway": "overpass",
 		"mountain": "glacier, alpine summit", "hospital": "hospital district", "beach": "beach district", "desert": "desert",
-		"station": "orbital station", "mars": "martian surface"}
+		"station": "orbital station", "mars": "martian surface", "wasteland": "open glass desert"}
 	var weather := String(ch.get("weather", "rain" if ch.get("rain", false) else "clear"))
 	var t := "TERRAIN  %s     WEATHER  %s" % [String(terrain.get(ch.get("style", ""), ch.get("style", ""))).to_upper(), weather.to_upper()]
 	if ch.has("flood"):
@@ -1250,7 +1328,7 @@ var _gs_camo_buttons: Array = []
 func _build_gunsmith() -> void:
 	for id in Catalog.WEAPONS:
 		var w: Dictionary = Catalog.WEAPONS[id]
-		if String(w.get("kind", "")) in ["melee", "saw", "sword", "beam", "flame"] or String(id).begins_with("akimbo_"):
+		if String(w.get("kind", "")) in ["melee", "saw", "sword"] or String(id).begins_with("akimbo_"):
 			continue
 		_gs_weapons.append(id)
 	gunsmith_screen = Control.new()

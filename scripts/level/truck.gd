@@ -48,6 +48,17 @@ var _yaw := 0.0
 var _claw_t := 0.0
 var _engine: AudioStreamPlayer3D
 var _bed_zone: AABB
+## Drivable (The Run): a player can take the wheel from Rook. The driver's
+## WASD goes to the host: W floors it, S brakes, A/D steer across the road.
+var driver_peer := 0
+var lat := 0.0 # sideways offset from the road's centre line
+var drivable := false
+var chase := false
+var lat_limit := 10.0
+var _input := Vector2.ZERO
+var _input_age := 0.0
+var _chase_t := 4.0
+var _rook: Node3D
 
 
 func setup(lvl, route_path: Array, cfg: Dictionary, length: float) -> void:
@@ -59,7 +70,10 @@ func setup(lvl, route_path: Array, cfg: Dictionary, length: float) -> void:
 	max_speed = float(cfg.get("speed", 8.5))
 	stops = (cfg.get("stops", []) as Array).duplicate()
 	end_dist = length - 16.0
-	NetUtil.add_synchronizer(self, ["net_dist", "hp", "state"], 0.05)
+	drivable = cfg.get("drivable", false)
+	chase = cfg.get("chase", false)
+	lat_limit = maxf(2.0, float(lvl.builder.half_width) - 3.5)
+	NetUtil.add_synchronizer(self, ["net_dist", "hp", "state", "driver_peer", "lat"], 0.05)
 
 
 func _ready() -> void:
@@ -138,6 +152,7 @@ func _build() -> void:
 	rook.pose = Humanoid.Pose.CROUCH # seated
 	add_child(rook)
 	rook.animate(0.0, 0.0)
+	_rook = rook
 	# "Climb aboard" from anywhere around the truck.
 	var it := Interactable.new()
 	it.name = "TruckBoard"
@@ -145,6 +160,15 @@ func _build() -> void:
 	it.radius = 3.5
 	it.position = Vector3(0, 1.0, 3.6)
 	add_child(it)
+	if drivable:
+		var wheel := Interactable.new()
+		wheel.name = "TruckWheel"
+		wheel.configure("truck_wheel", "Take the wheel from Rook", 0.0, false)
+		wheel.radius = 2.6
+		wheel.position = Vector3(-1.6, 1.2, -2.6) # at the driver's door
+		add_child(wheel)
+		if level:
+			level.info["interactables"]["TruckWheel"] = wheel
 	# Engine.
 	_engine = AudioStreamPlayer3D.new()
 	_engine.stream = Sfx.streams["saw_loop"][0]
@@ -191,6 +215,23 @@ func _vis(pos: Vector3, size: Vector3, mat: Material) -> void:
 # ---------------------------------------------------------------- queries
 
 ## World-space point in the middle of the flatbed.
+func driver_seat() -> Vector3:
+	return global_transform * Vector3(-0.55, 0.55, -2.55)
+
+
+## Host: the driver's controls, ~20 times a second.
+@rpc("any_peer", "call_local", "unreliable")
+func drive_input(v: Vector2) -> void:
+	if multiplayer.is_server() and Net.sender_id() == driver_peer:
+		_input = v
+		_input_age = 0.0
+
+
+func set_local_input(v: Vector2) -> void:
+	_input = v
+	_input_age = 0.0
+
+
 func bed_point() -> Vector3:
 	return global_transform * Vector3(randf_range(-0.6, 0.6), BED_HEIGHT + 0.2, randf_range(0.0, 2.2))
 
@@ -219,6 +260,8 @@ func _physics_process(delta: float) -> void:
 	else:
 		dist = lerpf(dist, net_dist, minf(delta * 8.0, 1.0))
 	_place(false)
+	if _rook:
+		_rook.visible = driver_peer == 0 # Rook slides over when you take the wheel
 	_engine.pitch_scale = lerpf(_engine.pitch_scale, 0.3 + speed * 0.05, delta * 3.0)
 	for wmi in _wheels:
 		wmi.rotate_object_local(Vector3.RIGHT, -speed * delta / 0.56)
@@ -238,9 +281,18 @@ func _server_drive(delta: float) -> void:
 	for p in level.get_players():
 		if not p.dead:
 			alive += 1
-			if is_aboard(p):
+			if is_aboard(p) or p.peer_id == driver_peer:
 				aboard += 1
 	var want := max_speed
+	_input_age += delta
+	if driver_peer != 0:
+		if _input_age > 0.5:
+			_input = Vector2.ZERO
+		# W floors it, S brakes, nothing = cruise. A/D steer across the road.
+		want = 15.5 if _input.y < -0.2 else (0.0 if _input.y > 0.2 else max_speed * 0.8)
+		lat = clampf(lat + _input.x * delta * minf(speed, 9.0) * 0.9, -lat_limit, lat_limit)
+	else:
+		lat = move_toward(lat, 0.0, delta * 1.5)
 	var new_state := State.DRIVING
 	if alive == 0 or aboard * 2 < alive or aboard == 0:
 		want = 0.0
@@ -265,6 +317,46 @@ func _server_drive(delta: float) -> void:
 	if _claw_t <= 0.0:
 		_claw_t = 0.5
 		_tick_enemies()
+	if chase and state == State.DRIVING:
+		_chase_tick(delta)
+
+
+## Host: the Glass Flats hunt the engine noise. Packs of chasers burst out
+## of the dunes behind and beside the rig while it's moving.
+func _chase_tick(delta: float) -> void:
+	_chase_t -= delta
+	if _chase_t > 0.0:
+		return
+	_chase_t = randf_range(2.2, 4.0) / Game.difficulty_value("horde")
+	var alive := 0
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if not z.is_dead():
+			alive += 1
+	if alive > 36:
+		return
+	var table: Dictionary = level.chapter.get("specials", {"runner": 1})
+	var fwd := -global_transform.basis.z
+	var right := global_transform.basis.x
+	var n: int = randi_range(2, 4) + int(level.alive_player_count()) / 2
+	var ahead := randf() < 0.35
+	for i in n:
+		var total := 0.0
+		for k in table.keys():
+			total += float(table[k])
+		var r := randf() * total
+		var kind := "runner"
+		for k in table.keys():
+			r -= float(table[k])
+			if r <= 0.0:
+				kind = k
+				break
+		var pos := global_position
+		if ahead: # out of the dunes ahead, off to the side
+			pos += fwd * randf_range(35.0, 50.0) + right * (randf_range(14.0, 22.0) * (1.0 if randf() < 0.5 else -1.0))
+		else:
+			pos += -fwd * randf_range(22.0, 38.0) + right * randf_range(-16.0, 16.0)
+		pos.y = global_position.y + 0.3
+		level.spawn_zombie(kind, pos, true)
 
 
 ## Host: enemies claw at the armour; anything in front gets run over.
@@ -278,6 +370,11 @@ func _tick_enemies() -> void:
 		var d := distance_to(z.global_position)
 		if speed > 2.5 and z.global_position.distance_to(front) < 2.4:
 			z.server_knock(fwd + Vector3.UP * 0.3, 10.0 if not z.is_boss else 2.0, 160.0 if not z.is_boss else 30.0, 0)
+		elif z.zombie_type == "ravager" and d < 1.9 and z.special_cd <= 0.0:
+			z.special_cd = 2.5 # the ram: a slam into the armour, and it bounces off
+			damage(22.0)
+			z.server_knock((z.global_position - global_position).normalized() + Vector3.UP * 0.2, 7.0, 0.0, 0)
+			level.play_sound_at.rpc("slam", z.global_position, 4.0)
 		elif d < 1.6 and z.zombie_type != "wisp":
 			clawing += 3 if z.is_boss else 1
 	if clawing > 0:
@@ -314,7 +411,12 @@ func _place(snap: bool) -> void:
 	if dir.length() > 0.1:
 		target_yaw = atan2(-dir.x, -dir.z)
 	_yaw = target_yaw if snap else lerp_angle(_yaw, target_yaw, minf(get_physics_process_delta_time() * 2.5, 1.0))
-	global_transform = Transform3D(Basis(Vector3.UP, _yaw), Vector3(pos.x, 0.0, pos.z))
+	var b := Basis(Vector3.UP, _yaw)
+	var steer := 0.0
+	if driver_peer != 0:
+		steer = -_input.x * 0.12
+	pos += b.x * lat
+	global_transform = Transform3D(Basis(Vector3.UP, _yaw + steer), Vector3(pos.x, 0.0, pos.z))
 
 
 ## Everyone: blow it up.

@@ -1,6 +1,6 @@
 # Dark Matter
 
-A gritty sci-fi co-op shooter made with [Godot 4.8](https://godotengine.org/) and GDScript. Up to four players fight through a quarantined colony city, up a glacier, across its sunlit beach district and the desert, then out to an orbital station and Mars, across eleven story chapters. Between chapters you buy weapons and supplies.
+A gritty sci-fi co-op shooter made with [Godot 4.8](https://godotengine.org/) and GDScript. Up to four players fight through a quarantined colony city, up a glacier, through a hospital, across a desert in a war rig, then out to an orbital station and Mars, across six story chapters. Between chapters you buy weapons and supplies.
 
 > *Tethys Colony. Nine days ago the research ship Saint Veyra fell out of orbit onto Harrow Bay. Whatever it carried grows in the dark, and it glows. The quarantine fleet fires on the city at dawn. The evac hydrofoil Marigold is waiting at the docks.*
 
@@ -10,20 +10,18 @@ The tone mixes an arcade feel (fast movement, slide-cancelling, score popups, ki
 
 | | |
 | --- | --- |
-| ![Chapter 1: Lights Out](docs/screenshots/ch1_lights_out.png) **1. Lights Out** | ![Chapter 2: The Nest](docs/screenshots/ch2_the_nest.png) **2. The Nest** |
-| ![Chapter 3: Depot 9](docs/screenshots/ch3_depot9.png) **3. Depot 9** | ![Chapter 4: The Overpass](docs/screenshots/ch4_the_overpass.png) **4. The Overpass** |
-| ![Chapter 5: The Run](docs/screenshots/ch5_the_run.png) **5. The Run** | ![Chapter 6: Mercy General](docs/screenshots/ch6_mercy_general.png) **6. Mercy General** (the gunship's helmet display) |
-| ![Chapter 7: Brightwater](docs/screenshots/ch7_brightwater.png) **7. Brightwater** | ![Chapter 8: Glass Flats](docs/screenshots/ch8_glass_flats.png) **8. Glass Flats** |
+| ![Chapter 1: Lights Out](docs/screenshots/ch1_lights_out.png) **1. Lights Out** | ![Chapter 2: The Ascent](docs/screenshots/ch2_the_ascent.png) **2. The Ascent** |
+| ![Chapter 3: Mercy General](docs/screenshots/ch3_mercy_general.png) **3. Mercy General** | ![Chapter 4: The Run](docs/screenshots/ch4_the_run.png) **4. The Run** |
+| ![Chapter 5: Kestrel Station](docs/screenshots/ch5_kestrel.png) **5. Kestrel Station** | ![Finale: Red Silence](docs/screenshots/ch6_red_silence.png) **Finale: Red Silence** |
 
-Screenshots are taken by the game itself: `--shot=docs/screenshots/x.png --shot_at=40 --shot_tp --shot_quit` (see the dev flags below).
+Screenshots are taken by the game itself: `--shot=docs/screenshots/x.png --shot_delay=16 --start_at=60` (see the dev flags below).
 
 ## Running it
 
 1. Open Godot 4.8. In the Project Manager, click **Import**, pick this folder's `project.godot`, then click **Edit**.
 2. Press **F5** to play from the main menu.
-3. **Playtest: Gunship** on the main menu drops you straight into the gunship's pilot seat on the Calder Street Clinic roof.
-4. Press **F6** while `scenes/level.tscn` is open to jump straight into chapter 1.
-5. `tools/character_preview.tscn` (F6) shows the character placeholders, or your own models, side by side.
+3. Press **F6** while `scenes/level.tscn` is open to jump straight into chapter 1.
+4. `tools/character_preview.tscn` (F6) shows the character placeholders, or your own models, side by side.
 
 ### Co-op
 
@@ -42,7 +40,7 @@ Godot_v4.8-stable_win64.exe --path . -- --join=127.0.0.1 --name=Guest
 
 | Flag | Effect |
 | --- | --- |
-| `--solo`, `--chapter=N` (0-7) | Start the campaign at chapter N |
+| `--solo`, `--chapter=N` (0-5) | Start the campaign at chapter N |
 | `--start_at=M` | Start M metres along the route (on the truck bed in The Run) |
 | `--heliplay` | Start Mercy General in the gunship's pilot seat |
 | `--autodoor`, `--testhorde`, `--skipcutscene` | Open the shelter door / send a horde / skip cutscenes |
@@ -52,22 +50,49 @@ Godot_v4.8-stable_win64.exe --path . -- --join=127.0.0.1 --name=Guest
 | `--autoheli`, `--autowreck`, `--autoclear`, `--autobarricade` | Test robots: autopilot the gunship (clear and land on each rescue roof, then Mercy General's pad) / plant wreck charges / kill each holdout wave / build a barricade on spawn |
 | `--autostairdoor` | After the autopilot lands: open Mercy General's stairwell door and step out onto the roof |
 | `--autoshelter`, `--forcecutscene` | Jump everyone into the shelter and light the beacon / play cutscenes even in a headless test run |
+| `--endtest` | Jump into the end zone and light the beacon: fight the final stand |
+| `--wonderfire=blackhole\|control\|freeze`, `--wondertest` | Spawn ten infected ahead and fire a wonder weapon at them, printing who's frozen / charmed / pulled / killed / stand at the wonder case and open it |
+| `--tp=x,y,z,yaw,pitch` | Put player 1 at a spot (degrees), for screenshots |
 | `--shot=C:/x.png --shot_delay=S --shot_quit`, `--shot_tp` | Save a screenshot after S seconds (optionally third person) |
 | `--shot_at=M`, `--shot_turn=R` | Before the screenshot, move to M metres along the route, facing along it (plus R radians) |
+
+## Sharing a playtest build with friends
+
+The game exports as a single Windows program (no install needed):
+
+1. In Godot: **Project → Export… → Windows Desktop → Export Project**, or from a terminal:
+   `Godot_v4.8-stable_win64_console.exe --headless --path . --export-release "Windows Desktop" build/DarkMatter/DarkMatter.exe`
+2. Zip the `build/DarkMatter` folder (it holds `DarkMatter.exe` and `HOW TO PLAY.txt`).
+3. Your friends unzip it anywhere and double-click **DarkMatter.exe**. Windows SmartScreen may warn about an unknown publisher: **More info → Run anyway**. For co-op, one of you picks **Host Co-op** and the others **Join** with the host's IP (see [Co-op](#co-op)).
+
+The zip is bigger than most email limits (Gmail and Outlook cap attachments around 20-25 MB), so share it through Google Drive, OneDrive or WeTransfer and send the link.
 
 ## Menu
 
 The game opens on a title screen: the flickering DARK MATTER title split into cyan and magenta ghosts, an orbital targeting reticle turning slowly behind it, a heartbeat, whispers, the piano score and a **PLAY** button. PLAY cuts through static to the **Bloom terminal**:
 
-* a **command rail** on the left: angled, numbered orders (Deploy Solo, Host Co-op, Join, Armory, Gunsmith, Gunship Playtest, Settings, Controls) that slide out on hover and explain themselves underneath;
+* a **command rail** on the left: angled, numbered orders (Deploy Solo, Host Co-op, Join, Armory, Gunsmith, Difficulty, Settings, Controls) that slide out on hover and explain themselves underneath;
 * a **mission dossier** on the right for the chosen chapter: a huge chapter number, the opening briefing, the objective, terrain and weather, and the known hostiles and boss;
 * a **transmission ticker** of radio chatter crawling along the bottom, under scanlines and a violet vignette. Your survivor stands between the two.
 
 **Armory** (MMORPG-style character creator): male or female body, six sculpted faces (Blender), skin tone, eye colour (including glowing Cyber Cyan and Infected Red), markings (scar, war paint, cyber lines, freckles), fifteen hairstyles (long, bob, high ponytail, twin tails, pixie, buns, crown braid, crop, undercut, man bun, spiked, slick back, mohawk, long, shaved), hair colour and facial hair. The camera zooms onto the face while you edit it. Then the armour: five sets (Ranger, Vanguard, Wolf, Shade, Synchro) mixed per piece, paint, trim and visor colours. Female armour is moulded Warframe-style (sculpted bust plates, waist taper, faulds, glow lines). Helmets hide all hair.
 
-**Gunsmith:** a camo for every weapon: gold, diamond, damascus, carbon, red, blue and orange tiger, digital, dark matter and more.
+**Gunsmith:** a camo for every gun, including the cave prototypes and the three wonder weapons (melee weapons keep their own finish): gold, diamond, damascus, carbon, red, blue and orange tiger, digital, dark matter and more.
+
+## Difficulty
+
+**06 DIFFICULTY** on the menu cycles four levels (the host's choice applies to everyone in co-op):
+
+| Level | Enemy health | Damage you take | Horde size | Health regen |
+| --- | --- | --- | --- | --- |
+| Recruit | 70% | 55% | 70% | 130% |
+| Veteran | 100% | 100% | 100% | 100% |
+| Nightmare | 145% | 150% | 130% | 80% |
+| Dark Matter | 200% | 220% | 170% | 50% |
 
 ## Controls
+
+Every key below can be **rebound** in **08 CONTROLS** on the menu (click an action, press the new key or mouse button; Esc cancels; Reset Defaults puts them back).
 
 | Action | Key |
 | --- | --- |
@@ -91,7 +116,7 @@ The game opens on a title screen: the flickering DARK MATTER title split into cy
 
 **Flying the gunship** (press E at the cockpit door): the mouse steers (the gunship turns to follow your view), W/S forward/back, A/D strafe, Space climb, C/Ctrl descend, Shift boost, left click fires the chin chaingun, **right click fires a missile** (12 on the wing rails; the pods empty as you fire), T switches between the cockpit and a chase camera, E leaves the seat once you've landed (the doors stay shut in flight). Everyone else presses E at the cabin to ride as a door gunner. It flies at a steady 36 km/h (61 with boost). The pilot gets a green helmet display: gun reticle, horizon and pitch ladder, a heading tape, speed, altitude and climb rate, a flight-path marker, and landing cues. In the cockpit view the canopy glass is hidden from the inside so nothing hazes the view.
 
-**Waymarker:** a pulsing diamond with a label and distance shows where to go (stairwell → gunship → each rescue roof → Mercy General's red cross → stairwell door → shelter, and in every chapter the shelter once you're close). Off screen, it sticks to the edge with an arrow.
+**Waymarker and minimap:** a pulsing diamond with a label and distance always shows what to do next: open the door / lower the ramp, get on the war rig, climb the ice face, break the ice seal, the next stretch of route with the metres left, the stairwell, the gunship, the beacon, and in the final stand the nearest infected. Off screen it sticks to the edge with an arrow. A round **minimap** (top right) turns with you and shows the route, the waymarker, infected (red; specials orange, bosses big), teammates, the war rig, power-ups, the wonder case and recorders.
 
 Health slowly regenerates up to 60 when you avoid damage for a few seconds. Trauma kits heal the rest. Stims give +40 health and 6 seconds of unlimited stamina.
 
@@ -99,19 +124,32 @@ Health slowly regenerates up to 60 when you avoid damage for a few seconds. Trau
 
 Each map is a route of streets joined by intersections where the road turns. The side street you don't take is either walled off or a dead end hiding a special weapon crate or supplies (and usually something waiting). Every chapter has its own street style, sky, fog and skyline landmark.
 
+A **prologue** (narrated title cards over black) tells the story so far before Chapter 1.
+
 | # | Chapter | Look | What happens |
 | - | --- | --- | --- |
-| 1 | Lights Out | Crash site: ash falling under blue moonlight and orange fires | **ODST-style opening:** first person in a dropship bay as the klaxons blare and the pilot calls it in, a sudden hit, the drop, the free-fall in your pod while the ship burns in, the hatch blowing off. Your weapons are racked inside the pod. Field tips teach the keys and slide-cancelling. **The Shrieker** waits halfway. |
-| 2 | The Nest | Neon downtown in violet Bloom spores | Kill **the Matriarch** to dissolve the Bloom wall, then **climb the Halvorsen office tower**, eight floors of stairwell, and light the beacon on the roof. |
-| 3 | Depot 9 | **Flooded** yards in green chemical haze, lightning, rain rings on the water | **Holdout:** wade through knee-deep water and survive 4 waves at the shutter. |
-| 4 | The Overpass | An amber **dust storm** over a jammed highway | **The Behemoth** charges in straight lines. Make it hit a wall, then unload. |
-| 5 | **The Ascent** | A glacier: snowfall, crags, pines, prayer flags, a valley of frozen lakes and ridges below | Climb uphill the whole way past an abandoned expedition camp to the **secret Saint Veyra cache** in a cave at the summit: crystal light, a rack of **prototype weapons** (Lumen Lance, Helion, Breaker, Furnace, Chainsword) and a case of **combat serums**. |
-| 6 | The Run | A blood-red storm downtown | Ride in the back of Rook's armoured carrier and keep it alive. Blow up the wrecks blocking the road. |
-| 7 | Mercy General | Hospital district, storm | Climb to Vesper's gunship. One player **flies** while the others man the doors: clear three rescue roofs, land on Mercy General and work down to the shelter. |
-| 8 | Brightwater | Sunny beach district: boardwalk, ocean, palms, Ferris wheel | **Swarms** of fast runners. Restart three pumps, hold the pier, board the Marigold. |
-| 9 | Glass Flats | Desert mining town, dunes, the crashed carrier Ardent | Cross the town past swarms and **the Behemoth** and light the beacon for the lifter. |
-| 10 | Kestrel Station | Orbit: a ringed gas giant, Earth-like Tethys below | Float through the station. **EVA:** harness up, cycle the airlock, float out on a tether with a welder in hand while infected drift at you through vacuum, weld three breaches, come back in. Ends with a warp jump. |
-| 11 | Red Silence (finale) | Mars | Cross the outpost to the uplink mast and light the beacon. |
+| 1 | Lights Out | Crash site: ash under blue moonlight and orange fires | **ODST-style opening:** a dropship bay, klaxons, a hit, the pod drop and the hatch blowing off. **The Shrieker** waits halfway, a flight recorder tells you what hit the dropship, and the chapter ends **fighting up through the three-storey Halvorsen office**: lit cubicle floors, clear stairs with glowing step edges, infected waiting between the desks, a fallen beam to crouch under, and the beacon on the top floor. |
+| 2 | **The Ascent** | A glacier: snowfall, crags, pines, prayer flags, frozen lakes and ridges below | Uphill the whole way. Cross a bottomless **crevasse on Everest-style ladders** lashed end to end, survive an **avalanche** that buries the trail behind you, then **draw your ice axes and climb the 16 m summit ice face** while the infected claw up the wall after you. Break the **ice seal** on the Saint Veyra cache: prototype weapons and **combat serums**. |
+| 3 | Mercy General | Hospital district, storm | Climb to Vesper's gunship. One player **flies** while the others man the doors: clear three rescue roofs, land on Mercy General and work down to the shelter. |
+| 4 | **The Run** | A huge sunlit desert of dunes, mesas and black glass | Mad Max: jump into **Rook's war rig** and race across the desert as hordes of **Runners, Leapers and Ravagers** chase it down. **Drive it yourself** (E at the cab door: W faster, S brake, A/D steer) or let Rook drive and fight from the back. **The Behemoth** charges in. Reach the lifter. |
+| 5 | Kestrel Station | Orbit: a ringed gas giant, Tethys below | Float through the station. **EVA:** harness up, float out on a tether, weld three breaches. Ends with a warp jump. |
+| 6 | Red Silence (finale) | Mars | **Intro:** the Long Night drops out of warp, falls through the Martian sky and sets down; you lower the cargo ramp yourself. Cross the outpost (find Dr Maren's last log), reach the uplink mast and **arm the planet cracker**. **Ending:** the warhead goes down the dig shaft and Mars breaks apart, with Maren's final recording: stop the flood at its source. |
+
+**Final stand:** lighting a chapter's beacon draws in every infected nearby. One last horde comes through the way you came in, nothing new spawns after it, and the chapter only ends when **every last one is dead** (the objective counts them down and the waymarker points at the nearest).
+
+**Power-ups** glow along every route (walk over them): **Endurance** (sprint drains half as fast), **Quick Hands** (reloads 40% faster), **Swiftness** (+15% speed) and **Vitality** (+50 max health), for the rest of the chapter. Power-ups sit one per stretch of road (they show as green squares on the minimap).
+
+**Wonder weapons:** every chapter (except the EVA) has one **wonder case**, always in the same place: at the side of the main route, **40% of the way through the chapter**. A tall violet beam of light marks it from down the street, it's a purple square on the minimap, and once you're within 70 m the waymarker switches to **WONDER CASE** and leads you to it. Hold E to open it and pick one of three super weapons (it goes in your special slot, key 3; one case per chapter, first come first served in co-op):
+
+* **Singularity** (5 shots): fires a black hole that drags every infected nearby into it and crushes them;
+* **Puppeteer** (1 shot): a green pulse that turns the infected around it on each other for 25 seconds;
+* **Chronos** (3 shots): freezes time for everything within 32 m for 8 seconds, so you can cut them down.
+
+**New infected** (The Run): **Runners** (rag-wrapped, amber goggles, very fast), **Leapers** (bone spurs and spines; they pounce in long jumps) and **Ravagers** (huge, armoured in black glass; they ram the rig).
+
+**Gore and grime:** headshot kills burst the head, cleaves and explosions take limbs off, blood pools and sprays. Your armour and suit get steadily filthier over a chapter (time, kills and hits), and your squad sees it too.
+
+**Story moments:** field recorders lie along the routes (press E to play them), plus the pod drop, the avalanche, the ice seal, the war rig's wheel, the warp landing, the ramp and the launch.
 
 **Combat serums** (from the cave cache, Blender injectors): **Adrenal** +35% speed, **Titan** half damage taken, **Fury** +60% damage. Each lasts 60 seconds.
 
@@ -347,10 +385,12 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 * **`crosshair.gd`** is a crosshair that spreads with movement, plus hit markers. It is hidden while you fly (the helmet display has its own reticle).
 * **`heli_hud.gd`** is the pilot's green helmet display. The pitch ladder rungs are real directions, `flat_forward·cos θ + up·sin θ` for θ = -30°..30°, projected with `Camera3D.unproject_position`; the rung's on-screen direction is taken from projecting a second point 25 m to the side, so the ladder tilts with the bank by itself. Heading = `atan2(f.x, -f.z)` in degrees (north = -Z) on a tape at 5 px per degree, with a diamond at the waypoint's bearing. Speed, altitude and climb rate sit in boxes either side; the flight-path marker is the velocity direction projected 200 m ahead.
 * **`waymarker.gd`** draws the objective diamond, label and distance. Off screen (or behind you, where the projection comes out mirrored, so it's flipped) it's pushed from the centre along the direction to the target until it touches the margin box: `k = min(half_w/|dx|, half_h/|dy|)`, edge point = `centre + k·(dx, dy)`, with an arrow pointing on.
-* **`menu.gd`** is the main menu: a camera drifting down a rainy street, Solo / Playtest: Gunship / Host / Join, the lobby and settings. It also handles the command-line shortcuts.
+* **`menu.gd`** is the main menu: the title screen, the Bloom terminal (Solo / Host / Join / Armory / Gunsmith / Difficulty / Settings / Controls with key rebinding), the lobby and settings. It also handles the command-line shortcuts.
 * **`shop.gd`** is the between-chapter shop, with a Ready check for every player.
 * **`settings_panel.gd`** builds the sliders and toggles from the settings dictionary.
 * **`ui_theme.gd`** is the shared font, panels and buttons.
+
+* **`minimap.gd`** is the round radar in the top-right corner.
 
 ### shaders/ and tools/
 

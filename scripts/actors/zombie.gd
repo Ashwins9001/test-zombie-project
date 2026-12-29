@@ -101,6 +101,12 @@ var _combo := 0 # berserker flurry counter
 var _fast := false # spawned by a swarm: runs 40% faster
 var floater := false # drifting weightless (zero-g chapters)
 var _space_drift := false # outside the station (EVA): flies straight at you, no navmesh
+## Wonder-weapon states (host decides, "status" replicates for the look):
+## 1 = frozen in time, 2 = mind-controlled (fights its own kind), 3 = caught by a black hole.
+var status := 0
+var _status_t := 0.0
+var _pull_point := Vector3.ZERO
+var _status_fx: Node3D
 var _float_base := 0.0
 var _float_phase := 0.0
 var _vis_pos := Vector3.ZERO # last drawn position (spots a phaser's blink)
@@ -127,12 +133,13 @@ func setup(data: Dictionary, lvl) -> void:
 	_space_drift = data.get("space_drift", false)
 	if _space_drift:
 		_float_base = position.y - 2.5
+	_climb = data.get("climb", false)
 	if data.get("dormant", false):
 		state = State.DORMANT
 	elif data.get("aggro", false):
 		state = State.CHASE
 	NetUtil.add_synchronizer(self, ["net_position", "net_yaw", "anim_speed", "anim_pose",
-		"attack_tick", "hit_tick", "burning", "hp_frac"], 0.05)
+		"attack_tick", "hit_tick", "burning", "hp_frac", "status"], 0.05)
 
 
 func _ready() -> void:
@@ -166,7 +173,7 @@ func _ready() -> void:
 
 	if multiplayer.is_server():
 		var chapter_scale := 1.0 + 0.1 * Game.chapter_index
-		hp = float(stats["hp"]) * chapter_scale
+		hp = float(stats["hp"]) * chapter_scale * Game.difficulty_value("enemy_hp")
 		if is_boss:
 			hp *= 0.6 + 0.4 * Net.players.size()
 		max_hp = hp
@@ -260,6 +267,33 @@ func _build_body() -> void:
 			cfg["eyes"] = Mat.emissive(Color(1.0, 0.2, 0.1), 3.0)
 			cfg["shirt"] = Mat.organic(Color(0.18, 0.08, 0.07), 0.5, 0.9, 0.95, 0.0, 512)
 			growths = 5
+		"runner": # sun-bleached skin, rag wraps, glowing amber goggle-eyes
+			cfg["skin"] = Mat.organic(Color(0.74, 0.62, 0.5), 0.3, 0.4, 0.5, 0.3, 520)
+			cfg["shirt"] = Mat.organic(Color(0.62, 0.52, 0.38), 0.6, 0.6, 0.95, 0.0, 521)
+			cfg["pants"] = Mat.organic(Color(0.45, 0.37, 0.27), 0.6, 0.5, 0.95, 0.0, 522)
+			cfg["eyes"] = Mat.emissive(Color(1.0, 0.6, 0.1), 4.0)
+			cfg["long_sleeves"] = true
+			cfg["bulk"] = 0.72
+			cfg.erase("hair")
+			growths = 2
+		"ravager": # a hulk grown through with black volcanic glass
+			cfg["bulk"] = 1.7
+			cfg["skin"] = Mat.organic(Color(0.32, 0.26, 0.24), 0.45, 0.6, 0.45, 0.3, 523)
+			cfg["shirt"] = cfg["skin"]
+			cfg["pants"] = Mat.organic(Color(0.2, 0.17, 0.14), 0.5, 0.7, 0.95, 0.0, 524)
+			cfg["eyes"] = Mat.emissive(Color(0.2, 1.0, 0.85), 4.0)
+			cfg["long_sleeves"] = false
+			cfg.erase("hair")
+			growths = 6
+		"leaper": # long-limbed, hunched, red-eyed
+			cfg["skin"] = Mat.organic(Color(0.55, 0.38, 0.36), 0.3, 0.7, 0.45, 0.4, 525)
+			cfg["shirt"] = cfg["skin"]
+			cfg["pants"] = Mat.organic(Color(0.15, 0.1, 0.1), 0.5, 0.8, 0.95, 0.0, 526)
+			cfg["eyes"] = Mat.emissive(Color(1.0, 0.1, 0.1), 5.0)
+			cfg["long_sleeves"] = false
+			cfg["bulk"] = 0.8
+			cfg.erase("hair")
+			growths = 3
 		"matriarch":
 			cfg["bulk"] = 1.3
 			cfg["belly"] = true
@@ -283,7 +317,7 @@ func _build_body() -> void:
 	var hb := Humanoid.new()
 	hb.build(cfg)
 	hb.arms_forward = rng.randf() < 0.55 and zombie_type == "husk"
-	hb.hunch = rng.randf_range(0.1, 0.4) + (0.35 if zombie_type in ["stalker", "screamer", "shrieker"] else 0.0)
+	hb.hunch = rng.randf_range(0.1, 0.4) + (0.35 if zombie_type in ["stalker", "screamer", "shrieker", "leaper"] else 0.0)
 	hb.head_tilt = rng.randf_range(-0.5, 0.5)
 	hb.limp = rng.randf() if rng.randf() < 0.25 and not is_boss else 0.0
 	hb.scale = Vector3.ONE * scale_f
@@ -322,6 +356,76 @@ func _build_body() -> void:
 			spike.position = Vector3(rng.randf_range(-0.18, 0.18), rng.randf_range(0.15, 0.55), 0.12)
 			spike.rotation = Vector3(rng.randf_range(0.6, 1.3), 0, rng.randf_range(-0.6, 0.6))
 			hb.spine.add_child(spike)
+	if zombie_type == "runner": # rag wraps round the head and dust goggles
+		var rag := Mat.flat(Color(0.6, 0.5, 0.36), 0.95)
+		var wrap := MeshInstance3D.new()
+		var wm := CylinderMesh.new()
+		wm.top_radius = 0.105
+		wm.bottom_radius = 0.115
+		wm.height = 0.08
+		wrap.mesh = wm
+		wrap.material_override = rag
+		wrap.position = Vector3(0, 0.03, 0)
+		hb.head.add_child(wrap)
+		for gx in [-0.04, 0.04]:
+			var g := MeshInstance3D.new()
+			var gm := CylinderMesh.new()
+			gm.top_radius = 0.028
+			gm.bottom_radius = 0.028
+			gm.height = 0.03
+			g.mesh = gm
+			g.material_override = Mat.emissive(Color(1.0, 0.55, 0.1), 2.5)
+			g.rotation.x = PI / 2.0
+			g.position = Vector3(gx, 0.06, 0.1)
+			hb.head.add_child(g)
+	if zombie_type == "ravager": # black glass shards bursting out of its back and shoulders
+		var glass := Mat.flat(Color(0.03, 0.04, 0.05), 0.05, 0.6)
+		var glow := Mat.emissive(Color(0.2, 1.0, 0.85), 2.0)
+		for i in 12:
+			var sh := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.0
+			cm.bottom_radius = rng.randf_range(0.04, 0.08)
+			cm.height = rng.randf_range(0.3, 0.6)
+			cm.radial_segments = 4
+			sh.mesh = cm
+			sh.material_override = glow if i % 4 == 0 else glass
+			sh.position = Vector3(rng.randf_range(-0.22, 0.22), rng.randf_range(0.25, 0.6), -0.12)
+			sh.rotation = Vector3(rng.randf_range(-1.3, -0.5), 0, rng.randf_range(-0.7, 0.7))
+			hb.spine.add_child(sh)
+		var plate := MeshInstance3D.new() # a glass-crusted ramming shoulder
+		var pm := SphereMesh.new()
+		pm.radius = 0.14
+		pm.height = 0.2
+		plate.mesh = pm
+		plate.material_override = glass
+		plate.position = Vector3(0.18, 0.5, 0.05)
+		plate.scale = Vector3(1.3, 0.9, 1.4)
+		hb.spine.add_child(plate)
+	if zombie_type == "leaper": # bony spurs on the elbows and a ridge of spines
+		var bone2 := Mat.flat(Color(0.85, 0.8, 0.7), 0.5)
+		for j in [hb.l_elbow, hb.r_elbow]:
+			var sp := MeshInstance3D.new()
+			var cm2 := CylinderMesh.new()
+			cm2.top_radius = 0.0
+			cm2.bottom_radius = 0.03
+			cm2.height = 0.22
+			sp.mesh = cm2
+			sp.material_override = bone2
+			sp.position = Vector3(0, 0.02, -0.05)
+			sp.rotation.x = -2.2
+			j.add_child(sp)
+		for k2 in 6:
+			var sp2 := MeshInstance3D.new()
+			var cm3 := CylinderMesh.new()
+			cm3.top_radius = 0.0
+			cm3.bottom_radius = 0.022
+			cm3.height = 0.16
+			sp2.mesh = cm3
+			sp2.material_override = bone2
+			sp2.position = Vector3(0, 0.1 + k2 * 0.08, -0.13)
+			sp2.rotation.x = -0.9
+			hb.spine.add_child(sp2)
 	if zombie_type == "phaser": # a cold violet glow that gives it away in the dark
 		var pl := OmniLight3D.new()
 		pl.light_color = Color(0.65, 0.4, 1.0)
@@ -450,6 +554,10 @@ func _physics_process(delta: float) -> void:
 
 
 func _visual_tick(delta: float) -> void:
+	if not _died:
+		_status_visual()
+		if status == 1: # time-frozen: the body stops dead mid-motion
+			return
 	if burning and _fire_fx == null and not _died:
 		_fire_fx = Fx.fire(self, global_position + Vector3.UP * 0.9 * size_scale(), 0.5 * size_scale(), false)
 	elif (not burning or _died) and _fire_fx != null:
@@ -546,6 +654,12 @@ func _server_tick(delta: float) -> void:
 		anim_speed = 0.0
 		_sync_out()
 		return
+	if _climb and status == 0:
+		_climb_tick(delta)
+		return
+	if status != 0:
+		if _tick_status(delta):
+			return
 	if floater:
 		# Hold a drifting height: high up the module while it closes in,
 		# down at your level once it's on you.
@@ -719,6 +833,8 @@ func _tick_chase(delta: float) -> float:
 
 	if flying:
 		return _fly_toward(delta, tpos + Vector3.UP * WISP_HEIGHT, float(stats["run"]))
+	if stats.get("chaser", false) and dist >= attack_range:
+		return _chase_direct(delta, to, dist, tpos)
 	if _space_drift and dist >= attack_range: # drifting in across the hull, straight at you
 		var d := Vector3(to.x, 0.0, to.z).normalized()
 		velocity.x = d.x * float(stats["run"]) * 0.55
@@ -747,6 +863,179 @@ func _tick_chase(delta: float) -> float:
 			level.server_damage_barricade(bar, clampf(float(stats["damage"]) * 0.6, 4.0, 12.0) * (4.0 if is_boss else 1.0)) # chip damage: a barricade should hold a pack for 15-20 s
 		return 0.0
 	return _path_to(delta, tpos, float(stats["run"]) * speed_mul * (1.35 if phase2 else 1.0))
+
+
+## Glass Flats chasers run straight at you across the open desert (no
+## navmesh: it's flat and they're fast). Leapers jump the last few metres up
+## onto the war rig's bed.
+func _chase_direct(delta: float, to: Vector3, dist: float, tpos: Vector3) -> float:
+	var d := Vector3(to.x, 0.0, to.z).normalized()
+	var spd := float(stats["run"]) * speed_mul
+	if zombie_type == "leaper" and dist < 9.0 and dist > 2.0 and special_cd <= 0.0 and is_on_floor():
+		special_cd = randf_range(3.0, 5.0)
+		var flat := Vector3(to.x, 0.0, to.z)
+		velocity = flat / 0.55 + Vector3.UP * (maxf(0.0, to.y) / 0.55 + 0.5 * GRAVITY * level.gravity_scale * 0.55)
+		_play_sound.rpc("zombie_shriek", 0.0)
+		return spd
+	if not is_on_floor() and zombie_type == "leaper":
+		return spd # mid-leap: keep the arc
+	velocity.x = d.x * spd + knockback.x
+	velocity.z = d.z * spd + knockback.z
+	_face(tpos, delta, 8.0)
+	return spd
+
+
+# ---------------------------------------------------------------- wonder weapons
+
+## Host: freeze (1), mind-control (2) or black-hole pull (3) for t seconds.
+## Host: hit by a mind-controlled infected. Takes the damage and turns on it
+## (unless it's a boss, frozen, being pulled into a black hole, or charmed itself).
+func charm_hit(from, amount: float) -> void:
+	server_damage(amount, 0)
+	if state == State.DEAD or is_boss or status in [1, 2, 3]:
+		return
+	status = 4
+	_status_t = 25.0
+	target = from
+	# Its neighbours join the brawl too.
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z != self and z != from and not z.is_dead() and not z.is_boss and z.status == 0 and z.global_position.distance_to(global_position) < 6.0:
+			z.status = 4
+			z._status_t = 25.0
+			z.target = from
+
+
+func server_status(kind: int, t: float, point: Vector3 = Vector3.ZERO) -> void:
+	if state == State.DEAD or (is_boss and kind == 2):
+		return
+	if is_boss:
+		t *= 0.4
+	status = kind
+	_status_t = t
+	_pull_point = point
+
+
+## Returns true when the status took over this tick (the normal AI is skipped).
+func _tick_status(delta: float) -> bool:
+	_status_t -= delta
+	if _status_t <= 0.0:
+		if status in [2, 4]: # back to hunting players: drop the zombie it was fighting
+			target = null
+			state = State.CHASE
+		status = 0
+		return false
+	match status:
+		1: # frozen in time: not a twitch
+			velocity = Vector3.ZERO
+			anim_speed = 0.0
+			_sync_out()
+			return true
+		3: # dragged into the black hole, lifted off the ground, crushed in the core
+			var to := _pull_point - global_position
+			velocity = to.normalized() * clampf(22.0 - to.length(), 6.0, 20.0)
+			move_and_slide()
+			if to.length() < 2.0:
+				server_damage(99999.0, 0)
+			elif to.length() < 5.0: # torn apart as it nears the core
+				server_damage(120.0 * delta, 0)
+			anim_speed = 0.0
+			_sync_out()
+			return true
+		4: # attacked by a mind-controlled one: fights it back, ignores you
+			if target == null or not is_instance_valid(target) or target.is_dead() or target.status != 2:
+				status = 0
+				target = null
+				state = State.CHASE
+				return false
+			if not is_on_floor() and not flying:
+				velocity.y -= GRAVITY * delta * level.gravity_scale
+			attack_cd -= delta
+			var spd4 := 0.0
+			var to4: Vector3 = target.global_position - global_position
+			to4.y = 0.0
+			if to4.length() < 0.95 + 0.35 * scale_f + 0.4:
+				velocity.x = 0.0
+				velocity.z = 0.0
+				_face(target.global_position, delta, 10.0)
+				if attack_cd <= 0.0:
+					attack_cd = float(stats["attack_rate"])
+					attack_tick += 1
+					target.server_damage(maxf(12.0, float(stats["damage"]) * 2.0), 0)
+			else:
+				spd4 = float(stats["run"])
+				velocity.x = to4.normalized().x * spd4
+				velocity.z = to4.normalized().z * spd4
+				_face(target.global_position, delta, 8.0)
+			move_and_slide()
+			anim_speed = spd4
+			_sync_out()
+			return true
+		2: # mind-controlled: hunts the nearest of its own kind
+			retarget_t -= delta
+			if retarget_t <= 0.0 or target == null or not is_instance_valid(target) or (target.has_method("is_dead") and target.is_dead()) or not target.has_method("is_dead"):
+				retarget_t = 0.6
+				target = null
+				var best := 40.0
+				for z in get_tree().get_nodes_in_group("zombies"):
+					if z == self or z.is_dead() or z.status == 2:
+						continue
+					var dd := global_position.distance_to(z.global_position)
+					if dd < best:
+						best = dd
+						target = z
+			if not is_on_floor() and not flying:
+				velocity.y -= GRAVITY * delta * level.gravity_scale
+			attack_cd -= delta
+			var spd := 0.0
+			if target != null:
+				var to2: Vector3 = target.global_position - global_position
+				to2.y = 0.0
+				if to2.length() < 0.95 + 0.35 * scale_f + 0.4:
+					velocity.x = 0.0
+					velocity.z = 0.0
+					_face(target.global_position, delta, 10.0)
+					if attack_cd <= 0.0:
+						attack_cd = float(stats["attack_rate"])
+						attack_tick += 1
+						target.charm_hit(self, maxf(18.0, float(stats["damage"]) * 4.0))
+				else:
+					spd = float(stats["run"])
+					var dn := to2.normalized()
+					velocity.x = dn.x * spd
+					velocity.z = dn.z * spd
+					_face(target.global_position, delta, 8.0)
+			move_and_slide()
+			anim_speed = spd
+			_sync_out()
+			return true
+	return false
+
+
+func _status_visual() -> void:
+	if body == null:
+		return
+	var want := status
+	if want == 4:
+		want = 0 # brawling back: no effect, it just fights
+	if want == 0:
+		if _status_fx:
+			_status_fx.queue_free()
+			_status_fx = null
+		return
+	if _status_fx and int(_status_fx.get_meta("kind", 0)) == want:
+		return
+	if _status_fx:
+		_status_fx.queue_free()
+	var l := OmniLight3D.new()
+	l.set_meta("kind", want)
+	l.omni_range = 3.0
+	l.light_energy = 2.0
+	l.light_color = [Color.WHITE, Color(0.4, 0.8, 1.0), Color(0.3, 1.0, 0.3), Color(0.7, 0.3, 1.0)][want]
+	l.position = Vector3(0, 1.2, 0)
+	add_child(l)
+	_status_fx = l
+	if want == 1: # rime of frost
+		Fx.burst(level.fx_root, global_position + Vector3.UP, Color(0.6, 0.9, 1.0), 24)
 
 
 func _path_to(delta: float, tpos: Vector3, spd: float) -> float:
@@ -815,6 +1104,61 @@ func _face(point: Vector3, delta: float, rate: float) -> void:
 	if Vector2(d.x, d.z).length() < 0.01:
 		return
 	rotation.y = lerp_angle(rotation.y, atan2(-d.x, -d.z), minf(delta * rate, 1.0))
+
+
+## The Ascent's ice face: run to the foot of the wall, then claw straight up
+## it after whoever's climbing, swiping at them if they catch up. Over the lip
+## they go back to hunting normally.
+var _climb := false
+
+func _climb_tick(delta: float) -> void:
+	var sm: Dictionary = level.info.get("summit", {})
+	if sm.is_empty():
+		_climb = false
+		return
+	var xf: Transform3D = sm["xf"]
+	var h := float(sm["h"])
+	var lp := xf.affine_inverse() * global_position
+	# Who's on the wall?
+	var prey = null
+	var best := INF
+	for p in level.get_players():
+		if p.dead or p.downed:
+			continue
+		var d: float = p.global_position.distance_to(global_position)
+		if d < best:
+			best = d
+			prey = p
+	var tx := lp.x
+	if prey:
+		tx = (xf.affine_inverse() * prey.global_position).x
+	var spd := float(stats["run"]) * speed_mul
+	if lp.z > 1.0: # still running in across the snow
+		var want := xf * Vector3(clampf(tx, -4.0, 4.0), 0.0, 0.9)
+		var d2 := want - global_position
+		d2.y = 0.0
+		velocity = d2.normalized() * spd
+		velocity.y -= 9.8 * delta * 4.0
+		move_and_slide()
+		anim_speed = spd
+	else:
+		velocity = Vector3.ZERO
+		lp.z = 0.95
+		lp.y += spd * 0.2 * delta # about 1.8 m/s for a husk, 2.4 for a runner
+		lp.x = move_toward(lp.x, clampf(tx, -4.0, 4.0), 1.2 * delta)
+		global_position = xf * lp
+		anim_speed = 2.5
+		if lp.y >= h - 0.6:
+			global_position = xf * Vector3(lp.x, h + 0.1, -1.6)
+			_climb = false
+			state = State.CHASE
+	var face := -xf.basis.z
+	rotation.y = atan2(face.x, face.z) if lp.z <= 1.0 else rotation.y
+	attack_cd -= delta
+	if prey and best < 1.5 and attack_cd <= 0.0:
+		target = prey
+		_attack()
+	_sync_out()
 
 
 func _attack() -> void:
@@ -1234,13 +1578,18 @@ func _on_death(dir: Vector3, headshot: bool, gib: bool = false) -> void:
 		_local_sound("zombie_death", -3.0)
 	if gib and not is_boss:
 		_dismember(dir)
+	elif headshot and not is_boss:
+		_pop_head(dir)
 	var local_dir := global_transform.basis.inverse() * dir
 	var fall := PI / 2.0 if local_dir.z > 0.0 else -PI / 2.0
 	var tween := create_tween()
 	tween.tween_property(body, "rotation:x", fall, 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tween.parallel().tween_property(body, "position:y", 0.12 * scale_f, 0.45)
 	Fx.blood(level.fx_root, chest, dir if dir != Vector3.ZERO else Vector3.UP)
-	Fx.blood_decal(level.fx_root, global_position + dir * 0.6, 1.2 * scale_f)
+	Fx.blood_decal(level.fx_root, global_position + dir * 0.6, 1.9 * scale_f)
+	Fx.blood_decal(level.fx_root, global_position + dir * 1.6 + Vector3(randf_range(-0.5, 0.5), 0, randf_range(-0.5, 0.5)), 1.1 * scale_f)
+	if headshot or gib:
+		Fx.gore(level.fx_root, chest, dir if dir != Vector3.ZERO else Vector3.UP)
 	if zombie_type == "sporer":
 		Sfx.play_3d("bloater_pop", chest, 4.0)
 	if is_boss:
@@ -1252,6 +1601,20 @@ func _on_death(dir: Vector3, headshot: bool, gib: bool = false) -> void:
 @rpc("authority", "call_local", "reliable")
 func _play_sound(sound: String, volume: float) -> void:
 	Sfx.play_3d(sound, global_position + Vector3.UP * 1.5, volume, 0.1, 80.0 if is_boss else 60.0)
+
+
+## Client: a headshot kill bursts the head: it's gone, the neck pumps,
+## and a spray of blood and flesh goes out the back.
+func _pop_head(dir: Vector3) -> void:
+	if body == null or body.head == null or not body.visible:
+		return
+	var hp: Vector3 = body.head.global_position
+	body.head.visible = false
+	Fx.gore(level.fx_root, hp, (dir if dir != Vector3.ZERO else Vector3.UP) + Vector3.UP * 0.3)
+	Fx.blood(level.fx_root, hp, -dir if dir != Vector3.ZERO else Vector3.DOWN)
+	if body.neck:
+		Fx.blood_fountain(body.neck, 1.6)
+	Sfx.play_3d("hit_flesh", hp, 2.0, 0.1, 30.0)
 
 
 ## Client: a chainsaw / greatsword kill. The head (and sometimes an arm) comes

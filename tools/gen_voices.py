@@ -46,6 +46,7 @@ VOICES = {
     "SURVIVOR M": ("Mark", "en-US", "-4%", "1.08"),
     "SURVIVOR F": ("Zira", "en-US", "+2%", "1.08"),
     "PILOT": ("David", "en-US", "-8%", "1.2"),
+    "SURVEY LOG": ("David", "en-US", "-25%", "0.95"),
 }
 BOSS_VOICE = ("Richard", "en-CA", "-20%", "0.85")
 SKIP = {"GRAFFITI"}

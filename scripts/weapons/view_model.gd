@@ -543,6 +543,11 @@ func _animate_specials(delta: float) -> void:
 				e = 0.6 + _charge * 7.0 + sin(Time.get_ticks_msec() * 0.03) * _charge
 			"lance":
 				e = 1.5 + 0.5 * sin(Time.get_ticks_msec() * 0.01)
+			"singularity", "puppeteer", "chronos":
+				e = 2.5 + 1.0 * sin(Time.get_ticks_msec() * 0.006)
+				for k in parts.keys():
+					if String(k).begins_with("ring") or String(k).begins_with("cog"):
+						(parts[k] as Node3D).rotate_object_local(Vector3.UP, delta * (3.0 if String(k).begins_with("ring") else -1.5))
 			"helion":
 				e = 0.8 + _charge * 9.0 + sin(Time.get_ticks_msec() * 0.05) * _charge * 1.5
 		glow_mat.emission_energy_multiplier = e
@@ -566,6 +571,12 @@ func _build(id: String) -> void:
 	var polymer := Mat.surface("concrete_wall_008", 0.3, Color(0.13, 0.13, 0.13), 0.85)
 	var wood := Mat.surface("weathered_planks", 0.5, Color(0.65, 0.42, 0.25), 0.8)
 	var steel := Mat.flat(Color(0.5, 0.5, 0.52), 0.3, 1.0)
+	if gun_loadout != null:
+		gun_skin = Armory.gun_material(gun_loadout, id)
+	var skin_on: bool = gun_skin != null and not id in ["chainsword", "knife", "axe"]
+	if skin_on: # the Gunsmith camo also covers the hand-built guns
+		dark_metal = gun_skin
+		polymer = gun_skin
 	var grip := Vector3(0, -0.07, 0.06)
 	var fore := Vector3(0, -0.05, -0.22)
 	var length := 0.5
@@ -656,6 +667,69 @@ func _build(id: String) -> void:
 			_part(Vector3(0.035, 0.1, 0.045), Vector3(0, -0.08, 0.02), polymer, Vector3(0.25, 0, 0))
 			grip = Vector3(0, -0.09, 0.03)
 			fore = Vector3(0, -0.05, -0.26)
+		"singularity": # a black-hole projector: a containment sphere in a cage of rings
+			length = 0.55
+			glow_mat = Mat.emissive(Color(0.65, 0.3, 1.0), 3.0).duplicate()
+			var obsidian: Material = gun_skin if skin_on else Mat.flat(Color(0.05, 0.05, 0.07), 0.15, 0.9)
+			_part(Vector3(0.07, 0.09, 0.34), Vector3(0, -0.01, 0.0), obsidian) # body
+			var orb := MeshInstance3D.new()
+			var om := SphereMesh.new()
+			om.radius = 0.055
+			om.height = 0.11
+			orb.mesh = om
+			var black := StandardMaterial3D.new()
+			black.albedo_color = Color.BLACK
+			black.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			orb.material_override = black
+			orb.position = Vector3(0, 0.0, -0.3)
+			gun.add_child(orb)
+			for i in 3: # rings around the orb
+				var ring := MeshInstance3D.new()
+				var tm := TorusMesh.new()
+				tm.inner_radius = 0.07
+				tm.outer_radius = 0.08
+				ring.mesh = tm
+				ring.material_override = glow_mat
+				ring.position = Vector3(0, 0.0, -0.3)
+				ring.rotation = Vector3(PI / 2.0 + i * 0.6, i * 1.1, 0)
+				gun.add_child(ring)
+				parts["ring%d" % i] = ring
+			_cyl(0.03, 0.16, Vector3(0, 0.0, -0.44), obsidian)
+			_part(Vector3(0.035, 0.1, 0.045), Vector3(0, -0.08, 0.06), polymer, Vector3(0.25, 0, 0))
+			grip = Vector3(0, -0.09, 0.07)
+			fore = Vector3(0, -0.05, -0.16)
+		"puppeteer": # a bio-organic pistol: green nerve filaments under a translucent shell
+			length = 0.32
+			glow_mat = Mat.emissive(Color(0.3, 1.0, 0.35), 3.0).duplicate()
+			var bone: Material = gun_skin if skin_on else Mat.flat(Color(0.82, 0.8, 0.7), 0.5, 0.0)
+			_part(Vector3(0.05, 0.06, 0.26), Vector3(0, 0.02, -0.08), bone)
+			for i in 4:
+				_part(Vector3(0.054, 0.008, 0.008), Vector3(0, 0.02 + (i % 2) * 0.02, -0.02 - i * 0.05), glow_mat)
+			_cyl(0.022, 0.1, Vector3(0, 0.02, -0.25), glow_mat)
+			_part(Vector3(0.035, 0.1, 0.045), Vector3(0, -0.06, 0.03), bone, Vector3(0.25, 0, 0))
+			grip = Vector3(0, -0.08, 0.04)
+			fore = Vector3(0, -0.04, -0.1)
+		"chronos": # a time lance: brass clockwork rings around a pale blue crystal
+			length = 0.6
+			glow_mat = Mat.emissive(Color(0.55, 0.85, 1.0), 3.0).duplicate()
+			var brass := Mat.flat(Color(0.75, 0.6, 0.3), 0.3, 1.0)
+			_part(Vector3(0.06, 0.07, 0.38), Vector3(0, 0.0, -0.05), gun_skin if skin_on else Mat.flat(Color(0.85, 0.86, 0.9), 0.3, 0.4))
+			_part(Vector3(0.03, 0.03, 0.2), Vector3(0, 0.0, -0.38), glow_mat) # crystal
+			for i in 3:
+				var cog := MeshInstance3D.new()
+				var tm2 := TorusMesh.new()
+				tm2.inner_radius = 0.035
+				tm2.outer_radius = 0.05
+				tm2.ring_segments = 12
+				cog.mesh = tm2
+				cog.material_override = brass
+				cog.position = Vector3(0, 0.0, -0.3 - i * 0.06)
+				cog.rotation.x = PI / 2.0
+				gun.add_child(cog)
+				parts["cog%d" % i] = cog
+			_part(Vector3(0.035, 0.1, 0.045), Vector3(0, -0.07, 0.07), polymer, Vector3(0.25, 0, 0))
+			grip = Vector3(0, -0.09, 0.07)
+			fore = Vector3(0, -0.05, -0.22)
 		"ripsaw":
 			length = 0.55
 			var yellow := Mat.surface("rusty_metal_02", 0.6, Color(0.75, 0.55, 0.12), 0.6, 0.5)
@@ -766,8 +840,6 @@ func _build(id: String) -> void:
 			sight_height = 0.15
 			grip = Vector3(0, -0.11, 0.0)
 			fore = Vector3(0, -0.11, -0.3)
-	if gun_loadout != null:
-		gun_skin = Armory.gun_material(gun_loadout, id)
 	var gmap := {"GunMetal": dark_metal, "Polymer": polymer, "Wood": wood, "Steel": steel}
 	if gun_skin and not id in ["chainsword", "knife", "axe"]:
 		gmap["GunMetal"] = gun_skin
@@ -789,7 +861,7 @@ func _build(id: String) -> void:
 	gun.add_child(muzzle)
 	if id == "furnace" or id == "torch":
 		_build_flame()
-	if id not in ["breaker", "lance", "furnace", "torch", "chainsword"]:
+	if id not in ["breaker", "lance", "furnace", "torch", "chainsword", "singularity", "puppeteer", "chronos"]:
 		_build_flash()
 	if not display:
 		_build_hands(grip, fore)
@@ -1233,6 +1305,8 @@ func _animate_parts(delta: float, off: Dictionary) -> void:
 		if off.has(part):
 			p += off[part][0]
 			rot += off[part][1]
+		if not _rest.has(part) or not (parts[part] is MeshInstance3D):
+			continue # spinning rings / cogs on the wonder weapons animate themselves
 		var rest: Transform3D = _rest[part]
 		var mi: MeshInstance3D = parts[part]
 		mi.transform = Transform3D(rest.basis * Basis.from_euler(rot), rest.origin + p)

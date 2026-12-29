@@ -97,6 +97,22 @@ const WEAPONS := {
 		"damage": 140.0, "mag": 100, "reserve": 0, "drain": 11.0, "range": 60.0, "pierce": 8, "auto": true,
 		"ads_fov": 0.0, "desc": "Hold to fire a burning beam that cuts through everything in a line.",
 	},
+	# Wonder weapons (one case per chapter: pick one of the three).
+	"singularity": {
+		"name": "Singularity Blaster", "slot": 2, "kind": "wonder", "wonder": "blackhole", "model": "singularity", "sound": "launcher",
+		"damage": 0.0, "rate": 1.4, "mag": 5, "reserve": 0, "auto": false, "ads_fov": 0.0,
+		"desc": "Fires a black hole that drags in and crushes every infected nearby. 5 rounds.",
+	},
+	"puppeteer": {
+		"name": "Puppeteer", "slot": 2, "kind": "wonder", "wonder": "control", "model": "puppeteer", "sound": "laser",
+		"damage": 0.0, "rate": 1.0, "mag": 1, "reserve": 0, "auto": false, "ads_fov": 0.0,
+		"desc": "One shot. Every infected caught in the burst turns on its own kind for 25 seconds.",
+	},
+	"chronos": {
+		"name": "Chronos Lance", "slot": 2, "kind": "wonder", "wonder": "freeze", "model": "chronos", "sound": "laser",
+		"damage": 0.0, "rate": 1.0, "mag": 3, "reserve": 0, "auto": false, "ads_fov": 0.0,
+		"desc": "Stops time around you for 8 seconds. They can't move. You can. 3 charges.",
+	},
 	"ripsaw": {
 		"name": "Ripsaw", "slot": 2, "kind": "launcher", "model": "ripsaw", "sound": "launcher",
 		"damage": 380.0, "rate": 0.75, "mag": 10, "reserve": 0, "auto": false,
@@ -157,6 +173,13 @@ const ENEMIES := {
 	"phaser": {"name": "Phaser", "hp": 85.0, "walk": 1.4, "run": 3.4, "damage": 8.0, "attack_rate": 0.9, "scale": 1.06, "reward": 60},
 	# Berserker: an armoured husk in what's left of a trooper's plate; attacks in frenzied 4-hit flurries.
 	"berserker": {"name": "Berserker", "hp": 220.0, "walk": 1.5, "run": 5.2, "damage": 5.0, "attack_rate": 0.28, "scale": 1.12, "reward": 70},
+	# Glass Flats chasers (The Run): built to run down a moving war rig.
+	# Dune Runner: sun-bleached, wrapped in rags and goggles, sprints at 12 m/s.
+	"runner": {"name": "Dune Runner", "hp": 55.0, "walk": 2.0, "run": 12.0, "damage": 4.0, "attack_rate": 0.7, "scale": 0.95, "reward": 20, "chaser": true},
+	# Ravager: a hulk grown through with black glass; rams the rig.
+	"ravager": {"name": "Ravager", "hp": 420.0, "walk": 1.5, "run": 11.0, "damage": 14.0, "attack_rate": 1.4, "scale": 1.35, "reward": 90, "chaser": true},
+	# Leaper: long limbs, red eyes; jumps up onto the rig's bed.
+	"leaper": {"name": "Leaper", "hp": 90.0, "walk": 2.0, "run": 10.5, "damage": 7.0, "attack_rate": 0.8, "scale": 1.05, "reward": 40, "chaser": true},
 	"screamer": {"name": "Screamer", "hp": 70.0, "walk": 1.0, "run": 7.0, "damage": 6.0, "attack_rate": 0.7, "scale": 0.95, "reward": 40},
 	# Bosses
 	"shrieker": {"name": "The Shrieker", "hp": 2400.0, "walk": 2.0, "run": 6.2, "damage": 14.0, "attack_rate": 1.2, "scale": 1.5, "reward": 300,

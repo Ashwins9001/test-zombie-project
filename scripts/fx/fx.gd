@@ -83,11 +83,11 @@ static func burst(parent: Node, pos: Vector3, color: Color, amount: int = 30) ->
 ## A spray of blood where a bullet hits flesh.
 static func blood(parent: Node, pos: Vector3, dir: Vector3) -> void:
 	_init_mats()
-	var p := _particles(parent, pos, 14, 0.6, _blood_mat, 0.07)
+	var p := _particles(parent, pos, 30, 0.75, _blood_mat, 0.07)
 	p.direction = -dir
-	p.spread = 35.0
-	p.initial_velocity_min = 1.5
-	p.initial_velocity_max = 4.0
+	p.spread = 40.0
+	p.initial_velocity_min = 2.0
+	p.initial_velocity_max = 5.5
 	p.gravity = Vector3(0, -9.8, 0)
 	p.scale_amount_min = 0.6
 	p.scale_amount_max = 1.8

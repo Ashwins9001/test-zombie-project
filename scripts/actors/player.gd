@@ -181,7 +181,7 @@ func setup(data: Dictionary, lvl) -> void:
 	net_yaw = rotation.y
 	level = lvl
 	NetUtil.add_synchronizer(self, ["net_position", "net_yaw", "net_pitch", "weapon_id",
-		"health", "downed", "dead", "move_speed", "crouched", "sliding", "fx_state", "flashlight_on"], 0.0)
+		"health", "downed", "dead", "move_speed", "crouched", "sliding", "fx_state", "flashlight_on", "ice_climbing", "grime"], 0.0)
 
 
 func _enter_tree() -> void:
@@ -224,6 +224,12 @@ func _ready() -> void:
 		"model": "res://assets/models/survivor.glb", # drop a Blender export here to replace the placeholder
 	}
 	cfg.merge(Armory.body_config(armor_loadout), true) # the Armory screen's set and paint
+	# Our own copies of the armour and suit, so they can get filthy over the level.
+	for key in ["armor", "trim", "shirt", "pants", "shoes"]:
+		if cfg.get(key) is StandardMaterial3D:
+			var m: StandardMaterial3D = (cfg[key] as StandardMaterial3D).duplicate()
+			cfg[key] = m
+			_dirt_mats.append([m, m.albedo_color, m.roughness])
 	body.build(cfg)
 	if body.female:
 		body.scale = Vector3.ONE * 0.95
@@ -371,6 +377,7 @@ var _prev_pos := Vector3.ZERO
 var _cur_pos := Vector3.ZERO
 
 func _process(_delta: float) -> void:
+	_update_dirt(_delta)
 	if serum_left > 0.0:
 		serum_left -= _delta
 		if serum_left <= 0.0 and is_local:
@@ -409,6 +416,9 @@ func _physics_process(delta: float) -> void:
 		else:
 			body.pose = Humanoid.Pose.NORMAL
 		body.animate(delta, move_speed)
+		if ice_climbing:
+			body.pose_climb(global_position.y * 1.0)
+	_update_hand_axes()
 	_update_loop_sound()
 
 
@@ -451,8 +461,35 @@ func _remote_physics(delta: float) -> void:
 		_beam.visible = false
 
 
+## Ladders (level_builder._ladder): inside one, W/S climb, jump lets go.
+func _ladder_tick() -> bool:
+	if downed or dead:
+		return false
+	for l in get_tree().get_nodes_in_group("ladders"):
+		var local: Vector3 = (l as Node3D).global_transform.affine_inverse() * global_position
+		var h: float = l.get_meta("h", 3.0)
+		if absf(local.x) < 0.55 and local.y > -0.3 and local.y < h + 0.4 and local.z > -0.2 and local.z < 0.9:
+			var inp := Input.get_vector("move_left", "move_right", "move_forward", "move_back") if _can_act() else Vector2.ZERO
+			velocity.y = -inp.y * 3.6
+			if _can_act() and Input.is_action_just_pressed("jump"):
+				velocity = (l as Node3D).global_transform.basis.z * 4.0 + Vector3.UP * 3.0
+				return false
+			if local.y > h - 0.2 and inp.y < -0.1: # over the top: step forward off it
+				velocity += -(l as Node3D).global_transform.basis.z * 3.0
+			if _ladder_snd <= 0.0 and absf(velocity.y) > 0.5:
+				_ladder_snd = 0.35
+				Sfx.play_ui("footstep" if Sfx.streams.has("footstep") else "helmet_click", -10.0, 0.2)
+			_ladder_snd -= get_physics_process_delta_time()
+			return true
+	return false
+
+var _ladder_snd := 0.0
+
+
 func _local_physics(delta: float) -> void:
-	if not is_on_floor():
+	if _ladder_tick():
+		pass
+	elif not is_on_floor():
 		var g: float = level.gravity_scale if level else 1.0
 		velocity.y -= GRAVITY * g * delta
 		if g < 0.3 and not downed and not dead and Input.is_action_just_pressed("sprint") and _boost_cd <= 0.0:
@@ -497,11 +534,17 @@ func _local_physics(delta: float) -> void:
 	if piloting:
 		_pilot_physics(delta)
 		return
+	if driving:
+		_drive_physics(delta)
+		return
+	if ice_climbing:
+		_climb_physics(delta)
+		return
 
 	# Arcade-style health regeneration up to REGEN_CAP.
 	_since_hurt += delta
 	if not downed and _since_hurt > REGEN_AFTER and health < REGEN_CAP:
-		health = minf(REGEN_CAP, health + REGEN_RATE * delta)
+		health = minf(REGEN_CAP, health + REGEN_RATE * Game.difficulty_value("regen") * delta)
 
 	# --- movement
 	var target_speed := 0.0
@@ -570,7 +613,7 @@ func _local_physics(delta: float) -> void:
 					target_speed *= ADS_SPEED_MULT
 				if heal_progress > 0.0:
 					target_speed *= 0.35
-				target_speed *= serum_mult("adrenal")
+				target_speed *= serum_mult("adrenal") * (1.15 if perks.has("swiftness") else 1.0)
 				if level.chapter.has("flood") and global_position.y < float(level.chapter["flood"]) - 0.1:
 					target_speed *= 0.82 # wading through the flood
 				var accel := 12.0 if is_on_floor() else 2.5
@@ -668,6 +711,9 @@ func _local_physics(delta: float) -> void:
 					_fire_launcher(w)
 			"sword":
 				_sword_tick(delta, w)
+			"wonder":
+				if Input.is_action_just_pressed("shoot") and fire_cooldown <= 0.0:
+					_fire_wonder(w)
 	elif charge > 0.0:
 		charge = 0.0
 	if fx_state != 1 and _beam and _beam_hold <= 0.0:
@@ -705,7 +751,7 @@ func _local_physics(delta: float) -> void:
 	scoped = (sc is bool and sc or sc is String) and ads > 0.85
 	scope_kind = 1 if sc is String and sc == "acog" else 0
 	_update_third_person(delta, w, ads)
-	view_model.visible = not dead and not scoped and not _tp_shown
+	view_model.visible = not dead and not scoped and not _tp_shown and not ice_climbing
 	flashlight.visible = flashlight_on
 	var fov := _base_fov() + (4.0 if sprinting else 0.0) + (8.0 if sliding else 0.0)
 	var ads_fov: float = float(w.get("ads_fov", 0.0))
@@ -795,7 +841,7 @@ func _update_stamina(delta: float, sprinting: bool) -> void:
 		exhausted = false
 		return
 	if sprinting and move_speed > 1.0:
-		stamina = maxf(0.0, stamina - SPRINT_DRAIN * delta)
+		stamina = maxf(0.0, stamina - SPRINT_DRAIN * delta * (0.5 if perks.has("endurance") else 1.0))
 		_regen_wait = REGEN_DELAY
 	else:
 		_regen_wait -= delta
@@ -880,7 +926,7 @@ func start_reload() -> void:
 	if reload_left > 0.0 or float(a[0]) >= float(w["mag"]) - 0.5 or a[1] == 0:
 		return
 	charge = 0.0
-	reload_left = w["reload"]
+	reload_left = w["reload"] * (0.6 if perks.has("quickhands") else 1.0)
 	view_model.on_reload(reload_left)
 	if is_multiplayer_authority() and randf() < 0.35:
 		bark("reload")
@@ -1158,6 +1204,40 @@ func _flame_tick(delta: float, w: Dictionary) -> void:
 
 
 ## Ripsaw: click lobs an explosive shell.
+func _fire_wonder(w: Dictionary) -> void:
+	var a: Array = ammo[weapon_id]
+	if float(a[0]) <= 0.0:
+		Sfx.play_ui("dry_fire")
+		fire_cooldown = 0.3
+		return
+	a[0] -= 1
+	fire_cooldown = w["rate"]
+	view_model.on_fire()
+	shake = maxf(shake, 1.0)
+	var forward := -camera.global_transform.basis.z
+	level.request_wonder.rpc_id(1, String(w["wonder"]), camera.global_position, forward)
+	_make_noise()
+	_save_special()
+	if float(a[0]) <= 0.0:
+		get_tree().create_timer(0.6).timeout.connect(func():
+			if slots[2] == weapon_id:
+				_special_empty())
+
+
+## Power-ups found on the map last the rest of the chapter.
+var perks := {}
+
+func grant_perk(kind: String) -> void:
+	perks[kind] = true
+	match kind:
+		"vitality":
+			health = Catalog.MAX_HEALTH + 50.0
+	var names := {"endurance": "ENDURANCE  -  sprint drains half as fast", "quickhands": "QUICK HANDS  -  40% faster reloads",
+		"swiftness": "SWIFTNESS  -  +15% move speed", "vitality": "VITALITY  -  +50 health"}
+	level.hud.show_center(String(names.get(kind, kind)), 2.5)
+	Sfx.play_ui("pump", 0.0)
+
+
 func _fire_launcher(w: Dictionary) -> void:
 	var a: Array = ammo[weapon_id]
 	if a[0] <= 0.0:
@@ -1419,6 +1499,12 @@ func _complete_interaction() -> void:
 				refill_ammo()
 			"weapon":
 				take_weapon(t.data["weapon"])
+			"ice_climb":
+				start_ice_climb()
+			"recorder":
+				Sfx.play_ui("radio", -4.0)
+				Sfx.play_voice(String(t.data["speaker"]), String(t.data["text"]))
+				level.hud.show_line(String(t.data["speaker"]), String(t.data["text"]))
 			"serum":
 				apply_serum(String(t.data["serum"]))
 				t.enabled = false
@@ -1509,7 +1595,8 @@ func receive_damage(amount: float) -> void:
 		return
 	if armor:
 		amount *= 0.75
-	amount *= serum_mult("titan")
+	amount *= serum_mult("titan") * Game.difficulty_value("player_damage")
+	add_grime(amount * 0.002)
 	_since_hurt = 0.0
 	health -= amount
 	damage_flash = 1.0
@@ -1769,6 +1856,233 @@ func _remote_pilot() -> bool:
 	return not is_local and level != null and level.heli != null and level.heli.pilot_id == peer_id
 
 
+var driving := false
+
+func set_driving(on: bool) -> void:
+	if on == driving:
+		return
+	driving = on
+	view_model.visible = not on
+	crouched = false
+	sliding = false
+	if on:
+		level.hud.show_center("YOU'RE DRIVING\nW floor it   S brake   A / D weave across the road\nE hand the wheel back to Rook", 4.0)
+	elif level.truck and is_instance_valid(level.truck):
+		global_position = level.truck.bed_point()
+		velocity = Vector3.ZERO
+
+
+## Each physics frame at the wheel: sit in the cab, send WASD to the host.
+func _drive_physics(_delta: float) -> void:
+	var t = level.truck
+	if t == null or not is_instance_valid(t):
+		set_driving(false)
+		return
+	velocity = Vector3.ZERO
+	move_speed = 0.0
+	global_position = t.driver_seat()
+	var v := Vector2.ZERO
+	if _can_act():
+		v = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+		if Input.is_action_just_pressed("interact"):
+			level.request_interact.rpc_id(1, "TruckWheel")
+	t.drive_input.rpc_id(1, v)
+	_sync_out()
+
+
+## The Ascent's summit: an ice-axe climb up a 16 m frozen face. You holster
+## your gun, draw two axes and swing your way up - W climbs (sprint climbs
+## faster, eating stamina), A/D traverse. You can't shoot up there, so the
+## infected that come up the face after you have to be outclimbed.
+var ice_climbing := false
+var _climb_xf := Transform3D()
+var _climb_h := 16.0
+var _climb_pos := Vector2.ZERO # x across the face, y up it
+var _climb_swing := 0.0
+var _climb_left := true
+var _axes: Array = []
+var _climb_ready := false
+
+func start_ice_climb() -> void:
+	if ice_climbing or downed or dead or not level.info.has("summit"):
+		return
+	var sm: Dictionary = level.info["summit"]
+	_climb_xf = sm["xf"]
+	_climb_h = float(sm["h"])
+	var local := _climb_xf.affine_inverse() * global_position
+	_climb_pos = Vector2(clampf(local.x, -4.0, 4.0), 0.0)
+	ice_climbing = true
+	_climb_ready = false
+	crouched = false
+	sliding = false
+	velocity = Vector3.ZERO
+	# Face the wall.
+	var face := _climb_xf.basis.z
+	rotation.y = atan2(face.x, face.z)
+	head.rotation.x = 0.35
+	# The axes come out of the pack: one, then the other, a ring of steel each.
+	for side in [-1.0, 1.0]:
+		var axe := _make_axe()
+		camera.add_child(axe)
+		axe.position = Vector3(side * 0.32, -0.7, -0.35)
+		axe.rotation = Vector3(-0.9, 0, side * 0.2)
+		_axes.append(axe)
+	Sfx.play_ui("melee", -2.0)
+	var tw := create_tween()
+	for i in 2:
+		var a: Node3D = _axes[i]
+		var side := -1.0 if i == 0 else 1.0
+		tw.tween_property(a, "position", Vector3(side * 0.28, -0.22, -0.45), 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(a, "rotation", Vector3(0.25, 0, side * 0.15), 0.35)
+		tw.tween_callback(func(): Sfx.play_ui("metal_hit" if Sfx.streams.has("metal_hit") else "melee", -4.0))
+		tw.tween_interval(0.15)
+	tw.tween_callback(func():
+		_climb_ready = true
+		level.hud.show_line("MARIGOLD", "Axes out - climb! They're coming up the ice behind you, don't stop!"))
+	level.request_climbers.rpc_id(1, peer_id)
+
+
+## The axes in the body's hands (what your squad sees, and you in third
+## person); the first-person pair on the camera hides when you're in third.
+var _hand_axes: Array = []
+
+func _update_hand_axes() -> void:
+	var want := ice_climbing and not dead
+	if want and _hand_axes.is_empty() and body.r_hand and body.l_hand:
+		for hand in [body.l_hand, body.r_hand]:
+			var a := _make_axe()
+			for m in a.get_children():
+				m.layers = 1
+			hand.add_child(a)
+			a.position = Vector3(0, -0.05, 0)
+			a.rotation = Vector3(PI, 0, 0) # pick end beyond the fist, pointing at the ice
+			_hand_axes.append(a)
+	elif not want and not _hand_axes.is_empty():
+		for a in _hand_axes:
+			if is_instance_valid(a):
+				a.queue_free()
+		_hand_axes.clear()
+	for a in _axes:
+		if is_instance_valid(a):
+			a.visible = not _tp_shown
+
+
+func _make_axe() -> Node3D:
+	var axe := Node3D.new()
+	var shaft := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.016
+	cm.bottom_radius = 0.02
+	cm.height = 0.5
+	shaft.mesh = cm
+	shaft.material_override = Mat.flat(Color(0.1, 0.1, 0.12), 0.5, 0.3)
+	axe.add_child(shaft)
+	var pick := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.02, 0.05, 0.26)
+	pick.mesh = bm
+	pick.material_override = Mat.flat(Color(0.75, 0.78, 0.82), 0.25, 0.9)
+	pick.position = Vector3(0, 0.25, -0.08)
+	pick.rotation.x = 0.25
+	axe.add_child(pick)
+	var grip := MeshInstance3D.new()
+	var gm := CylinderMesh.new()
+	gm.top_radius = 0.024
+	gm.bottom_radius = 0.024
+	gm.height = 0.14
+	grip.mesh = gm
+	grip.material_override = Mat.flat(Color(0.9, 0.4, 0.05), 0.7, 0.0)
+	grip.position.y = -0.18
+	axe.add_child(grip)
+	for m in [shaft, pick, grip]:
+		m.layers = ViewModel.LAYER
+	return axe
+
+
+func _end_ice_climb(top: bool) -> void:
+	ice_climbing = false
+	for a in _axes:
+		if is_instance_valid(a):
+			a.queue_free()
+	_axes.clear()
+	if top: # mantle over the lip onto the plateau
+		global_position = _climb_xf * Vector3(_climb_pos.x, _climb_h + 0.15, -1.8)
+		Sfx.play_ui("land", 0.0)
+		shake = maxf(shake, 0.4)
+
+
+func _climb_physics(delta: float) -> void:
+	velocity = Vector3.ZERO
+	move_speed = 0.0
+	if downed or dead:
+		_end_ice_climb(false)
+		return
+	var v := Vector2.ZERO
+	if _can_act() and _climb_ready:
+		v = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+		if Input.is_action_just_pressed("jump") and _climb_pos.y < 1.5: # step back off near the bottom
+			_end_ice_climb(false)
+			return
+	var fast := Input.is_action_pressed("sprint") and stamina > 5.0 and v.y < -0.1
+	if fast:
+		stamina = maxf(0.0, stamina - 16.0 * delta)
+	var up_speed := (3.3 if fast else 2.3) * (1.15 if perks.has("swiftness") else 1.0)
+	var step := Vector2(v.x * 1.4, -v.y * up_speed) * delta
+	_climb_pos.x = clampf(_climb_pos.x + step.x, -4.0, 4.0)
+	_climb_pos.y = clampf(_climb_pos.y + step.y, 0.0, _climb_h)
+	# Each half metre is one swing: the axe bites, ice chips fly.
+	_climb_swing += absf(step.y) + absf(step.x) * 0.5
+	if _climb_swing > 0.5:
+		_climb_swing = 0.0
+		_climb_left = not _climb_left
+		var a: Node3D = _axes[0 if _climb_left else 1] if _axes.size() == 2 else null
+		if a:
+			var side := -1.0 if _climb_left else 1.0
+			var tw := create_tween()
+			tw.tween_property(a, "position", Vector3(side * 0.24, 0.05, -0.6), 0.08)
+			tw.parallel().tween_property(a, "rotation:x", -0.5, 0.08)
+			tw.tween_property(a, "position", Vector3(side * 0.28, -0.22, -0.45), 0.18)
+			tw.parallel().tween_property(a, "rotation:x", 0.25, 0.18)
+		Sfx.play_ui("melee", -10.0)
+		Fx.burst(level.fx_root, _climb_xf * Vector3(_climb_pos.x + (-0.3 if _climb_left else 0.3), _climb_pos.y + 2.0, 0.3), Color(0.8, 0.92, 1.0), 10)
+		shake = maxf(shake, 0.12)
+	global_position = _climb_xf * Vector3(_climb_pos.x, _climb_pos.y, 0.62)
+	var face := _climb_xf.basis.z # stay square to the ice (look up and down freely)
+	rotation.y = lerp_angle(rotation.y, atan2(face.x, face.z), minf(1.0, delta * 10.0))
+	if _climb_pos.y >= _climb_h - 1.3:
+		_end_ice_climb(true)
+	_sync_out()
+
+
+## Grime: 0 = factory fresh, 1 = caked in mud, ash and blood. It builds up
+## over time, with every kill you make and every hit you take (owner decides,
+## replicated so your squad sees it too).
+var grime := 0.0
+var _dirt_mats: Array = []
+var _grime_shown := -1.0
+const DIRT := Color(0.24, 0.19, 0.14)
+const GORE := Color(0.32, 0.04, 0.03)
+
+func add_grime(amount: float) -> void:
+	if is_local:
+		grime = clampf(grime + amount, 0.0, 1.0)
+
+
+func _update_dirt(delta: float) -> void:
+	if is_local:
+		grime = minf(1.0, grime + delta / 540.0) # about nine minutes to fully filthy
+	if absf(grime - _grime_shown) < 0.01:
+		return
+	_grime_shown = grime
+	for entry in _dirt_mats:
+		var m: StandardMaterial3D = entry[0]
+		var base: Color = entry[1]
+		var dirty := base.lerp(DIRT, grime * 0.6)
+		dirty = dirty.lerp(GORE, clampf(grime - 0.35, 0.0, 1.0) * 0.35) # blood soaks in later
+		m.albedo_color = dirty
+		m.roughness = lerpf(float(entry[2]), 0.97, grime * 0.8)
+
+
 ## Called by heli.gd when we become the pilot.
 func start_piloting(h) -> void:
 	piloting = true
@@ -1941,7 +2255,7 @@ func _update_third_person(delta: float, w: Dictionary, ads: float) -> void:
 func _update_tp_gun() -> void:
 	if weapon_id == tp_gun_id or dead:
 		if tp_gun:
-			tp_gun.visible = not dead and (not is_local or _tp_shown)
+			tp_gun.visible = not dead and not ice_climbing and (not is_local or _tp_shown)
 			if tp_gun.flash_light:
 				tp_gun.flash_light.visible = _remote_flash > 0.0
 		return

@@ -54,8 +54,10 @@ func start_crescendo(duration: float) -> void:
 	start_horde(8 + 3 * level.alive_player_count())
 
 
+var final_stand := false # the beacon's lit: one last horde, then nothing new
+
 func start_horde(count: int) -> void:
-	_horde_queue += count
+	_horde_queue += int(round(count * Game.difficulty_value("horde")))
 	level.horde_alert.rpc()
 
 
@@ -96,7 +98,7 @@ func _physics_process(delta: float) -> void:
 	wander_t -= delta
 	if wander_t <= 0.0 and not paused:
 		wander_t = 2.5
-		var target_pop := 5 + players * 2
+		var target_pop := int((5 + players * 2) * Game.difficulty_value("horde"))
 		if relax_t <= 0.0 and _idle_count() < target_pop and alive < MAX_ALIVE:
 			for i in randi_range(1, 2):
 				var p = level.spawn_point_for_director(22.0, 65.0, true)
@@ -114,7 +116,7 @@ func _physics_process(delta: float) -> void:
 	special_t -= delta
 	if special_t <= 0.0:
 		special_t = randf_range(40.0, 70.0) * (0.7 if crescendo else 1.0)
-		if relax_t <= 0.0 and (not paused or randf() < 0.3) and _special_count() < 1 + players / 2:
+		if relax_t <= 0.0 and not final_stand and (not paused or randf() < 0.3) and _special_count() < 1 + players / 2:
 			var kind := _pick_special()
 			var p = level.spawn_point_for_director(18.0, 45.0)
 			if p != null:
