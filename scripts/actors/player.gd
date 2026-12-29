@@ -13,6 +13,7 @@ extends CharacterBody3D
 ## sprinting). During a slide, jump or crouch/sprint again to "slide cancel":
 ## you pop out of the slide keeping your speed, so chained slides are fast.
 
+const Builder = preload("res://scripts/level/level_builder.gd")
 const Armory = preload("res://data/armory.gd")
 const Catalog = preload("res://data/catalog.gd")
 const Humanoid = preload("res://scripts/actors/humanoid.gd")
@@ -111,6 +112,16 @@ var move_speed := 0.0
 var crouched := false
 var sliding := false
 var fx_state := 0 # 0 none, 1 laser beam, 2 flamethrower, 3 chainsaw
+## Body stance for the third-person model (synced): 0 normal, 1 prone,
+## 2 diving, 3 belly slide, 4 seated, 5 rocket-boot launch.
+var stance := 0
+var prone := false
+var _prone_hold := 0.0
+const PRONE_EYE := 0.42
+const PRONE_SPEED := 1.1
+## Melee swings (synced counter: each new value plays a third-person swing).
+var melee_seq := 0
+var _melee_seen := 0
 var _grind_sound_t := 0.0
 var flashlight_on := true
 
@@ -168,7 +179,7 @@ var bolt_t := 0.0
 var _boost_cd := 0.0
 var _weld_fx_t := 0.0
 var _was_welding := false # bolt-action cycle time left after a shot
-var scope_kind := 0 # 0 sniper scope, 1 ACOG
+var scope_kind := 0 # 0 sniper scope, 1 ACOG, 2 red dot, 3 holographic
 var _regen_wait := 0.0
 var _slide_t := 0.0
 var _slide_speed := 0.0
@@ -219,7 +230,7 @@ func setup(data: Dictionary, lvl) -> void:
 	net_yaw = rotation.y
 	level = lvl
 	NetUtil.add_synchronizer(self, ["net_position", "net_yaw", "net_pitch", "weapon_id",
-		"health", "downed", "dead", "move_speed", "crouched", "sliding", "fx_state", "flashlight_on", "ice_climbing", "grime", "cloaked", "spec"], 0.0)
+		"health", "downed", "dead", "move_speed", "crouched", "sliding", "fx_state", "flashlight_on", "ice_climbing", "grime", "cloaked", "spec", "stance", "melee_seq"], 0.0)
 
 
 func _enter_tree() -> void:
@@ -295,6 +306,7 @@ func _ready() -> void:
 		flashlight.light_energy = 3.5
 		flashlight.position = Vector3(0.2, -0.2, -0.3)
 		name_label = Label3D.new()
+		name_label.add_to_group("hide_in_cinematic")
 		name_label.text = display_name
 		name_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		name_label.no_depth_test = true # visible through walls, like teammate outlines
@@ -348,6 +360,8 @@ func _setup_local() -> void:
 		get_tree().create_timer(1.5).timeout.connect(_build_barricade)
 	if Game.cmd.has("weapon"): # dev flag: start holding this weapon
 		take_weapon(String(Game.cmd["weapon"]))
+	if Game.cmd.has("meleetest") and is_local: # dev: each new melee weapon on a pack of infected, then a Rocket Charge
+		_dev_melee_test.call_deferred()
 	if Game.cmd.has("abilitytest"): # dev: fire each class power in turn
 		for k in 6:
 			get_tree().create_timer(4.0 + k * 3.0).timeout.connect(func():
@@ -512,8 +526,38 @@ func _physics_process(delta: float) -> void:
 			var tween := create_tween()
 			tween.tween_property(body, "rotation:x", PI / 2.0, 0.6)
 	else:
+		if is_local:
+			stance = _local_stance()
+		if melee_seq != _melee_seen:
+			_melee_seen = melee_seq
+			body.melee_t = 0.0
+			body.melee_style = melee_seq % 4
+		if body.melee_t >= 0.0:
+			body.melee_t += delta / 0.42
+			if body.melee_t > 1.0:
+				body.melee_t = -1.0
 		if downed:
 			body.pose = Humanoid.Pose.DOWNED
+		elif stance == 1:
+			body.pose = Humanoid.Pose.PRONE
+		elif stance == 2:
+			body.pose = Humanoid.Pose.DIVE
+		elif stance == 3:
+			body.pose = Humanoid.Pose.BELLY
+		elif stance == 4:
+			body.pose = Humanoid.Pose.SIT
+		elif stance == 5:
+			body.pose = Humanoid.Pose.JET
+		elif stance == 6:
+			body.pose = Humanoid.Pose.HARNESS
+		elif stance == 7:
+			body.pose = Humanoid.Pose.DOWNED
+		elif stance == 8:
+			body.pose = Humanoid.Pose.KICK
+		elif stance == 9:
+			body.pose = Humanoid.Pose.CROUCH
+		elif stance == 10:
+			body.pose = Humanoid.Pose.CHARGE
 		elif crouched or sliding or piloting or _remote_pilot():
 			body.pose = Humanoid.Pose.CROUCH
 		else:
@@ -523,6 +567,66 @@ func _physics_process(delta: float) -> void:
 			body.pose_climb(global_position.y * 1.0)
 	_update_hand_axes()
 	_update_loop_sound()
+
+
+## Set by scripted scenes (the EVA suit-up): 6 harness, 7 pinned, 8 kick, 9 crouched.
+var scripted_stance := -1
+
+func _local_stance() -> int:
+	if scripted_stance >= 0:
+		return scripted_stance
+	if _seat_k >= 0 or (driving and level.truck and is_instance_valid(level.truck) and level.truck.vehicle != "carrier"):
+		return 4
+	if _dash_t > 0.0:
+		return 10 if _charge_strike else 5
+	if diving:
+		return 2
+	if sliding and _dive_land:
+		return 3
+	if prone:
+		return 1
+	return 0
+
+
+## A melee swing: the third-person body swings too (everyone sees it), and
+## a trail of light follows the blade. style: 0 forehand, 1 backhand,
+## 2 overhead, 3 thrust.
+func _melee_anim(style: int) -> void:
+	melee_seq = (melee_seq - melee_seq % 4) + 4 + clampi(style, 0, 3)
+	var fwd := -camera.global_transform.basis.z
+	level.ability_fx.rpc("slash%d" % clampi(style, 0, 3), camera.global_position + fwd * 0.9 + Vector3.DOWN * 0.15, fwd)
+
+
+## A melee blow landed at `at`: flash, sparks, shock ring, for everyone.
+func _melee_impact(at: Vector3, heavy: bool) -> void:
+	var fwd := -camera.global_transform.basis.z
+	level.ability_fx.rpc("melee_heavy" if heavy else "melee_hit", at, fwd)
+
+
+## Halo-style lunge: a quick melee pulls you onto a target that's close.
+func _melee_lunge(max_dist: float) -> void:
+	var forward := -global_transform.basis.z
+	var best: Node3D = null
+	var bd := max_dist
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z.is_dead():
+			continue
+		var to: Vector3 = z.global_position - global_position
+		to.y = 0.0
+		var d := to.length()
+		if d < bd and d > 1.4 and forward.dot(to.normalized()) > 0.7:
+			bd = d
+			best = z
+	if best == null:
+		return
+	var dir := best.global_position - global_position
+	dir.y = 0.0
+	dir = dir.normalized()
+	var spd := clampf((bd - 1.2) / 0.16, 4.0, 16.0)
+	velocity.x = dir.x * spd
+	velocity.z = dir.z * spd
+	_momentum_t = 0.18
+	Sfx.play_ui("cloth", -6.0, 0.1)
 
 
 func _remote_physics(delta: float) -> void:
@@ -762,8 +866,18 @@ func _local_physics(delta: float) -> void:
 			else:
 				if crouch_held:
 					crouched = true
-				elif crouched and _can_stand():
-					crouched = false
+					# Keep holding crouch (not sprinting) to drop prone.
+					_prone_hold += delta
+					if _prone_hold > 0.45 and is_on_floor() and not prone and horiz.length() < SPRINT_SPEED * 0.8:
+						prone = true
+						Sfx.play_ui("cloth", -4.0, 0.1)
+						land_dip = maxf(land_dip, 0.06)
+				else:
+					_prone_hold = 0.0
+					if prone:
+						prone = false # release crouch: up to a crouch first
+					elif crouched and _can_stand():
+						crouched = false
 				var wants_sprint := can_act and Input.is_action_pressed("sprint") and input.y < -0.1
 				sprinting = wants_sprint and not aiming and not crouched and not exhausted and heal_progress <= 0.0 and _sprint_block <= 0.0
 				# Tactical sprint: double-tap sprint while moving forward.
@@ -783,6 +897,8 @@ func _local_physics(delta: float) -> void:
 					target_speed = SPRINT_SPEED
 					if _tac_t > 0.0:
 						target_speed = TAC_SPRINT_SPEED * (1.05 if perks.has("marathon") else 1.0)
+				elif prone:
+					target_speed = PRONE_SPEED
 				elif crouched:
 					target_speed = CROUCH_SPEED
 				if aiming:
@@ -814,6 +930,10 @@ func _local_physics(delta: float) -> void:
 					_jump_buf = JUMP_BUFFER
 					if _try_mantle():
 						_jump_buf = 0.0
+				if prone and _jump_buf > 0.0:
+					prone = false # jump from prone: just get up
+					_prone_hold = -10.0
+					_jump_buf = 0.0
 				if _jump_buf > 0.0 and _coyote > 0.0 and _mantle_t < 0.0:
 					_jump_buf = 0.0
 					_coyote = 0.0
@@ -823,6 +943,8 @@ func _local_physics(delta: float) -> void:
 					_spend_stamina(JUMP_COST)
 				elif not is_on_floor() and can_act and Input.is_action_pressed("jump") and velocity.y < 1.5 and _mantle_t < 0.0:
 					_try_mantle() # hold jump into a ledge to climb it
+	if prone and (sliding or diving or not is_on_floor() or downed or driving or _seat_k >= 0 or ice_climbing):
+		prone = false
 	_update_stamina(delta, sprinting)
 	_update_collision_height(delta)
 	if _seat_k >= 0 and level.truck and is_instance_valid(level.truck):
@@ -865,6 +987,8 @@ func _local_physics(delta: float) -> void:
 		target_eye = SLIDE_EYE - 0.3 # flat out, nose to the floor
 	elif sliding:
 		target_eye = SLIDE_EYE
+	elif prone:
+		target_eye = PRONE_EYE
 	elif crouched:
 		target_eye = CROUCH_EYE
 	head.position.y = lerpf(head.position.y, target_eye - land_dip, delta * 10.0)
@@ -930,8 +1054,13 @@ func _local_physics(delta: float) -> void:
 			"flame":
 				if Input.is_action_pressed("shoot") and reload_left <= 0.0:
 					_flame_tick(delta, w)
-			"chainsword":
-				_chainsword_tick(delta, w, wants_aim)
+			"chainsword": # left click: bolts; hold right click: rev the chain and carve
+				if wants_aim and reload_left <= 0.0:
+					_chainsword_tick(delta, w, true)
+				else:
+					view_model.set_grinding(false)
+					if Input.is_action_pressed("shoot") and fire_cooldown <= 0.0 and reload_left <= 0.0:
+						_fire()
 			"sawgun": # shoot, or hold right click to rev the blade
 				if wants_aim and reload_left <= 0.0:
 					_saw_grind(delta, w, float(w["saw_range"]))
@@ -999,9 +1128,11 @@ func _local_physics(delta: float) -> void:
 	var ads: float = view_model.ads_amount()
 	var sc = w.get("scope", false)
 	scoped = (sc is bool and sc or sc is String) and ads > 0.85
-	scope_kind = 1 if sc is String and sc == "acog" else 0
+	scope_kind = int({"acog": 1, "reddot": 2, "holo": 3}.get(sc, 0)) if sc is String else 0
+	if Game.cmd.has("dev_aim") and is_local and Engine.get_process_frames() % 120 == 0:
+		print("[aimtest] %s scope=%s scoped=%s kind=%d ads=%.2f vm=%s" % [weapon_id, str(sc), scoped, scope_kind, ads, view_model.visible])
 	_update_third_person(delta, w, ads)
-	view_model.visible = not dead and not scoped and not _tp_shown and not ice_climbing
+	view_model.visible = not dead and not scoped and not _tp_shown and not ice_climbing and not driving and not piloting and scripted_stance < 0
 	flashlight.visible = flashlight_on
 	var fov := _base_fov() + (4.0 if sprinting else 0.0) + (8.0 if sliding else 0.0)
 	var ads_fov: float = float(w.get("ads_fov", 0.0))
@@ -1270,7 +1401,10 @@ func _fire() -> void:
 	if w.get("silenced", false):
 		Sfx.play_ui("shot_suppressed", -2.0, 0.06)
 	else:
-		Sfx.play_ui(w["sound"], 1.0 if not w.get("bolt_action", false) else 5.0, 0.04)
+		Sfx.play_ui(w["sound"], 1.0 if not w.get("bolt_action", false) else 9.0, 0.04)
+		if weapon_id == "sniper": # the anti-materiel round: a crack and a deep thump
+			Sfx.play_ui("explosion", -6.0, 0.05)
+			Sfx.play_ui("slam", 0.0, 0.05)
 	if float(w.get("kick", 0.0)) > 0.0: # heavy rifle: the whole view slams back
 		shake = maxf(shake, float(w["kick"]))
 		_recoil_debt += 0.02
@@ -1283,16 +1417,6 @@ func _fire() -> void:
 	if weapon_id == "shotgun":
 		get_tree().create_timer(0.35).timeout.connect(func(): Sfx.play_ui("pump", -8.0))
 	var ads: float = view_model.ads_amount()
-	var recoil: float = float(w["recoil"]) * lerpf(1.0, 0.55, ads) * (0.8 if crouched else 1.0) * (0.75 if perks.has("steady") else 1.0)
-	# Learnable pattern: the kick climbs over the first shots of a burst and
-	# drifts right-then-left; a little randomness on top.
-	var climb := 1.0 + minf(float(_burst), 8.0) * 0.07
-	var kick := recoil * climb
-	head.rotation.x = clampf(head.rotation.x + kick, deg_to_rad(-88), deg_to_rad(88))
-	_recoil_debt += kick
-	rotate_y((sin(float(_burst) * 0.7) * 0.35 + randf_range(-0.15, 0.15)) * recoil)
-	shake = maxf(shake, minf(recoil * 6.0, 0.5)) # recoil kicks the aim, barely the camera
-
 	var moving := clampf(move_speed / WALK_SPEED, 0.0, 1.0)
 	var spread: float = lerpf(float(w["spread"]), float(w["move_spread"]), moving)
 	spread *= lerpf(float(w.get("hip_penalty", 1.0)), 0.25, ads) # aiming down sights tightens the spread
@@ -1319,7 +1443,24 @@ func _fire() -> void:
 	if any_hit:
 		level.hud.show_hit(any_head)
 		Sfx.play_ui("headshot" if any_head else "hit_flesh", -10.0)
+	if float(w.get("blast_radius", 0.0)) > 0.0 and not ends.is_empty():
+		# Explosive round: bursts where it lands, catching the ones nearby.
+		var bp: Vector3 = ends[0][0]
+		if bp.distance_to(camera.global_position) > 3.0 and bp.distance_to(camera.global_position) < float(w["range"]) - 1.0:
+			level.request_round_blast.rpc_id(1, bp, float(w["blast_radius"]), float(w["blast_damage"]))
 	_remote_shot.rpc(muzzle_pos, ends, weapon_id)
+	# Recoil comes AFTER the bullet leaves: the shot goes where you aimed,
+	# then the kick throws the view. (Applying it first sent every shot off
+	# by the kick: badly so through a scope.)
+	var recoil: float = float(w["recoil"]) * lerpf(1.0, 0.55, ads) * (0.8 if crouched else 1.0) * (0.75 if perks.has("steady") else 1.0) * (0.6 if prone else 1.0)
+	# Learnable pattern: the kick climbs over the first shots of a burst and
+	# drifts right-then-left; a little randomness on top.
+	var climb := 1.0 + minf(float(_burst), 8.0) * 0.07
+	var kick := recoil * climb
+	head.rotation.x = clampf(head.rotation.x + kick, deg_to_rad(-88), deg_to_rad(88))
+	_recoil_debt += kick
+	rotate_y((sin(float(_burst) * 0.7) * 0.35 + randf_range(-0.15, 0.15)) * recoil)
+	shake = maxf(shake, minf(recoil * 6.0, 0.5)) # recoil kicks the aim, barely the camera
 	if not w.get("silenced", false): # suppressed shots don't carry: the infected don't hear them
 		_make_noise()
 	if a[0] <= 0:
@@ -1404,7 +1545,7 @@ func _remote_shot(from: Vector3, ends: Array, wid: String) -> void:
 	if w.get("silenced", false):
 		Sfx.play_3d("shot_suppressed", from, -4.0, 0.06, 30.0)
 	else:
-		Sfx.play_3d(w["sound"], from, 5.0, 0.06, 160.0)
+		Sfx.play_3d(w["sound"], from, 5.0 if wid != "sniper" else 12.0, 0.06, 160.0 if wid != "sniper" else 320.0)
 	_remote_flash = 0.06
 	for e in ends:
 		Fx.tracer(level.fx_root, from, e[0])
@@ -1638,6 +1779,7 @@ func _sword_tick(delta: float, w: Dictionary) -> void:
 		fire_cooldown = 0.45
 		view_model.on_swing()
 		Sfx.play_ui("sword_heavy" if c > 0.7 else "sword_swing", -2.0, 0.08)
+		_melee_anim(2 if c > 0.7 else 0)
 		var dmg := lerpf(float(w["damage"]), float(w["charge_damage"]), c)
 		var force := lerpf(float(w["force"]), float(w["charge_force"]), c)
 		var forward := -global_transform.basis.z
@@ -1650,6 +1792,7 @@ func _sword_tick(delta: float, w: Dictionary) -> void:
 			if to.length() < float(w["range"]) and forward.dot(to.normalized()) > 0.25:
 				z.server_knock.rpc_id(1, (to.normalized() + forward).normalized(), force, dmg, peer_id)
 				Fx.blood(level.fx_root, z.global_position + Vector3.UP * 1.2, forward)
+				_melee_impact(z.global_position + Vector3.UP * 1.2 - forward * 0.3, c > 0.7)
 				hits += 1
 		if hits > 0:
 			level.hud.show_hit(c > 0.9)
@@ -1779,6 +1922,14 @@ func use_ability() -> void:
 				_dash_dir = -transform.basis.z
 			velocity = _dash_dir * 19.0 + Vector3.UP * 3.5
 			_dash_t = DASH_TIME
+			# Holding a melee weapon: the boots become a Rocket Charge, weapon first.
+			_charge_strike = _is_melee_weapon()
+			_charge_hit.clear()
+			if _charge_strike:
+				velocity.y = 1.5 # flatter and lower: through them, not over them
+				view_model.on_swing()
+				Sfx.play_ui("sword_charge", 0.0, 0.05)
+				level.hud.show_center("ROCKET CHARGE", 0.8)
 			bark("dash")
 			ability_lock = DASH_TIME
 			_ability_tp = true
@@ -1929,6 +2080,10 @@ func _tick_ability(delta: float) -> void:
 		velocity.z = _dash_dir.z * 19.0
 		if Engine.get_physics_frames() % 2 == 0:
 			level.ability_fx.rpc("boost", global_position, _dash_dir)
+		if _charge_strike:
+			_rocket_charge_tick()
+			if _dash_t <= 0.0:
+				_rocket_charge_finish()
 	if _repulse_t > 0.0:
 		_repulse_t -= delta
 		velocity.x = 0.0
@@ -1940,6 +2095,102 @@ func _tick_ability(delta: float) -> void:
 		_cloak_t -= delta
 		if _cloak_t <= 0.0:
 			break_cloak()
+
+
+func _dev_melee_test() -> void:
+	await get_tree().create_timer(5.0).timeout
+	for id in ["stormmaul", "emberglaive", "chainsword", "sledge"]:
+		take_weapon(id)
+		await get_tree().create_timer(0.6).timeout
+		var fwd := -global_transform.basis.z
+		for k in 4:
+			level.spawn_zombie("husk", global_position + fwd * (1.6 + k * 0.4) + global_transform.basis.x * (k - 1.5) * 0.6, true)
+		await get_tree().create_timer(0.5).timeout
+		var w: Dictionary = Catalog.WEAPONS[id]
+		var before := get_tree().get_nodes_in_group("zombies").filter(func(z): return not z.is_dead()).size()
+		if id == "chainsword":
+			for k in 3:
+				fire_cooldown = 0.0
+				_fire()
+				await get_tree().create_timer(0.25).timeout
+			for k in 3:
+				fire_cooldown = 0.0
+				_chain_swing(w)
+				await get_tree().create_timer(0.5).timeout
+		else:
+			for c in [0, 2, 3]:
+				_heavy_melee_hit(w, c, id)
+				await get_tree().create_timer(0.3).timeout
+		await get_tree().create_timer(1.0).timeout
+		var after := get_tree().get_nodes_in_group("zombies").filter(func(z): return not z.is_dead()).size()
+		print("[meleetest] %s: alive %d -> %d (ammo %s)" % [id, before, after, str(ammo.get(id, []))])
+	# Rocket Charge with the maul.
+	take_weapon("stormmaul")
+	spec = "jetstriker"
+	var fwd2 := -global_transform.basis.z
+	for k in 5:
+		level.spawn_zombie("husk", global_position + fwd2 * (3.0 + k * 1.5), true)
+	await get_tree().create_timer(0.6).timeout
+	ability_cd = 0.0
+	ability_lock = 0.0
+	use_ability()
+	print("[meleetest] charge: strike=%s stance=%d" % [_charge_strike, _local_stance()])
+	await get_tree().create_timer(1.2).timeout
+	print("[meleetest] charge hit %d" % _charge_hit.size())
+
+
+## Rocket Charge (Jetstriker + any melee weapon): what the dash runs through.
+var _charge_strike := false
+var _charge_hit: Dictionary = {}
+
+func _is_melee_weapon() -> bool:
+	var w: Dictionary = Catalog.WEAPONS.get(weapon_id, {})
+	return String(w.get("kind", "")) in ["melee", "chainsword", "arcblade", "sword"]
+
+
+func _rocket_charge_tick() -> void:
+	var w: Dictionary = Catalog.WEAPONS.get(weapon_id, {})
+	var dmg: float = float(w.get("swing_damage", w.get("damage", 120.0))) * 2.2
+	if Engine.get_physics_frames() % 6 == 0:
+		level.ability_fx.rpc("slash3", camera.global_position + _dash_dir * 1.2 - Vector3.UP * 0.3, _dash_dir)
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z.is_dead() or _charge_hit.has(z.get_instance_id()):
+			continue
+		var to: Vector3 = z.global_position - global_position
+		if absf(to.y) > 2.0:
+			continue
+		to.y = 0.0
+		if to.length() < 2.4 * (1.3 if z.is_boss else 1.0) and _dash_dir.dot(to.normalized()) > 0.2:
+			_charge_hit[z.get_instance_id()] = true
+			var side := _dash_dir.cross(Vector3.UP) * signf(_dash_dir.cross(Vector3.UP).dot(to) + 0.001)
+			var fling := (_dash_dir + side * 0.6 + Vector3.UP * 0.5).normalized()
+			z.server_knock.rpc_id(1, fling, 20.0, dmg, peer_id)
+			var at: Vector3 = z.global_position + Vector3.UP * 1.2 * z.size_scale()
+			Fx.gore(level.fx_root, at, _dash_dir + Vector3.UP * 0.4)
+			_melee_impact(at - _dash_dir * 0.3, true)
+			view_model.hitstop(0.05)
+			view_model.add_gore(0.1)
+			level.hud.show_hit(false)
+			shake = maxf(shake, 2.2)
+	if level.pvp:
+		for p in level.get_players():
+			if p == self or p.dead or _charge_hit.has(p.get_instance_id()):
+				continue
+			var tp: Vector3 = p.global_position - global_position
+			if absf(tp.y) < 1.6 and Vector2(tp.x, tp.z).length() < 2.2 and _dash_dir.dot(Vector3(tp.x, 0, tp.z).normalized()) > 0.3:
+				_charge_hit[p.get_instance_id()] = true
+				level.pvp_match.request_damage.rpc_id(1, p.peer_id, dmg * 0.35, false, weapon_id)
+
+
+## The charge ends in a ground slam that throws back whatever is left round you.
+func _rocket_charge_finish() -> void:
+	_charge_strike = false
+	var at := global_position + _dash_dir * 1.2
+	if not level.pvp: # (in PvP the slam would catch you too)
+		level.request_round_blast.rpc_id(1, at, 3.5, 90.0)
+	level.ability_fx.rpc("melee_heavy", at + Vector3.UP * 0.5, _dash_dir)
+	Sfx.play_ui("slam", 4.0)
+	shake = maxf(shake, 2.5)
 
 
 ## Everyone, each frame: ability poses and glows on the body.
@@ -1964,11 +2215,14 @@ func _ability_visuals() -> void:
 			body.r_elbow.rotation = Vector3(0.0, 0.0, -0.25)
 		if body.spine:
 			body.spine.rotation.x = -0.18
-	elif boosting and body is Node3D and body.get("spine") != null:
-		body.spine.rotation.x = 0.45 # leaning into the dash
-	# Cloak: the body is gone for everyone (a rare shimmer for others).
+	# Cloak: the body is gone for everyone (a rare shimmer for others), and
+	# in first person your own hands and gun go to an active-camo shimmer.
 	if body is Node3D:
 		(body as Node3D).visible = not cloaked or (not is_local and Engine.get_physics_frames() % 40 == 0)
+	if is_local and view_model and (cloaked or view_model._cloak_on):
+		view_model.set_cloak(cloaked)
+	if tp_gun and is_instance_valid(tp_gun) and cloaked:
+		tp_gun.visible = false # (it comes back through _update_tp_gun / _update_third_person)
 
 
 ## The cloak ends when its time runs out (attacking doesn't break it).
@@ -2450,7 +2704,33 @@ func is_out_of_bounds() -> bool:
 			var lp: Vector3 = (cv["xf"] as Transform3D).affine_inverse() * p
 			if lp.y < -2.5 and absf(lp.z - float(cv["cz"])) < float(cv["gap"]) + 0.6:
 				return true
-	return p.x < b.position.x or p.x > b.end.x or p.z < b.position.z or p.z > b.end.z
+	if p.x < b.position.x or p.x > b.end.x or p.z < b.position.z or p.z > b.end.z:
+		return true
+	# The box round a winding route has big empty corners: also stay within
+	# reach of the route itself (the street plus its buildings either side),
+	# unless you're in an area built off it (a cave, a rescue roof...).
+	if not level.pvp and level.path.size() > 1 and level.builder and not level.chapter.get("space", false):
+		for z in level.info.get("play_zones", []):
+			if (z as AABB).grow(1.0).has_point(p):
+				return false
+		var now := Time.get_ticks_msec()
+		if now - _route_check_ms > 250:
+			_route_check_ms = now
+			var d: float = Builder.progress_of(level.path, p)
+			var c: Vector3 = Builder.point_at(level.path, d)
+			var lateral := Vector2(p.x - c.x, p.z - c.z).length()
+			var limit := float(level.builder.half_width) + float(level.info.get("oob_margin", 45.0))
+			_route_out = lateral > limit
+			if _route_out and Game.cmd.has("god") and not _route_logged:
+				_route_logged = true
+				print("[oob] off route: %.1f m from the centre line at %.0f m (limit %.0f)" % [lateral, d, limit])
+		return _route_out
+	return false
+
+
+var _route_check_ms := 0
+var _route_out := false
+var _route_logged := false
 
 
 func _tick_bounds(delta: float) -> void:
@@ -2517,6 +2797,8 @@ func _melee() -> void:
 	charge = 0.0
 	view_model.on_melee()
 	Sfx.play_ui("sword_swing", -4.0, 0.1)
+	_melee_lunge(4.5)
+	_melee_anim(3 if randf() < 0.3 else 0)
 	var forward := -global_transform.basis.z
 	var hits := 0
 	for z in get_tree().get_nodes_in_group("zombies"):
@@ -2525,8 +2807,9 @@ func _melee() -> void:
 		var to: Vector3 = z.global_position - global_position
 		to.y = 0.0
 		if to.length() < MELEE_RANGE * (1.0 + 0.3 * float(z.is_boss)) and forward.dot(to.normalized()) > 0.35:
-			z.server_knock.rpc_id(1, (to.normalized() + forward).normalized(), 4.5, MELEE_DAMAGE, peer_id)
+			z.server_knock.rpc_id(1, (to.normalized() + forward).normalized(), 7.0, MELEE_DAMAGE, peer_id)
 			Fx.blood(level.fx_root, z.global_position + Vector3.UP * 1.2, forward)
+			_melee_impact(z.global_position + Vector3.UP * 1.25 * z.size_scale() - forward * 0.3, false)
 			hits += 1
 	if level.pvp:
 		for p in level.get_players():
@@ -2541,7 +2824,9 @@ func _melee() -> void:
 	if hits > 0:
 		level.hud.show_hit(false)
 		Sfx.play_ui("hit_flesh", -3.0)
-		shake = maxf(shake, 1.2)
+		Sfx.play_ui("slam", -10.0, 0.1)
+		shake = maxf(shake, 1.8)
+		view_model.hitstop(0.06)
 	_make_noise()
 
 
@@ -2563,7 +2848,7 @@ func _chainsword_tick(delta: float, w: Dictionary, revving: bool) -> void:
 					continue
 				var to: Vector3 = z.global_position - global_position
 				to.y = 0.0
-				if to.length() < float(w["range"]) * (1.3 if z.is_boss else 1.0) and forward.dot(to.normalized()) > 0.45:
+				if to.length() < float(w.get("swing_range", w["range"])) * (1.3 if z.is_boss else 1.0) and forward.dot(to.normalized()) > 0.45:
 					z.server_saw.rpc_id(1, float(w["saw_damage"]) * 0.1, forward, peer_id)
 					var contact: Vector3 = z.global_position + Vector3.UP * 1.15 * z.size_scale() - to.normalized() * 0.35
 					Fx.gore(level.fx_root, contact, -forward + Vector3.UP * 0.4)
@@ -2579,17 +2864,25 @@ func _chainsword_tick(delta: float, w: Dictionary, revving: bool) -> void:
 					_grind_sound_t = 0.32
 					Sfx.play_ui("saw_grind", -1.0, 0.05)
 			_make_noise()
+		# The chain's running: it swings in combos on its own while you hold.
+		if fire_cooldown <= 0.0:
+			_chain_swing(w)
 		return
 	view_model.set_grinding(false)
 	if Input.is_action_pressed("shoot") and fire_cooldown <= 0.0:
-		view_model.on_swing()
-		var combo: int = view_model.swing_index()
-		var times: Array = view_model.SWING_TIME
-		fire_cooldown = float(times[combo]) * 0.85
-		Sfx.play_ui("chainsword_swing", -1.0 if combo < 3 else 1.5, 0.06)
-		# The blade connects at the cut, not on the click.
-		var cut: float = float(view_model.SWINGS[combo][2][0]) * float(times[combo]) * 0.75
-		get_tree().create_timer(cut).timeout.connect(_chainsword_hit.bind(w, combo))
+		_chain_swing(w)
+
+
+func _chain_swing(w: Dictionary) -> void:
+	view_model.on_swing()
+	var combo: int = view_model.swing_index()
+	var times: Array = view_model.SWING_TIME
+	fire_cooldown = float(times[combo]) * 0.85
+	Sfx.play_ui("chainsword_swing", -1.0 if combo < 3 else 1.5, 0.06)
+	_melee_anim([0, 1, 2, 0][combo])
+	# The blade connects at the cut, not on the click.
+	var cut: float = float(view_model.SWINGS[combo][2][0]) * float(times[combo]) * 0.75
+	get_tree().create_timer(cut).timeout.connect(_chainsword_hit.bind(w, combo))
 
 
 ## A revving chain blade (the Sawcarbine's, no fuel): everything in a short
@@ -2662,9 +2955,14 @@ func _heavy_melee_tick(w: Dictionary) -> void:
 	var t: float = float(view_model.SWING_TIME[combo]) * view_model.swing_scale
 	fire_cooldown = t * 0.82
 	Sfx.play_ui("chainsword_swing" if weapon_id == "sledge" else "sword_swing", -2.0 if combo < 3 else 1.0, 0.08)
+	if combo == 0:
+		_melee_lunge(3.6)
+	_melee_anim([0, 1, 2, 2][combo] if weapon_id == "sledge" else [0, 1, 2, 3][combo])
 	var cut: float = float(view_model.SWINGS[combo][2][0]) * t * 0.75
 	get_tree().create_timer(cut).timeout.connect(_heavy_melee_hit.bind(w, combo, weapon_id))
 
+
+var _first_hit_at := Vector3.ZERO
 
 func _heavy_melee_hit(w: Dictionary, combo: int, id: String) -> void:
 	if dead or weapon_id != id:
@@ -2672,7 +2970,7 @@ func _heavy_melee_hit(w: Dictionary, combo: int, id: String) -> void:
 	var forward := -global_transform.basis.z
 	var arc: float = [0.5, 0.5, 0.75, 0.4][combo] # narrow: you have to aim a melee weapon
 	var mult: float = [1.0, 1.0, 1.3, 1.7][combo]
-	var reach := float(w["range"])
+	var reach := float(w.get("swing_range", w["range"]))
 	var hits := 0
 	for z in get_tree().get_nodes_in_group("zombies"):
 		if z.is_dead():
@@ -2680,7 +2978,7 @@ func _heavy_melee_hit(w: Dictionary, combo: int, id: String) -> void:
 		var to: Vector3 = z.global_position - global_position
 		to.y = 0.0
 		if to.length() < reach * (1.25 if z.is_boss else 1.0) and forward.dot(to.normalized()) > arc:
-			var dmg := float(w["damage"]) * mult
+			var dmg := float(w.get("swing_damage", w["damage"])) * mult
 			var dir := (to.normalized() + forward).normalized()
 			if randf() < float(w.get("gib", 0.5)) or combo == 3:
 				z.server_saw.rpc_id(1, dmg, dir, peer_id) # a kill with this one takes them apart
@@ -2690,6 +2988,11 @@ func _heavy_melee_hit(w: Dictionary, combo: int, id: String) -> void:
 			var at: Vector3 = z.global_position + Vector3.UP * 1.3 * z.size_scale()
 			Fx.gore(level.fx_root, at, -forward + Vector3.UP * 0.6)
 			Fx.blood(level.fx_root, at, forward)
+			_melee_impact(at - forward * 0.3, id == "sledge" or combo == 3)
+			if w.has("burn_damage"): # the Ember Glaive leaves them burning
+				z.server_burn.rpc_id(1, float(w["burn_damage"]), float(w["burn_time"]), peer_id)
+			if hits == 0:
+				_first_hit_at = z.global_position
 			hits += 1
 	if level.pvp:
 		for p in level.get_players():
@@ -2697,9 +3000,13 @@ func _heavy_melee_hit(w: Dictionary, combo: int, id: String) -> void:
 				continue
 			var tp: Vector3 = p.global_position - global_position
 			if absf(tp.y) < 1.5 and Vector2(tp.x, tp.z).length() < reach + 0.3 and forward.dot(Vector3(tp.x, 0, tp.z).normalized()) > arc:
-				level.pvp_match.request_damage.rpc_id(1, p.peer_id, float(w["damage"]) * 0.55 * mult, false, id)
+				level.pvp_match.request_damage.rpc_id(1, p.peer_id, float(w.get("swing_damage", w["damage"])) * 0.55 * mult, false, id)
 				Fx.blood(level.fx_root, p.global_position + Vector3.UP * 1.3, forward)
 				hits += 1
+	# The Thunder Maul's heavy blows call down a lightning shockwave.
+	if hits > 0 and w.has("shock_radius") and combo >= 2 and not level.pvp:
+		level.request_round_blast.rpc_id(1, _first_hit_at, float(w["shock_radius"]), float(w["shock_damage"]))
+		level.ability_fx.rpc("storm", _first_hit_at, forward)
 	if hits > 0:
 		level.hud.show_hit(false)
 		Sfx.play_ui("hit_flesh", 0.0)
@@ -2725,9 +3032,10 @@ func _chainsword_hit(w: Dictionary, combo: int) -> void:
 			continue
 		var to: Vector3 = z.global_position - global_position
 		to.y = 0.0
-		if to.length() < float(w["range"]) * (1.3 if z.is_boss else 1.0) and forward.dot(to.normalized()) > arc:
-			z.server_knock.rpc_id(1, (to.normalized() + forward).normalized(), float(w["force"]) * mult, float(w["damage"]) * mult, peer_id)
+		if to.length() < float(w.get("swing_range", w["range"])) * (1.3 if z.is_boss else 1.0) and forward.dot(to.normalized()) > arc:
+			z.server_knock.rpc_id(1, (to.normalized() + forward).normalized(), float(w["force"]) * mult, float(w.get("swing_damage", w["damage"])) * mult, peer_id)
 			Fx.gore(level.fx_root, z.global_position + Vector3.UP * 1.2 * z.size_scale(), -forward + Vector3.UP * 0.5)
+			_melee_impact(z.global_position + Vector3.UP * 1.2 * z.size_scale() - forward * 0.3, combo >= 2)
 			hits += 1
 	if hits > 0:
 		level.hud.show_hit(false)
@@ -2965,6 +3273,13 @@ func start_ice_climb() -> void:
 	_climb_pos = Vector2(clampf(local.x, -4.0, 4.0), 0.0)
 	ice_climbing = true
 	_climb_ready = false
+	_climb_pull = 0.0
+	_climb_slip = 0.0
+	_climb_swing = 0.0
+	_climb_gust = 3.0
+	view_model.visible = false # both hands are on the axes: the gun's slung
+	if tp_gun and is_instance_valid(tp_gun):
+		tp_gun.visible = false
 	crouched = false
 	sliding = false
 	velocity = Vector3.ZERO
@@ -3053,6 +3368,9 @@ func _make_axe() -> Node3D:
 
 func _end_ice_climb(top: bool) -> void:
 	ice_climbing = false
+	view_model.visible = not _tp_shown
+	if tp_gun and is_instance_valid(tp_gun):
+		tp_gun.visible = _tp_shown or not is_local
 	for a in _axes:
 		if is_instance_valid(a):
 			a.queue_free()
@@ -3063,6 +3381,15 @@ func _end_ice_climb(top: bool) -> void:
 		shake = maxf(shake, 0.4)
 
 
+var _climb_pull := 0.0 # metres still to haul up from the last axe strike
+var _climb_slip := 0.0 # > 0: sliding back down after the ice gave way
+var _climb_gust := 3.0
+var _climb_strikes := 0
+
+## The ice wall: you don't glide up it. Each axe strike bites (W), then you
+## haul yourself up half a metre on it, left, right, left. Sprint swings
+## faster and burns stamina. Sometimes a placement shears off a plate of ice
+## and you slide before the other axe catches. Spindrift pours down on gusts.
 func _climb_physics(delta: float) -> void:
 	velocity = Vector3.ZERO
 	move_speed = 0.0
@@ -3078,32 +3405,79 @@ func _climb_physics(delta: float) -> void:
 	var fast := Input.is_action_pressed("sprint") and stamina > 5.0 and v.y < -0.1
 	if fast:
 		stamina = maxf(0.0, stamina - 16.0 * delta)
-	var up_speed := (3.3 if fast else 2.3) * (1.15 if perks.has("swiftness") else 1.0)
-	var step := Vector2(v.x * 1.4, -v.y * up_speed) * delta
-	_climb_pos.x = clampf(_climb_pos.x + step.x, -4.0, 4.0)
-	_climb_pos.y = clampf(_climb_pos.y + step.y, 0.0, _climb_h)
-	# Each half metre is one swing: the axe bites, ice chips fly.
-	_climb_swing += absf(step.y) + absf(step.x) * 0.5
-	if _climb_swing > 0.5:
-		_climb_swing = 0.0
-		_climb_left = not _climb_left
-		var a: Node3D = _axes[0 if _climb_left else 1] if _axes.size() == 2 else null
-		if a:
-			var side := -1.0 if _climb_left else 1.0
-			var tw := create_tween()
-			tw.tween_property(a, "position", Vector3(side * 0.24, 0.05, -0.6), 0.08)
-			tw.parallel().tween_property(a, "rotation:x", -0.5, 0.08)
-			tw.tween_property(a, "position", Vector3(side * 0.28, -0.22, -0.45), 0.18)
-			tw.parallel().tween_property(a, "rotation:x", 0.25, 0.18)
-		Sfx.play_ui("melee", -10.0)
-		Fx.burst(level.fx_root, _climb_xf * Vector3(_climb_pos.x + (-0.3 if _climb_left else 0.3), _climb_pos.y + 2.0, 0.3), Color(0.8, 0.92, 1.0), 10)
-		shake = maxf(shake, 0.12)
+	var swing_every := (0.3 if fast else 0.44) / (1.15 if perks.has("swiftness") else 1.0)
+	if _climb_slip > 0.0:
+		# Sliding: the axes skitter on the ice, then one bites.
+		var d := minf(_climb_slip, delta * 4.5)
+		_climb_slip -= d
+		_climb_pos.y = maxf(0.0, _climb_pos.y - d)
+		shake = maxf(shake, 0.5)
+		if _climb_slip <= 0.0:
+			Sfx.play_ui("melee", -2.0)
+			shake = maxf(shake, 1.2)
+			land_dip = maxf(land_dip, 0.12)
+	elif v.y < -0.1 or absf(v.x) > 0.1:
+		_climb_swing += delta
+		if _climb_swing >= swing_every:
+			_climb_swing = 0.0
+			_axe_strike(v)
+	# The haul: the body follows the axe that just bit.
+	if _climb_pull > 0.0:
+		var d2 := minf(_climb_pull, delta * (4.2 if fast else 3.0))
+		_climb_pull -= d2
+		_climb_pos.y = clampf(_climb_pos.y + d2, 0.0, _climb_h)
+		land_dip = maxf(land_dip, 0.03)
+	_climb_pos.x = clampf(_climb_pos.x + v.x * 0.9 * delta, -4.0, 4.0)
+	# Spindrift: every few seconds a gust pours snow down the face.
+	_climb_gust -= delta
+	if _climb_gust <= 0.0:
+		_climb_gust = randf_range(3.5, 7.0)
+		var above := _climb_xf * Vector3(_climb_pos.x + randf_range(-1.0, 1.0), _climb_pos.y + 4.0, 0.9)
+		Fx.burst(level.fx_root, above, Color(0.92, 0.96, 1.0), 40)
+		Fx.burst(level.fx_root, above + Vector3.DOWN * 2.0, Color(0.92, 0.96, 1.0), 30)
+		Sfx.play_ui("cloth", -6.0, 0.2) # the gust tugging at your jacket
+		shake = maxf(shake, 0.25)
 	global_position = _climb_xf * Vector3(_climb_pos.x, _climb_pos.y, 0.62)
 	var face := _climb_xf.basis.z # stay square to the ice (look up and down freely)
 	rotation.y = lerp_angle(rotation.y, atan2(face.x, face.z), minf(1.0, delta * 10.0))
+	# A lean into whichever axe holds you.
+	camera.rotation.z = lerpf(camera.rotation.z, (0.05 if _climb_left else -0.05) * (1.0 if _climb_pull > 0.0 else 0.4), minf(1.0, delta * 6.0))
 	if _climb_pos.y >= _climb_h - 1.3:
 		_end_ice_climb(true)
 	_sync_out()
+
+
+func _axe_strike(v: Vector2) -> void:
+	_climb_left = not _climb_left
+	_climb_strikes += 1
+	var side := -1.0 if _climb_left else 1.0
+	var a: Node3D = _axes[0 if _climb_left else 1] if _axes.size() == 2 else null
+	if a:
+		var tw := create_tween()
+		tw.tween_property(a, "position", Vector3(side * 0.22, 0.12, -0.62), 0.07).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		tw.parallel().tween_property(a, "rotation:x", -0.7, 0.07)
+		tw.tween_property(a, "position", Vector3(side * 0.28, -0.25, -0.42), 0.26).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(a, "rotation:x", 0.3, 0.26)
+	var bite := _climb_xf * Vector3(_climb_pos.x + side * 0.3, _climb_pos.y + 2.1, 0.3)
+	Fx.burst(level.fx_root, bite, Color(0.8, 0.92, 1.0), 12)
+	Fx.burst(level.fx_root, _climb_xf * Vector3(_climb_pos.x - side * 0.15, _climb_pos.y + 0.1, 0.3), Color(0.85, 0.93, 1.0), 6) # crampon kick
+	Sfx.play_ui("melee", -8.0, 0.15)
+	shake = maxf(shake, 0.18)
+	# Brittle ice: now and then the placement shears (never near the bottom
+	# or the lip, and not twice in a row).
+	if v.y < -0.1 and _climb_pos.y > 3.0 and _climb_pos.y < _climb_h - 4.0 and _climb_strikes > 6 and randf() < 0.07:
+		_climb_strikes = 0
+		_climb_pull = 0.0
+		_climb_slip = randf_range(0.8, 1.5)
+		Sfx.play_ui("glass", 2.0, 0.1)
+		Fx.burst(level.fx_root, bite, Color(0.75, 0.9, 1.0), 40)
+		_spend_stamina(12.0)
+		shake = maxf(shake, 1.6)
+		if level.hud:
+			level.hud.show_center("THE ICE GAVE WAY", 1.2)
+		return
+	if v.y < -0.1:
+		_climb_pull += 0.55
 
 
 ## Grime: 0 = factory fresh, 1 = caked in mud, ash and blood. It builds up
@@ -3146,7 +3520,8 @@ func start_piloting(h) -> void:
 	crouched = false
 	sliding = false
 	interact_target = null
-	level.hud.show_center("YOU'RE FLYING - follow the green marker\nMouse steer  W/S forward/back  A/D strafe\nSpace/C up/down  Shift boost  LMB nose gun  T camera", 5.0)
+	level.hud.show_center("YOU'RE FLYING - follow the green marker", 4.0)
+	level.hud.key_hint("MOUSE steer & aim (look down: the nose dips onto it)   W/S fly   A/D strafe   SPACE/C up/down   SHIFT boost   LMB nose gun   RMB missile   T camera   E land & exit", 20.0)
 
 
 ## Called by heli.gd when we leave the seat (or the seat is taken from us).
@@ -3154,6 +3529,7 @@ func stop_piloting() -> void:
 	if not piloting:
 		return
 	piloting = false
+	level.hud.key_hint("", 0.0)
 	camera.top_level = false
 	camera.transform = Transform3D.IDENTITY
 	if _heli and is_instance_valid(_heli):
@@ -3285,7 +3661,7 @@ func _update_third_person(delta: float, w: Dictionary, ads: float) -> void:
 	if _tp_shown:
 		_update_tp_gun()
 	if tp_gun:
-		tp_gun.visible = _tp_shown and not dead
+		tp_gun.visible = _tp_shown and not dead and not cloaked and not ice_climbing and not driving
 		if _tp_shown:
 			tp_gun.set_flame(fx_state == 2)
 	if _tp_amount <= 0.0:
@@ -3307,7 +3683,7 @@ func _update_third_person(delta: float, w: Dictionary, ads: float) -> void:
 func _update_tp_gun() -> void:
 	if weapon_id == tp_gun_id or dead:
 		if tp_gun:
-			tp_gun.visible = not dead and not ice_climbing and (not is_local or _tp_shown)
+			tp_gun.visible = not dead and not ice_climbing and not cloaked and not (is_local and driving) and (not is_local or _tp_shown)
 			if tp_gun.flash_light:
 				tp_gun.flash_light.visible = _remote_flash > 0.0
 		return

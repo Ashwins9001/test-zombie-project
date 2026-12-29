@@ -229,6 +229,47 @@ func _ready() -> void:
 		_pvp_when_loaded()
 	else:
 		_intro_when_loaded()
+	if Game.cmd.has("cavetest") and info.has("cave_mouth"): # dev: which visible meshes sit across the view into the cave
+		var a: Vector3 = info["cave_out"]
+		var b: Vector3 = info["cave_mouth"] + (info["cave_mouth"] - info["cave_out"]).normalized() * 2.0
+		for mi in find_children("*", "GeometryInstance3D", true, false):
+			var g := mi as GeometryInstance3D
+			if not g.is_visible_in_tree() or g is GPUParticles3D or g is CPUParticles3D:
+				continue
+			var box: AABB = g.global_transform * g.get_aabb()
+			if _glare_nodes.has(g):
+				continue
+			if box.size.length() > 60.0 and g is MeshInstance3D and (g as MeshInstance3D).mesh:
+				# Big meshes (terrain, cliffs): test the actual triangles.
+				var faces: PackedVector3Array = (g as MeshInstance3D).mesh.get_faces()
+				var xf := g.global_transform
+				var crossed := false
+				for fi in range(0, faces.size(), 3):
+					if Geometry3D.segment_intersects_triangle(a, b, xf * faces[fi], xf * faces[fi + 1], xf * faces[fi + 2]) != null:
+						crossed = true
+						break
+				if crossed:
+					print("[cavetest] TRIANGLES %s size %s" % [g.get_path(), box.size.snapped(Vector3.ONE)])
+				continue
+			if box.intersects_segment(a, b):
+				print("[cavetest] %s  %s  size %s  at %s" % [g.get_path(), (g as MeshInstance3D).mesh.get_class() if g is MeshInstance3D and (g as MeshInstance3D).mesh else "", box.size.snapped(Vector3.ONE * 0.1), box.position.snapped(Vector3.ONE * 0.1)])
+		print("[cavetest] mouth %s from %s" % [info["cave_mouth"], a])
+	if Game.cmd.has("crevassetest") and info.has("crevasse"): # dev: list solid props near the ladder bridge
+		var cc: Vector3 = info["crevasse"]["center"]
+		var n := 0
+		for b in find_children("*", "StaticBody3D", true, false):
+			var bp: Vector3 = (b as Node3D).global_position
+			if Vector2(bp.x - cc.x, bp.z - cc.z).length() < 12.0 and absf(bp.y - cc.y) < 3.0:
+				n += 1
+				var par: Node = b.get_parent()
+				var names := []
+				for ch in par.get_children():
+					if (ch as Node3D) and (ch as Node3D).global_position.distance_to(bp) < 4.0 and ch != b:
+						names.append("%s:%s" % [ch.name, ch.get_class()])
+				print("[crevasse] near: %s (%s) at %s  siblings=%s  parent=%s" % [b.name, b.get_children().map(func(c): return c.get_class()), bp - cc, names.slice(0, 6), par.name])
+		print("[crevasse] solid props near bridge: %d" % n)
+	if Game.cmd.has("eruptiontest") and multiplayer.is_server(): # dev: --eruptiontest starts the Mars eruption 8 s in
+		get_tree().create_timer(8.0).timeout.connect(func(): _eruption_start.rpc(120.0))
 	if Game.cmd.has("eva_test"): # dev: --eva_test=DIR runs the Kestrel EVA and warp, saving screenshots
 		_dev_eva.call_deferred(String(Game.cmd["eva_test"]))
 	_add_cover()
@@ -1054,7 +1095,10 @@ func _add_weather(kind: String) -> void:
 			pm.emission_box_extents = Vector3(28, 8, 28)
 			quad.size = Vector2(0.06, 0.045)
 			m.albedo_color = Color(0.95, 0.97, 1.0, 0.85)
-			add_child(Sfx.make_loop_player("wind", -6.0))
+			_bliz_wind = Sfx.make_loop_player("wind", -6.0)
+			add_child(_bliz_wind)
+			_bliz_pm = pm
+			_add_blizzard_extras()
 		"snow":
 			weather.amount = 5000
 			weather.lifetime = 4.0
@@ -1072,6 +1116,108 @@ func _add_weather(kind: String) -> void:
 	quad.material = m
 	weather.draw_pass_1 = quad
 	add_child(weather)
+
+
+## The Ascent's blizzard on top of the snow particles: spindrift streaming
+## low over the ground, frost creeping in at the screen edges, and gusts that
+## thicken the whiteout, drive the snow harder and make the wind howl.
+var _bliz_pm: ParticleProcessMaterial
+var _bliz_wind: AudioStreamPlayer
+var _bliz_drift: GPUParticles3D
+var _bliz_frost: ColorRect
+var _gust_t := 6.0
+var _gust := 0.0
+var _gust_len := 0.0
+var _gust_age := 0.0
+
+func _add_blizzard_extras() -> void:
+	_bliz_drift = GPUParticles3D.new()
+	_bliz_drift.amount = 2500
+	_bliz_drift.lifetime = 1.6
+	_bliz_drift.local_coords = false
+	_bliz_drift.visibility_aabb = AABB(Vector3(-30, -10, -30), Vector3(60, 20, 60))
+	var dpm := ParticleProcessMaterial.new()
+	dpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	dpm.emission_box_extents = Vector3(20, 0.4, 20)
+	dpm.direction = Vector3(1, 0.05, 0.3)
+	dpm.spread = 8.0
+	dpm.initial_velocity_min = 9.0
+	dpm.initial_velocity_max = 15.0
+	dpm.gravity = Vector3.ZERO
+	dpm.turbulence_enabled = true
+	dpm.turbulence_noise_strength = 1.5
+	dpm.scale_min = 0.6
+	dpm.scale_max = 1.6
+	_bliz_drift.process_material = dpm
+	var dq := QuadMesh.new()
+	dq.size = Vector2(0.9, 0.12) # streaks of blown snow
+	var dm := StandardMaterial3D.new()
+	dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dm.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	dm.albedo_color = Color(0.95, 0.97, 1.0, 0.22)
+	dq.material = dm
+	_bliz_drift.draw_pass_1 = dq
+	add_child(_bliz_drift)
+	var layer := CanvasLayer.new()
+	layer.layer = 3
+	layer.add_to_group("hide_in_cinematic")
+	add_child(layer)
+	_bliz_frost = ColorRect.new()
+	_bliz_frost.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_bliz_frost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var fm := ShaderMaterial.new()
+	var fsh := Shader.new()
+	fsh.code = """shader_type canvas_item;
+uniform float amount = 0.3;
+float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float n(vec2 p) { vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+void fragment() {
+	vec2 p = (UV - 0.5) * vec2(1.6, 1.0);
+	float edge = smoothstep(0.45, 0.95, length(p));
+	float frost = n(UV * 18.0) * 0.6 + n(UV * 55.0) * 0.4;
+	float a = clamp(edge * (0.55 + frost * 0.6) * amount * 1.6, 0.0, 0.85);
+	COLOR = vec4(mix(vec3(0.82, 0.9, 1.0), vec3(1.0), frost), a);
+}"""
+	fm.shader = fsh
+	_bliz_frost.material = fm
+	layer.add_child(_bliz_frost)
+
+
+func _tick_blizzard(delta: float) -> void:
+	if _bliz_pm == null:
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam and _bliz_drift:
+		_bliz_drift.global_position = Vector3(cam.global_position.x, cam.global_position.y - 1.3, cam.global_position.z)
+	# Gusts: every 6-13 s, a 2-4 s blast that swells and dies away.
+	_gust_t -= delta
+	if _gust_t <= 0.0 and _gust_len <= 0.0:
+		_gust_len = randf_range(2.0, 4.0)
+		_gust_age = 0.0
+		_gust_t = randf_range(6.0, 13.0)
+	if _gust_len > 0.0:
+		_gust_age += delta
+		_gust = sin(clampf(_gust_age / _gust_len, 0.0, 1.0) * PI)
+		if _gust_age >= _gust_len:
+			_gust_len = 0.0
+			_gust = 0.0
+	var out := 1.0 - _indoor_k
+	_bliz_pm.initial_velocity_min = 14.0 + 12.0 * _gust
+	_bliz_pm.initial_velocity_max = 22.0 + 16.0 * _gust
+	if _bliz_drift:
+		_bliz_drift.visible = out > 0.5
+		_bliz_drift.amount_ratio = 0.35 + 0.65 * _gust
+	if _bliz_wind:
+		_bliz_wind.volume_db = lerpf(-8.0, 1.0, _gust) - 14.0 * _indoor_k
+		_bliz_wind.pitch_scale = 1.0 + 0.15 * _gust
+	if _bliz_frost:
+		(_bliz_frost.material as ShaderMaterial).set_shader_parameter("amount", (0.3 + 0.5 * _gust) * out)
+	env.fog_density = _fog_base * (1.0 + 1.3 * _gust) * (1.0 - 0.7 * _thermal_k) * (1.0 - 0.85 * _indoor_k)
+	var me = local_player
+	if me and is_instance_valid(me) and _gust > 0.6 and out > 0.5:
+		me.shake = maxf(me.shake, 0.25 * _gust)
 
 
 ## Flood chapters: one sheet of dark water over the whole map, rippling under
@@ -1187,7 +1333,7 @@ func _pvp_when_loaded() -> void:
 	while waited < 30.0 and not (_nav_baked and local_player != null and is_instance_valid(local_player)):
 		await get_tree().process_frame
 		waited += get_process_delta_time()
-	await get_tree().create_timer(0.3).timeout
+	await _settle_frames()
 	cinematic = false
 	_lift_cover()
 	hud.show_center("FREE-FOR-ALL\nFirst to %d kills" % PvPData.SCORE_LIMIT, 3.0)
@@ -1199,12 +1345,26 @@ func _intro_when_loaded() -> void:
 	while waited < 30.0 and not (_nav_baked and local_player != null and is_instance_valid(local_player)):
 		await get_tree().process_frame
 		waited += get_process_delta_time()
-	for i in 8:
-		await get_tree().process_frame
-	await get_tree().create_timer(0.4).timeout
+	await _settle_frames()
 	cinematic = false
 	_play_intro()
+	# Let the intro's own camera draw a few frames before the black lifts,
+	# so the first thing seen is the shot, not the spawn view or bare sky.
+	for i in 5:
+		await get_tree().process_frame
 	_lift_cover()
+
+
+## Wait (behind the black cover) until the world has finished its first-draw
+## hitches: shaders compiling, textures streaming. Up to 6 s.
+func _settle_frames() -> void:
+	var stable := 0
+	var waited := 0.0
+	while stable < 15 and waited < 6.0:
+		await get_tree().process_frame
+		var dt := get_process_delta_time()
+		waited += dt
+		stable = stable + 1 if dt < 0.045 else 0
 
 
 ## A black screen over the first moments of a level (the world loading, the
@@ -1355,6 +1515,7 @@ const TIPS := [
 	["SLIDE", "Sprint, then press CROUCH to slide under attacks and through gaps"],
 	["SLIDE CANCEL", "Mid-slide: JUMP to slide-jump (keeps and boosts your speed) or tap CROUCH / SHIFT to stand up running"],
 	["DOLPHIN DIVE", "Sprint, JUMP, then press CROUCH while still in the air: you launch forward and land in a long belly slide"],
+	["PRONE", "Hold CROUCH (not sprinting) to drop flat: less recoil, harder to spot. Release to get up; SPACE springs you up"],
 	["CLASS POWER", "F uses your class power (Rocket Boots / Cloak / Repulse); the bar above your stamina shows when it's ready"],
 	["HIGH GROUND", "Amber lamps mark ladders up to rooftops and scaffold towers; most towers have ammo on top"],
 	["SURVIVE", "H medkit   ·   Q stim   ·   X grenade   ·   K firebomb   ·   B barricade   ·   hold E at a window to board it up"],
@@ -1366,6 +1527,7 @@ func _start_tutorial() -> void:
 		return
 	var layer := CanvasLayer.new()
 	layer.layer = 6
+	layer.add_to_group("hide_in_cinematic")
 	add_child(layer)
 	var panel := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
@@ -2200,7 +2362,14 @@ func _arc_wave_fx(origin: Vector3, dir: Vector3, reach: float) -> void:
 ## Warden's shockwave ring).
 @rpc("any_peer", "call_local", "unreliable")
 func ability_fx(kind: String, pos: Vector3, dir: Vector3) -> void:
+	if kind.begins_with("slash"):
+		_slash_fx(int(kind.substr(5)), pos, dir)
+		return
 	match kind:
+		"melee_hit", "melee_heavy":
+			_melee_hit_fx(pos, dir, kind == "melee_heavy")
+		"storm":
+			_storm_fx(pos)
 		"dash":
 			Fx.burst(fx_root, pos + Vector3.UP * 0.2 - dir * 0.4, Color(1.0, 0.5, 0.1), 40)
 			Sfx.play_3d("rocket_fire", pos, -4.0, 0.1, 40.0)
@@ -3129,6 +3298,10 @@ func _boss_defeated(index: int, pos: Vector3) -> void:
 		builder.special_pickup(nav_region, "BossDrop%d" % index, ground, String(e["drop"]))
 	if e.has("after"):
 		set_objective_text(e["after"])
+	if e.get("eruption", false) and multiplayer.is_server():
+		# Mars: the boss's death throes are the last straw. The mountain goes.
+		var from := float(e.get("at", 0.0))
+		get_tree().create_timer(4.0).timeout.connect(func(): _eruption_start.rpc(from))
 
 
 # ---------------------------------------------------------------- jump scares
@@ -3532,6 +3705,10 @@ func waypoint() -> Dictionary:
 			HeliScript.State.ARRIVED:
 				if not stair_door_open:
 					return {"pos": info["stair_door_pos"], "label": "STAIRWELL DOOR", "color": amber}
+	if info.has("eva"):
+		var ew := _eva_waypoint(me)
+		if not ew.is_empty():
+			return ew
 	var intel = info.get("intel")
 	if intel != null and is_instance_valid(intel) and intel.enabled and not is_instance_valid(info.get("ice_seal")):
 		if me.global_position.distance_to(intel.global_position) < 120.0: # the ice is down: on to the control room
@@ -3624,6 +3801,10 @@ func on_heli_near_pad_b() -> void:
 ## everyone is on the (safe) roof; below the door the loiterers wait.
 func on_heli_arrived() -> void:
 	heli_active = false
+	# The infected on the pad are what's left: no more come while you get out.
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if not z.is_dead() and not z.is_boss and z.global_position.distance_to(heli.global_position) > 60.0:
+			z.queue_free()
 	director.crescendo = false
 	director._horde_queue = 0
 	director.horde_t = maxf(director.horde_t, 150.0)
@@ -4119,9 +4300,9 @@ func request_interact(node_name: String) -> void:
 		"eva_harness":
 			if eva_state == 0:
 				eva_state = -1
-				_eva_suit_up.rpc() # the screen goes dark while you suit up and cycle the airlock
+				_eva_suit_up.rpc() # third person: strap in, helmet on, then the airlock cycles
 				director.paused = true
-				get_tree().create_timer(2.2).timeout.connect(func():
+				get_tree().create_timer(_eva_suit_time()).timeout.connect(func():
 					_eva_begin.rpc()
 					var out: Vector3 = info["eva"]["outside"]
 					var k := 0
@@ -4132,8 +4313,12 @@ func request_interact(node_name: String) -> void:
 		"eva_weld":
 			_eva_welded.rpc(int(it.data["index"]))
 			if _welds_done >= info["eva"]["welds"].size():
-				get_tree().create_timer(2.5).timeout.connect(func(): _eva_suit_up.rpc(true))
-				get_tree().create_timer(4.2).timeout.connect(func():
+				var cine_back := _eva_suit_time() > 2.5
+				if cine_back:
+					get_tree().create_timer(2.0).timeout.connect(func(): _eva_return_scene.rpc())
+				else:
+					get_tree().create_timer(2.5).timeout.connect(func(): _eva_suit_up.rpc(true))
+				get_tree().create_timer(6.2 if cine_back else 4.2).timeout.connect(func():
 					_eva_end.rpc()
 					var back: Vector3 = info["eva"]["inside"]
 					var k := 0
@@ -4142,7 +4327,11 @@ func request_interact(node_name: String) -> void:
 							p.teleport_to.rpc_id(p.peer_id, back + Vector3(0, 0, k * 1.2))
 							k += 1
 					director.paused = false
-					get_tree().create_timer(3.5).timeout.connect(_bake_navigation))
+					get_tree().create_timer(3.5).timeout.connect(_bake_navigation)
+					# Back inside, and the noise drew them: a horde through the opening shutter.
+					get_tree().create_timer(2.5).timeout.connect(func():
+						if not _finished:
+							_start_swarm({"count": 14, "speaker": "VESPER", "text": "Contacts! The whole deck heard you, they're coming through the shutter!"}, float(info["eva"]["blockade"]) - 20.0)))
 		"heli_pilot":
 			if heli:
 				heli.request_pilot(sender)
@@ -4561,6 +4750,90 @@ func _tick_ice_seal() -> void:
 	if local_player and is_instance_valid(local_player) and it != null and local_player.interact_target == it:
 		f = float(local_player.interact_progress) / maxf(float(it.hold_time), 0.1)
 	_ice_fx.set_progress(f)
+
+
+## A melee swing's trail: a crescent of light (FX_Slash) sweeping through
+## the arc of the swing, angled per style, gone in a fifth of a second.
+func _slash_fx(style: int, pos: Vector3, dir: Vector3) -> void:
+	if style == 3:
+		# A thrust: a short streak punched straight ahead.
+		var st := _fx_mesh("FX_Streak", Color(0.9, 0.95, 1.0), 0.8)
+		if st:
+			st.position = pos
+			st.look_at(pos - dir, Vector3.UP)
+			st.scale = Vector3(3.0, 3.0, 0.3)
+			var t3 := st.create_tween().set_parallel(true)
+			t3.tween_property(st, "scale:z", 1.6, 0.1)
+			t3.tween_property(st.material_override, "albedo_color:a", 0.0, 0.18)
+			t3.chain().tween_callback(st.queue_free)
+		return
+	var sl := _fx_mesh("FX_Slash", Color(0.95, 0.9, 0.8), 0.75)
+	if sl == null:
+		return
+	var holder := Node3D.new()
+	fx_root.add_child(holder)
+	holder.global_position = pos - dir * 0.6
+	holder.look_at(holder.global_position + dir, Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT)
+	sl.reparent(holder, false)
+	sl.transform = Transform3D.IDENTITY
+	sl.scale = Vector3.ONE * 1.15
+	# Forehand sweeps right-to-left, backhand left-to-right, overhead top-down.
+	var tilt: float = [0.35, -0.35, PI * 0.5][clampi(style, 0, 2)]
+	holder.rotate_object_local(Vector3.FORWARD, tilt)
+	var spin: float = [-1.0, 1.0, -1.0][clampi(style, 0, 2)]
+	sl.rotation.y = -spin * 0.9
+	var tw := sl.create_tween().set_parallel(true)
+	tw.tween_property(sl, "rotation:y", spin * 0.6, 0.14).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(sl.material_override, "albedo_color:a", 0.0, 0.2).set_delay(0.04)
+	tw.chain().tween_callback(holder.queue_free)
+
+
+## A melee blow connecting: a starburst flash facing the striker, sparks
+## and gore flying out the far side, a shock ring, a flash of light.
+## Heavy (finishers, sledge, charged sword): bigger, with a ground crack.
+func _melee_hit_fx(pos: Vector3, dir: Vector3, heavy: bool) -> void:
+	var k := 1.6 if heavy else 1.0
+	var star := _fx_mesh("FX_Impact", Color(1.0, 0.85, 0.6), 0.95)
+	if star:
+		star.position = pos
+		star.look_at(pos - dir, Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT)
+		star.rotate_object_local(Vector3.FORWARD, randf() * TAU)
+		star.scale = Vector3.ONE * 0.15
+		var st := star.create_tween().set_parallel(true)
+		st.tween_property(star, "scale", Vector3.ONE * 0.75 * k, 0.08).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+		st.tween_property(star.material_override, "albedo_color:a", 0.0, 0.16).set_delay(0.05)
+		st.chain().tween_callback(star.queue_free)
+	var ring := _fx_mesh("FX_Rune_Ring", Color(1.0, 0.7, 0.4), 0.6)
+	if ring:
+		ring.position = pos
+		ring.look_at(pos - dir, Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT)
+		ring.rotate_object_local(Vector3.RIGHT, PI * 0.5) # ring plane faces the blow
+		ring.scale = Vector3.ONE * 0.2
+		var rt := ring.create_tween().set_parallel(true)
+		rt.tween_property(ring, "scale", Vector3.ONE * 1.3 * k, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		rt.tween_property(ring.material_override, "albedo_color:a", 0.0, 0.22)
+		rt.chain().tween_callback(ring.queue_free)
+	Fx.burst(fx_root, pos, Color(1.0, 0.75, 0.35), int(18 * k))
+	Fx.burst(fx_root, pos + dir * 0.4, Color(0.55, 0.05, 0.03), int(22 * k))
+	var fl := OmniLight3D.new()
+	fl.light_color = Color(1.0, 0.75, 0.45)
+	fl.light_energy = 4.0 * k
+	fl.omni_range = 5.0
+	fx_root.add_child(fl)
+	fl.global_position = pos
+	var ft := fl.create_tween()
+	ft.tween_property(fl, "light_energy", 0.0, 0.15)
+	ft.tween_callback(fl.queue_free)
+	if heavy:
+		var crown := _fx_mesh("FX_Shock_Crown", Color(1.0, 0.6, 0.3), 0.8)
+		if crown:
+			crown.position = Vector3(pos.x, pos.y - 1.2, pos.z)
+			crown.scale = Vector3(0.3, 0.2, 0.3)
+			var ct := crown.create_tween()
+			ct.tween_property(crown, "scale", Vector3(1.8, 0.7, 1.8), 0.15).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+			ct.tween_property(crown.material_override, "albedo_color:a", 0.0, 0.25)
+			ct.tween_callback(crown.queue_free)
+		Sfx.play_3d("slam", pos, 0.0, 0.1, 40.0)
 
 
 ## A Blender-made ability shape (assets/models/ability_fx.glb) under fx_root,
@@ -5094,6 +5367,141 @@ func server_detonate(kind: String, id: int, pos: Vector3) -> void:
 	report_noise(pos)
 
 
+## Mercy General: while the gunship sits on a roof or the pad (and the
+## stairwell isn't open yet), no new infected are spawned at it.
+var _heli_hold := false
+
+func _tick_heli_hold() -> void:
+	if not multiplayer.is_server() or heli == null or not is_instance_valid(heli) or director == null:
+		return
+	var hold: bool = heli.grounded and heli.state != HeliScript.State.PARKED and not stair_door_open
+	if hold != _heli_hold:
+		_heli_hold = hold
+		director.paused = hold
+
+
+## The Thunder Maul's shockwave: a jagged bolt from the sky onto the target,
+## a blue ring racing out over the ground, crackling sparks and a thunderclap.
+func _storm_fx(pos: Vector3) -> void:
+	var blue := Color(0.5, 0.8, 1.0)
+	var bolt := MeshInstance3D.new()
+	var im := ImmediateMesh.new()
+	bolt.mesh = im
+	var bm := StandardMaterial3D.new()
+	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bm.albedo_color = Color(0.85, 0.95, 1.0)
+	bm.emission_enabled = true
+	bm.emission = blue
+	bm.emission_energy_multiplier = 8.0
+	bolt.material_override = bm
+	fx_root.add_child(bolt)
+	im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	var p := pos + Vector3(randf_range(-3, 3), 26.0, randf_range(-3, 3))
+	for k in 12:
+		im.surface_add_vertex(p)
+		p = p.lerp(pos, 1.0 / (12 - k)) + Vector3(randf_range(-0.8, 0.8), 0, randf_range(-0.8, 0.8)) * (1.0 - k / 12.0)
+	im.surface_add_vertex(pos)
+	im.surface_end()
+	get_tree().create_timer(0.18).timeout.connect(bolt.queue_free)
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.9
+	tm.outer_radius = 1.0
+	tm.rings = 32
+	ring.mesh = tm
+	var rm := StandardMaterial3D.new()
+	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	rm.albedo_color = Color(0.5, 0.8, 1.0, 0.9)
+	ring.material_override = rm
+	fx_root.add_child(ring)
+	ring.global_position = Vector3(pos.x, pos.y + 0.15, pos.z)
+	ring.scale = Vector3(0.3, 0.2, 0.3)
+	var tw := ring.create_tween().set_parallel(true)
+	tw.tween_property(ring, "scale", Vector3(4.8, 0.2, 4.8), 0.4).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(rm, "albedo_color:a", 0.0, 0.45)
+	tw.chain().tween_callback(ring.queue_free)
+	Fx.burst(fx_root, pos + Vector3.UP * 0.5, blue, 40)
+	var l := OmniLight3D.new()
+	l.light_color = blue
+	l.light_energy = 10.0
+	l.omni_range = 14.0
+	fx_root.add_child(l)
+	l.global_position = pos + Vector3.UP * 2.0
+	l.create_tween().tween_property(l, "light_energy", 0.0, 0.35)
+	get_tree().create_timer(0.4).timeout.connect(l.queue_free)
+	Sfx.play_3d("thunder", pos, 6.0, 0.1, 120.0)
+	Sfx.play_3d("slam", pos, 2.0, 0.1, 60.0)
+
+
+## Mars: Olympus Mons erupts (eruption.gd): cutscene, lava bombs, lava flow.
+var eruption: Node3D = null
+
+@rpc("authority", "call_local", "reliable")
+func _eruption_start(from_progress: float) -> void:
+	if eruption != null or _finished:
+		return
+	eruption = preload("res://scripts/level/eruption.gd").new()
+	add_child(eruption)
+	eruption.begin(self, from_progress)
+
+
+@rpc("authority", "call_local", "reliable")
+func lava_bomb(at: Vector3) -> void:
+	if eruption and is_instance_valid(eruption):
+		eruption.bomb_visual(at)
+
+
+## Outside on the hull, the tether's the boundary: drift (or jump) too far
+## from the deck and it hauls you back to the airlock.
+func _eva_tether_limit() -> void:
+	var me = local_player
+	if me == null or not is_instance_valid(me) or me.dead or cinematic:
+		return
+	var ex: Node3D = info["eva"]["exterior"]
+	var lp: Vector3 = ex.to_local(me.global_position)
+	if absf(lp.x) > 9.0 or absf(lp.z) > 24.5 or lp.y > 16.0 or lp.y < -4.0:
+		me.teleport_to(info["eva"]["outside"])
+		hud.show_center("TETHER TAUT\nIt hauls you back to the airlock.", 2.0)
+		Sfx.play_ui("cloth", 0.0)
+
+
+## The Longwatch's explosive round bursting where it lands: hurts every
+## infected within `radius` (host), shown to everyone.
+@rpc("any_peer", "call_local", "reliable")
+func request_round_blast(pos: Vector3, radius: float, top: float) -> void:
+	if not multiplayer.is_server():
+		return
+	_round_blast_fx.rpc(pos, radius)
+	var shooter := Net.sender_id()
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z.is_dead():
+			continue
+		var d: float = z.global_position.distance_to(pos)
+		if d < radius:
+			var dir: Vector3 = (z.global_position - pos)
+			dir.y = 0.0
+			z.server_knock(dir.normalized() if dir.length() > 0.05 else Vector3.FORWARD, lerpf(9.0, 3.0, d / radius), lerpf(top, top * 0.35, d / radius), shooter)
+	if pvp and pvp_match:
+		pvp_match.explosion(pos, radius, top * 0.4, shooter)
+	report_noise(pos)
+
+
+@rpc("authority", "call_local", "reliable")
+func _round_blast_fx(pos: Vector3, radius: float) -> void:
+	Fx.explosion(fx_root, pos)
+	var ring := _fx_mesh("FX_Shock_Crown", Color(1.0, 0.6, 0.25), 0.9)
+	if ring:
+		ring.position = pos
+		ring.scale = Vector3(0.3, 0.3, 0.3)
+		var rt := ring.create_tween().set_parallel(true)
+		rt.tween_property(ring, "scale", Vector3(radius, radius * 0.4, radius), 0.25).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+		rt.tween_property(ring.material_override, "albedo_color:a", 0.0, 0.3)
+		rt.chain().tween_callback(ring.queue_free)
+	Sfx.play_3d("explosion", pos, 4.0, 0.1, 150.0)
+
+
 @rpc("authority", "call_local", "reliable")
 func _detonated(kind: String, id: int, pos: Vector3) -> void:
 	var t := throw_root.get_node_or_null("T%d" % id)
@@ -5247,14 +5655,60 @@ func _shockwave_fx(pos: Vector3, radius: float) -> void:
 
 # ---------------------------------------------------------------- local presentation
 
+## How to fight each infected: a card the first time you see one this session.
+const ENEMY_TIPS := {
+	"sporer": ["SPORER", "Lobs spore sacs from range and hangs back. Close the distance or flush it with a grenade; don't stand in the green cloud."],
+	"needler": ["NEEDLER", "Fires bone needles from 16 m. Break line of sight, then rush it: it's weak up close."],
+	"stalker": ["STALKER", "Fast and hits hard. Backpedal and aim centre mass, or slide past it and shoot it in the back."],
+	"wisp": ["WISP", "Floating orb-thrower. Small target: aim down sights and tap the head."],
+	"phaser": ["PHASER", "Blinks out in violet static and reappears BEHIND you. When it vanishes, turn around."],
+	"berserker": ["BERSERKER", "Armoured husk with 4-hit flurries. Don't trade blows: back off while it swings, punish when it stops."],
+	"runner": ["DUNE RUNNER", "Sprints at 12 m/s to catch the rig. Shoot them before they reach the sides."],
+	"ravager": ["RAVAGER", "Rams vehicles. Focus fire before it closes, or swerve away when it charges."],
+	"leaper": ["LEAPER", "Jumps onto the rig's bed. Watch the back and shove them off (Z / middle mouse)."],
+	"hexer": ["HEXER", "Casts a glowing sigil under you that erupts a second later: MOVE off the circle, then hunt it down."],
+	"skitter": ["SKITTER", "Small packs that swarm. Shotguns, melee and grenades; don't let them surround you."],
+	"shellback": ["SHELLBACK", "Bone plate on the front shrugs off shots. Flank it, hit it from behind or use explosives."],
+	"listener": ["LISTENER", "Blind, hunts by sound. WALK or crouch past; running, unsuppressed shots and bumping it set it off."],
+	"screamer": ["SCREAMER", "Its scream calls the horde. Kill it first, from range, before it opens its mouth."],
+}
+var _tip_scan := 0.0
+
+func _tick_enemy_tips(delta: float) -> void:
+	_tip_scan -= delta
+	if _tip_scan > 0.0 or cinematic or local_player == null or not is_instance_valid(local_player):
+		return
+	_tip_scan = 0.5
+	if not Game.has_meta("seen_enemies"):
+		Game.set_meta("seen_enemies", {})
+	var seen: Dictionary = Game.get_meta("seen_enemies")
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	for z in get_tree().get_nodes_in_group("zombies"):
+		var zt := String(z.get("zombie_type"))
+		if not ENEMY_TIPS.has(zt) or seen.has(zt) or z.is_dead():
+			continue
+		var at: Vector3 = z.global_position + Vector3.UP
+		if at.distance_to(cam.global_position) > 30.0 or cam.is_position_behind(at):
+			continue
+		seen[zt] = true
+		var tip: Array = ENEMY_TIPS[zt]
+		hud.enemy_tip(String(tip[0]), String(tip[1]))
+		break
+
+
 func _process(delta: float) -> void:
+	_tick_heli_hold()
 	_tick_ice_seal()
+	_tick_enemy_tips(delta)
 	_tick_glare()
 	_tick_lightning(delta)
 	_tick_station(delta)
 	_process_eva()
 	_tick_thermal(delta)
 	_tick_indoor(delta)
+	_tick_blizzard(delta)
 	_tick_creep(delta)
 	_tick_survivors(delta)
 	if Game.cmd.has("debug"):
@@ -5372,8 +5826,17 @@ var _tether: MeshInstance3D
 
 ## Everyone: fade to black with the sounds of the harness clipping on, the
 ## helmet sealing and the airlock cycling (or, coming back, the reverse).
+func _eva_suit_time() -> float:
+	if Game.cmd.has("evacine"): # dev: play the EVA scenes even headless
+		return 4.0
+	return 2.2 if (Game.cmd.has("skipcutscene") or DisplayServer.get_name() == "headless") else 4.0
+
+
 @rpc("authority", "call_local", "reliable")
 func _eva_suit_up(returning: bool = false) -> void:
+	if not returning and _eva_suit_time() > 2.5:
+		_eva_harness_scene()
+		return
 	var layer := CanvasLayer.new()
 	layer.layer = 40
 	add_child(layer)
@@ -5416,8 +5879,8 @@ var _breath_t := 0.0
 @rpc("authority", "call_local", "reliable")
 func _eva_begin() -> void:
 	eva_state = 1
-	# The airlock lid swings open as you climb out.
-	if info["eva"].has("lid"):
+	# The airlock lid swings open as you climb out (the exit scene opens it itself).
+	if info["eva"].has("lid") and _eva_suit_time() <= 2.5:
 		var lid: Node3D = info["eva"]["lid"]
 		create_tween().tween_property(lid, "rotation:x", -1.9, 1.4).set_trans(Tween.TRANS_BACK)
 	# Helmet visor: a curved frame and a faint readout while outside.
@@ -5445,6 +5908,8 @@ func _eva_begin() -> void:
 	_visor.add_child(read)
 	var e: Dictionary = info["eva"]
 	e["harness"].enabled = false
+	if _eva_suit_time() > 2.5:
+		_eva_exit_scene()
 	Sfx.play_ui("door", 0.0)
 	Sfx.play_ui("rocket_fire", -10.0)
 	hud.show_center("EVA\nTethered to the hull. Weld the three breaches.", 4.0)
@@ -5481,6 +5946,9 @@ func _eva_welded(index: int) -> void:
 @rpc("authority", "call_local", "reliable")
 func _eva_end() -> void:
 	eva_state = 2
+	if local_player and is_instance_valid(local_player):
+		local_player.third_person = _eva_prev_tp
+		_strip_harness(local_player)
 	if _visor:
 		_visor.queue_free()
 		_visor = null
@@ -5499,8 +5967,434 @@ func _eva_end() -> void:
 	set_objective_text("Reach the command deck and engage the warp drive")
 
 
+## Kestrel: the way past the breach shutter. Before: the harness rack (with
+## a one-time hint when you reach the shutter). Outside: the next breach,
+## via the ladder for the ones up on the dorsal deck.
+var _eva_hinted := false
+
+func _eva_waypoint(me) -> Dictionary:
+	var e: Dictionary = info["eva"]
+	var orange := Color(1.0, 0.6, 0.15)
+	if eva_state == 0 and e["harness"].enabled:
+		var hp: Vector3 = (e["harness"] as Node3D).global_position
+		if me.global_position.distance_to(hp) < 70.0:
+			if not _eva_hinted and me.global_position.distance_to(hp) < 18.0:
+				_eva_hinted = true
+				hud.key_hint("The door's sealed: the hull is breached outside.   Go to the ORANGE HARNESS RACK and press E to suit up and go out.", 12.0)
+				hud.show_line("VESPER", "That shutter won't open with the hull venting. Harness rack, on your left. Suit up and go seal it from outside.")
+			return {"pos": hp + Vector3.UP * 0.9, "label": "EVA HARNESS  (E)  -  OPENS THE WAY", "color": orange}
+	if eva_state == 1:
+		var ex: Node3D = e["exterior"]
+		var lp: Vector3 = ex.to_local(me.global_position)
+		for w in e["welds"]:
+			var node: Node3D = w["node"]
+			if not node.enabled:
+				continue
+			var wl: Vector3 = ex.to_local(node.global_position)
+			if wl.y > 3.0 and lp.y < 3.0 and e.has("ladder"):
+				return {"pos": (e["ladder"] as Vector3) + Vector3.UP * 1.5, "label": "LADDER UP", "color": orange}
+			return {"pos": node.global_position + Vector3.UP * 0.6, "label": "WELD THE BREACH  (hold E)", "color": orange}
+	return {}
+
+
+var _eva_prev_tp := false
+
+## Everyone (each sees their own survivor): third person, strapping the
+## harness on at the rack, the helmet sealing, then the airlock cycles.
+func _eva_harness_scene() -> void:
+	var me = local_player
+	if me == null or not is_instance_valid(me):
+		return
+	cinematic = true
+	_eva_prev_tp = me.third_person
+	me.third_person = true
+	me.scripted_stance = 6
+	var cam := Camera3D.new()
+	cam.fov = 62.0
+	add_child(cam)
+	# Face the survivor toward the open corridor (away from the rack), then
+	# pan the camera out from a close shot of the straps to a wide one, kept
+	# inside the walls so nothing blocks it.
+	var rack: Vector3 = (info["eva"]["harness"] as Node3D).global_position
+	var away := Vector3(me.global_position.x - rack.x, 0.0, me.global_position.z - rack.z)
+	if away.length() < 0.2:
+		away = -me.global_transform.basis.z
+	away = away.normalized()
+	me.look_at(me.global_position + away, Vector3.UP)
+	var right: Vector3 = away.cross(Vector3.UP).normalized()
+	var chest: Vector3 = me.global_position + Vector3.UP * 1.25
+	var near_shot: Vector3 = chest + away * 1.2 + right * 0.5 + Vector3.UP * 0.1
+	var wide_shot: Vector3 = chest + away * 3.2 - right * 1.4 + Vector3.UP * 0.9
+	cam.global_position = _safe_cam(chest, near_shot)
+	cam.look_at(chest, Vector3.UP)
+	cam.current = true
+	var tw := cam.create_tween() # dies with the camera
+	tw.tween_method(func(f: float):
+		if is_instance_valid(cam):
+			cam.global_position = _safe_cam(chest, near_shot.lerp(wide_shot, f))
+			cam.look_at(chest - Vector3.UP * 0.15 * f, Vector3.UP), 0.0, 1.0, 3.4).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	Sfx.play_ui("cloth", -2.0)
+	get_tree().create_timer(0.9).timeout.connect(func():
+		_put_harness_on(me)
+		Sfx.play_ui("mag_in", -2.0))
+	get_tree().create_timer(1.6).timeout.connect(func(): Sfx.play_ui("helmet_click", 0.0))
+	get_tree().create_timer(2.1).timeout.connect(func(): Sfx.play_ui("pump", -6.0))
+	hud.show_line("VESPER", "Harness on, clip the chest strap, seal the helmet. Good. Cycling the airlock.")
+	# The airlock: a short dip to black while it cycles.
+	var layer := CanvasLayer.new()
+	layer.layer = 40
+	add_child(layer)
+	var black := ColorRect.new()
+	black.color = Color(0, 0, 0, 0)
+	black.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	black.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(black)
+	var bt := create_tween()
+	bt.tween_interval(2.9)
+	bt.tween_property(black, "color:a", 1.0, 0.4)
+	bt.tween_callback(func():
+		Sfx.play_ui("door", -2.0)
+		cam.queue_free())
+	bt.tween_interval(0.9)
+	bt.tween_property(black, "color:a", 0.0, 0.4)
+	bt.tween_callback(layer.queue_free)
+
+
+## A camera spot on the way from `target` to `want`, pulled in short of
+## any wall so the shot is never blocked.
+func _safe_cam(target: Vector3, want: Vector3) -> Vector3:
+	var q := PhysicsRayQueryParameters3D.create(target, want, 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		return want
+	var hp: Vector3 = hit["position"]
+	return hp + (target - hp).normalized() * 0.35
+
+
+## An orange EVA harness on the body: shoulder straps, chest buckle, belt and
+## the tether reel on the hip (removed when you come back in).
+func _put_harness_on(me) -> void:
+	if me == null or not is_instance_valid(me) or me.body == null or me.body.get("spine") == null:
+		return
+	var sp: Node3D = me.body.spine
+	if sp.get_node_or_null("EvaHarness"):
+		return
+	var h := Node3D.new()
+	h.name = "EvaHarness"
+	sp.add_child(h)
+	var strap := Mat.flat(Color(1.0, 0.55, 0.1), 0.5, 0.1)
+	var steel := Mat.flat(Color(0.7, 0.72, 0.75), 0.3, 0.9)
+	for sx in [-1.0, 1.0]:
+		Props.box(h, Vector3(sx * 0.11, 0.32, -0.15), Vector3(0.06, 0.5, 0.02), strap, false) # over the chest
+		Props.box(h, Vector3(sx * 0.11, 0.32, 0.15), Vector3(0.06, 0.5, 0.02), strap, false) # down the back
+		Props.box(h, Vector3(sx * 0.11, 0.58, 0.0), Vector3(0.06, 0.02, 0.32), strap, false) # over the shoulder
+	Props.box(h, Vector3(0, 0.3, -0.17), Vector3(0.12, 0.09, 0.04), steel, false) # buckle
+	Props.box(h, Vector3(0, 0.02, 0), Vector3(0.4, 0.06, 0.34), strap, false) # belt
+	Props.cylinder(h, Vector3(0.2, 0.02, 0.05), 0.07, 0.08, steel) # tether reel
+	# Part of the body: hidden (shadow only) in first person, like the rest of it.
+	for m in h.find_children("*", "MeshInstance3D", true, false):
+		me.body.meshes.append(m)
+		(m as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if me._tp_shown else GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+
+
+func _strip_harness(me) -> void:
+	if me and is_instance_valid(me) and me.body and me.body.get("spine") != null:
+		var h = (me.body.spine as Node3D).get_node_or_null("EvaHarness")
+		if h:
+			for m in (h as Node).find_children("*", "MeshInstance3D", true, false):
+				me.body.meshes.erase(m)
+			h.queue_free()
+
+
+## Everyone (each sees their own survivor): out of the airlock. A slow push
+## in on the sealed hatch under a pulsing red light; it unlocks, swings open
+## in a blast of venting air and you haul yourself out onto the hull. Then a
+## scrape behind you: an infected crawls over the edge of the hull, and
+## leaps. You go down under it: SPACE to kick it off into the void.
+func _eva_exit_scene() -> void:
+	var me = local_player
+	if me == null or not is_instance_valid(me):
+		return
+	cinematic = true
+	me.third_person = true
+	me.scripted_stance = 9 # crouched low, coming up the hatch ladder
+	_put_harness_on(me)
+	var e: Dictionary = info["eva"]
+	var ex: Node3D = e["exterior"]
+	var xb: Basis = ex.global_transform.basis
+	var up: Vector3 = xb.y
+	var side: Vector3 = xb.x
+	var fwd: Vector3 = -xb.z # the hull's bow
+	var hatch: Vector3 = (e["anchor"] as Vector3) - up * 0.95
+	var out_at: Vector3 = e["outside"]
+	me.teleport_to(hatch)
+	me.body.position.y = -1.7
+	var cam := Camera3D.new()
+	cam.fov = 55.0
+	add_child(cam)
+	var cam_look := [hatch + up * 0.6]
+	var shot := func(from: Vector3, to: Vector3, look: Vector3, secs: float) -> Tween:
+		var t := cam.create_tween().set_parallel(true)
+		t.tween_method(func(p: Vector3): if is_instance_valid(cam): cam.global_position = p, from, to, secs).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		t.tween_method(func(p: Vector3): cam_look[0] = p, cam_look[0], look, secs).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		return t
+	cam.global_position = hatch + side * 3.2 + fwd * 3.5 + up * 0.7
+	cam.look_at(cam_look[0], up)
+	cam.current = true
+	var alarm := OmniLight3D.new()
+	alarm.light_color = Color(1.0, 0.1, 0.05)
+	alarm.omni_range = 7.0
+	fx_root.add_child(alarm)
+	alarm.global_position = hatch + up * 1.2
+	var alive := [true]
+	var follow := func() -> void: # keep the camera locked on, every frame
+		while alive[0] and is_instance_valid(cam):
+			cam.look_at(cam_look[0], up)
+			if is_instance_valid(alarm):
+				alarm.light_energy = 1.5 + 1.5 * sin(Time.get_ticks_msec() * 0.012)
+			await get_tree().process_frame
+	follow.call()
+	shot.call(cam.global_position, hatch + side * 1.6 + fwd * 1.8 + up * 1.1, hatch + up * 0.3, 1.8)
+	Sfx.play_ui("pump", -4.0)
+	# Submarine-style: the hand-wheel on the lid spins from inside, the dogs
+	# clunk back one by one, then it lets go.
+	var wheel: Node3D = e.get("hatch_wheel")
+	if wheel and is_instance_valid(wheel):
+		var wt := create_tween()
+		wt.tween_property(wheel, "rotation:y", wheel.rotation.y + TAU * 2.0, 1.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+	for k in 3:
+		await get_tree().create_timer(0.36).timeout
+		Sfx.play_ui("metal_hit", -8.0 + k * 2.0, 0.15)
+	Sfx.play_ui("bolt_up", 0.0)
+	await get_tree().create_timer(0.15).timeout
+	# The hatch lets go.
+	if e.has("lid"):
+		var lid: Node3D = e["lid"]
+		create_tween().tween_property(lid, "rotation:x", -1.9, 0.9).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	Sfx.play_ui("door", 0.0)
+	Sfx.play_ui("rocket_fire", -4.0)
+	for k in 4:
+		Fx.burst(fx_root, hatch + up * (0.2 + k * 0.5), Color(0.85, 0.92, 1.0), 50)
+	me.shake = maxf(me.shake, 0.8)
+	await get_tree().create_timer(0.5).timeout
+	# Hauling yourself up and out.
+	create_tween().tween_property(me.body, "position:y", 0.0, 1.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	shot.call(cam.global_position, hatch - fwd * 2.6 + side * 1.8 + up * 1.4, hatch + up * 1.0, 1.6)
+	Sfx.play_ui("cloth", -2.0)
+	await get_tree().create_timer(1.3).timeout
+	me.scripted_stance = -1
+	var step := create_tween()
+	step.tween_method(func(p: Vector3): if is_instance_valid(me): me.global_position = p, hatch, out_at, 1.0).set_trans(Tween.TRANS_SINE)
+	Sfx.play_ui("footstep", -6.0)
+	shot.call(cam.global_position, out_at + side * 2.2 + fwd * 1.5 + up * 1.2, out_at + up * 1.1, 1.0)
+	await get_tree().create_timer(1.1).timeout
+	if is_instance_valid(alarm):
+		alarm.queue_free()
+	# A scrape behind you. Something over the handrail.
+	var edge: Vector3 = out_at + side * 7.4 + fwd * 1.5
+	var z := _eva_visual_zombie()
+	fx_root.add_child(z)
+	z.global_position = edge - up * 1.6
+	z.look_at(z.global_position + (out_at - edge).normalized(), up)
+	var zb = _humanoid_in(z)
+	if zb:
+		zb.pose = Humanoid.Pose.CROUCH
+	Sfx.play_ui("metal_hit", -4.0)
+	hud.show_line("VESPER", "Wait... movement on the hull. Behind you!")
+	shot.call(cam.global_position, out_at + side * 2.5 - fwd * 2.0 + up * 1.0, edge + up * 0.6, 0.9)
+	var climb := create_tween()
+	climb.tween_property(z, "global_position", edge + up * 0.4, 1.0).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	var t_climb := 0.0
+	while t_climb < 1.3:
+		await get_tree().process_frame
+		var d := get_process_delta_time()
+		t_climb += d
+		if zb:
+			zb.animate(d, 0.4)
+	# The pounce: a slow-motion beat, then it hits.
+	Sfx.play_ui("zombie_shriek", 4.0)
+	Sfx.play_ui("scare_sting", 0.0)
+	var land: Vector3 = out_at + up * 0.3
+	var leap_from: Vector3 = z.global_position
+	var leap := create_tween()
+	leap.tween_method(func(f: float):
+		if is_instance_valid(z):
+			z.global_position = leap_from.lerp(land, f) + up * sin(f * PI) * 1.6, 0.0, 1.0, 0.75).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	shot.call(cam.global_position, land + side * 1.6 - fwd * 0.6 + up * 1.7, land + up * 0.6, 0.75)
+	if zb:
+		zb.pose = Humanoid.Pose.PINNING
+	var t_leap := 0.0
+	while t_leap < 0.75:
+		await get_tree().process_frame
+		var d := get_process_delta_time()
+		t_leap += d
+		if zb:
+			zb.animate(d, 2.0)
+	me.scripted_stance = 7 # slammed flat on the hull
+	Sfx.play_ui("slam", 4.0)
+	Sfx.play_ui("hurt", 2.0)
+	Sfx.play_ui("heartbeat", 0.0)
+	hud_flash_red()
+	me.shake = maxf(me.shake, 2.0)
+	# The struggle: a tight, juddering shot, its face in yours.
+	var red := ColorRect.new()
+	red.color = Color(0.6, 0.0, 0.0, 0.35)
+	red.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	red.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var pl := CanvasLayer.new()
+	pl.layer = 41
+	add_child(pl)
+	pl.add_child(red)
+	var prompt := Label.new()
+	prompt.text = "KICK IT OFF!   [ SPACE ]"
+	prompt.add_theme_font_size_override("font_size", 40)
+	prompt.add_theme_color_override("font_color", Color(1.0, 0.85, 0.8))
+	prompt.add_theme_color_override("font_outline_color", Color(0.4, 0, 0))
+	prompt.add_theme_constant_override("outline_size", 10)
+	prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	prompt.offset_left = -360
+	prompt.offset_right = 360
+	prompt.offset_top = 90
+	prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pl.add_child(prompt)
+	var close_at: Vector3 = land + side * 0.9 + up * 0.9 - fwd * 0.3
+	var waited := 0.0
+	var kicked := false
+	var bite_t := 0.0
+	while waited < 3.2:
+		await get_tree().process_frame
+		var d := get_process_delta_time()
+		waited += d
+		bite_t -= d
+		prompt.modulate.a = 0.65 + 0.35 * sin(waited * 16.0)
+		red.color.a = 0.25 + 0.15 * sin(waited * 9.0)
+		cam.global_position = close_at + Vector3(randf_range(-0.04, 0.04), randf_range(-0.04, 0.04), randf_range(-0.04, 0.04))
+		cam_look[0] = land + up * 0.4
+		if is_instance_valid(z):
+			z.global_position = land + up * (0.15 + 0.06 * sin(waited * 22.0))
+		if zb:
+			zb.animate(d, 3.0)
+		if bite_t <= 0.0:
+			bite_t = 0.55
+			Sfx.play_ui("zombie_shriek", -6.0, 0.25)
+		if Input.is_action_just_pressed("jump") or Input.is_action_just_pressed("interact"):
+			kicked = true
+			break
+	pl.queue_free()
+	# Both boots into it, and it's gone, tumbling off into the black.
+	me.scripted_stance = 8
+	Sfx.play_ui("slam", 6.0)
+	Sfx.play_ui("hit_flesh", 2.0)
+	me.shake = maxf(me.shake, 1.2)
+	await get_tree().create_timer(0.2).timeout
+	var away: Vector3 = (side * 0.5 + up + fwd * 0.4).normalized()
+	var zt := create_tween().set_parallel(true)
+	zt.tween_property(z, "global_position", land + away * 70.0, 3.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	zt.tween_property(z, "rotation", z.rotation + Vector3(8.0, 3.0, 6.0), 3.5)
+	zt.chain().tween_callback(z.queue_free)
+	if zb:
+		zb.pose = Humanoid.Pose.NORMAL
+	cam_look[0] = land + away * 6.0
+	shot.call(cam.global_position, land + side * 2.0 - fwd * 1.0 + up * 1.2, land + away * 14.0, 1.4)
+	await get_tree().create_timer(1.3).timeout
+	me.scripted_stance = -1
+	# Ease back to your eyes before handing over.
+	if me.camera:
+		shot.call(cam.global_position, me.camera.global_position, me.camera.global_position + (-me.camera.global_transform.basis.z) * 5.0, 0.6)
+		await get_tree().create_timer(0.6).timeout
+		me.camera.current = true
+	alive[0] = false
+	cam.queue_free()
+	cinematic = false
+	if not kicked: # too slow: it got its teeth in
+		me._take_damage(15.0)
+	hud.show_line("VESPER", "They're out here on the hull! Weld those breaches fast. The last one's up the ladder on the dorsal deck.")
+
+
+## Everyone: the hull is sealed. You walk back to the hatch, climb down
+## into it, the lid swings shut over you and the lock cycles.
+@rpc("authority", "call_local", "reliable")
+func _eva_return_scene() -> void:
+	var me = local_player
+	if me == null or not is_instance_valid(me) or me.dead:
+		return
+	cinematic = true
+	var e: Dictionary = info["eva"]
+	var ex: Node3D = e["exterior"]
+	var xb: Basis = ex.global_transform.basis
+	var up: Vector3 = xb.y
+	var side: Vector3 = xb.x
+	var fwd: Vector3 = -xb.z
+	var hatch: Vector3 = (e["anchor"] as Vector3) - up * 0.95
+	var start: Vector3 = (e["outside"] as Vector3) + side * 0.6
+	me.teleport_to(start)
+	me.look_at(me.global_position - fwd, up)
+	var cam := Camera3D.new()
+	cam.fov = 55.0
+	add_child(cam)
+	cam.global_position = hatch + side * 3.0 - fwd * 2.5 + up * 1.6
+	cam.look_at(start + up * 1.0, up)
+	cam.current = true
+	var walk := create_tween()
+	walk.tween_method(func(p: Vector3):
+		if is_instance_valid(me):
+			me.global_position = p
+		if is_instance_valid(cam):
+			cam.look_at(p + up * 0.9, up), start, hatch, 1.4).set_trans(Tween.TRANS_SINE)
+	Sfx.play_ui("footstep", -6.0)
+	await get_tree().create_timer(1.4).timeout
+	me.scripted_stance = 9
+	Sfx.play_ui("cloth", -2.0)
+	var down := create_tween()
+	down.tween_property(me.body, "position:y", -1.8, 1.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	await get_tree().create_timer(1.0).timeout
+	if e.has("lid"):
+		create_tween().tween_property(e["lid"], "rotation:x", 0.0, 0.7).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	await get_tree().create_timer(0.7).timeout
+	Sfx.play_ui("door", 2.0)
+	Sfx.play_ui("pump", -4.0)
+	me.shake = maxf(me.shake, 0.5)
+	await get_tree().create_timer(0.6).timeout
+	me.body.position.y = 0.0
+	me.scripted_stance = -1
+	if me.camera:
+		me.camera.current = true
+	cam.queue_free()
+	cinematic = false
+
+
+
+func hud_flash_red() -> void:
+	if hud and hud.has_method("blood_splat"):
+		hud.blood_splat(0.6)
+
+
+## A husk's body for scripted scenes (no AI, not in the "zombies" group).
+func _eva_visual_zombie() -> Node3D:
+	var holder := Node3D.new()
+	var z := ZombieScript.new()
+	z.zombie_type = "husk"
+	z.look_seed = 4242
+	z.stats = Catalog.ENEMIES["husk"]
+	z.scale_f = 1.0
+	z._build_body()
+	for c in z.get_children():
+		z.remove_child(c)
+		holder.add_child(c)
+	z.free()
+	return holder
+
+
+func _humanoid_in(n: Node):
+	for c in n.get_children():
+		if c.has_method("pose_dead"):
+			return c
+	return null
+
+
 func _process_eva() -> void:
 	if eva_state == 1:
+		_eva_tether_limit()
 		_breath_t -= get_process_delta_time()
 		if _breath_t <= 0.0:
 			_breath_t = 3.2
@@ -5881,6 +6775,11 @@ func _warp_intro_sequence() -> void:
 func _play_cracker() -> void:
 	cinematic = true
 	var lines: Array = chapter.get("outro", [])
+	# Act 1 on the ground (cracker_ending.gd): the warhead, the shaft, the
+	# fissures and the Long Night's escape. Act 2 below: Mars from orbit.
+	var act1 = preload("res://scripts/level/cracker_ending.gd").new()
+	add_child(act1)
+	await act1.run(self, lines)
 	var layer := CanvasLayer.new()
 	layer.layer = 55
 	add_child(layer)
@@ -5894,26 +6793,31 @@ func _play_cracker() -> void:
 	sm.shader = sh
 	rect.material = sm
 	layer.add_child(rect)
-	rect.modulate.a = 0.0
-	create_tween().tween_property(rect, "modulate:a", 1.0, 1.2)
-	Sfx.play_ui("rocket_fire", 3.0)
-	var T := 34.0
+	rect.modulate.a = 1.0
+	act1.queue_free()
+	Sfx.play_ui("thunder", 2.0)
+	var T := 20.0
 	var t := 0.0
-	var li := 0
-	var line_at := [0.5, 6.0, 10.5, 15.0]
 	var boom := false
+	var rumble := 0.0
 	while t < T:
-		t += get_process_delta_time()
-		var p := clampf((t - 9.0) / 22.0, 0.0, 1.0) # the strike starts after the launch order
+		var dt := get_process_delta_time()
+		t += dt
+		var p := lerpf(0.33, 1.0, clampf(t / 18.0, 0.0, 1.0)) # from just after impact
 		sm.set_shader_parameter("p", p)
-		while li < lines.size() and li < line_at.size() and t >= float(line_at[li]):
-			hud.show_line(String(lines[li][0]), String(lines[li][1]))
-			Sfx.play_voice(String(lines[li][0]), String(lines[li][1]))
-			li += 1
+		# The shake builds as the core goes critical, peaks at the split.
+		var shk := smoothstep(0.4, 0.62, p) * 0.6 + (1.0 - smoothstep(0.62, 0.85, p)) * (1.0 if boom else 0.0) * 1.4
+		sm.set_shader_parameter("shake", shk)
+		rumble -= dt
+		if p > 0.42 and p < 0.62 and rumble <= 0.0:
+			rumble = 1.4
+			Sfx.play_ui("thunder", -2.0 + (p - 0.42) * 30.0, 0.2)
 		if p > 0.62 and not boom:
 			boom = true
-			Sfx.play_ui("big_blast" if Sfx.streams.has("big_blast") else "explosion", 6.0)
-			Sfx.play_ui("thunder", 4.0)
+			Sfx.play_ui("big_blast" if Sfx.streams.has("big_blast") else "explosion", 10.0)
+			Sfx.play_ui("explosion", 8.0)
+			Sfx.play_ui("thunder", 8.0)
+			Sfx.play_ui("slam", 6.0)
 		await get_tree().process_frame
 	cinematic = false
 	if multiplayer.is_server():
@@ -5923,6 +6827,7 @@ func _play_cracker() -> void:
 const PLANET_CRACK_SHADER := """
 shader_type canvas_item;
 uniform float p = 0.0;
+uniform float shake = 0.0;
 float h(vec2 v) { return fract(sin(dot(v, vec2(12.9898, 78.233))) * 43758.5453); }
 float noise(vec2 v) {
 	vec2 i = floor(v); vec2 f = fract(v); f = f * f * (3.0 - 2.0 * f);
@@ -5930,18 +6835,25 @@ float noise(vec2 v) {
 }
 float fbm(vec2 v) { float a = 0.5; float s = 0.0; for (int i = 0; i < 5; i++) { s += a * noise(v); v *= 2.03; a *= 0.5; } return s; }
 void fragment() {
-	vec2 uv = (UV - 0.5) * vec2(1.777, 1.0);
+	vec2 jit = vec2(h(vec2(TIME * 31.0, 1.0)), h(vec2(TIME * 29.0, 7.0))) - 0.5;
+	vec2 uv = (UV - 0.5 + jit * shake * 0.02) * vec2(1.777, 1.0);
+	// slow push in on the planet
+	uv /= 1.0 + p * 0.35;
+	// the shockwave bends space as it passes
+	float sw_r = (p - 0.62) * 2.4;
+	float sw = smoothstep(0.08, 0.0, abs(length(uv) - sw_r)) * step(0.62, p);
+	uv += normalize(uv + 1e-5) * sw * 0.03;
 	vec3 col = vec3(step(0.9975, h(floor(UV * vec2(900.0, 500.0))))) * 0.9;
-	float R = 0.3;
+	float R = 0.3 * (1.0 + 0.06 * smoothstep(0.45, 0.62, p) * (1.0 - step(0.62, p))); // it swells before it goes
 	float split = smoothstep(0.62, 1.0, p);
 	float ang = atan(uv.y, uv.x);
-	float wedge = floor((ang + 3.14159) / 6.28318 * 7.0);
-	float wa = (wedge + 0.5) / 7.0 * 6.28318 - 3.14159;
-	vec2 off = vec2(cos(wa), sin(wa)) * split * 0.38 * (0.6 + 0.8 * h(vec2(wedge, 3.0)));
+	float wedge = floor((ang + 3.14159) / 6.28318 * 11.0);
+	float wa = (wedge + 0.5) / 11.0 * 6.28318 - 3.14159;
+	vec2 off = vec2(cos(wa), sin(wa)) * split * 0.5 * (0.5 + 1.0 * h(vec2(wedge, 3.0)));
 	vec2 q = uv - off;
 	float r = length(q);
 	float qa = atan(q.y, q.x);
-	float same = 1.0 - step(0.5, abs(floor((qa + 3.14159) / 6.28318 * 7.0) - wedge));
+	float same = 1.0 - step(0.5, abs(floor((qa + 3.14159) / 6.28318 * 11.0) - wedge));
 	float inside = step(r, R * (1.0 - split * 0.15)) * (split > 0.001 ? same : 1.0);
 	if (inside > 0.5) {
 		float z = sqrt(max(R * R - r * r, 0.0)) / R;
@@ -5953,7 +6865,9 @@ void fragment() {
 		col = mars * light;
 		float crack = smoothstep(0.32, 0.62, p);
 		float c = 1.0 - smoothstep(0.0, 0.012 + 0.05 * crack, abs(fbm(q * 5.0 + 7.0) - 0.5));
-		col = mix(col, vec3(1.0, 0.45, 0.08) * 2.5, c * crack);
+		float pulse = 0.5 + 0.5 * sin(TIME * (6.0 + p * 20.0));
+		col = mix(col, vec3(1.0, 0.45, 0.08) * (2.5 + pulse * 2.0 * smoothstep(0.45, 0.62, p)), c * crack);
+		col += vec3(1.0, 0.3, 0.05) * smoothstep(0.45, 0.62, p) * pulse * 0.35 * (1.0 - split); // the core showing through
 		col += vec3(1.0, 0.5, 0.1) * split * 1.5 * (1.0 - r / R); // molten interior
 	}
 	// the atmosphere rim
@@ -5973,9 +6887,19 @@ void fragment() {
 	// impact flash and the core blast
 	col += vec3(1.0, 0.8, 0.5) * smoothstep(0.06, 0.0, abs(p - 0.31)) * smoothstep(0.15, 0.0, length(uv));
 	col += vec3(1.0, 0.7, 0.4) * smoothstep(0.08, 0.0, abs(p - 0.64)) * 3.0 * smoothstep(0.5, 0.0, length(uv));
+	// the molten heart left hanging in the middle
+	col += vec3(1.0, 0.6, 0.2) * smoothstep(0.12, 0.0, length(uv)) * split * 2.0;
 	// debris ring
 	float ring = smoothstep(0.02, 0.0, abs(length(uv) - (R + split * 0.55))) * split * (1.0 - split) * 4.0;
 	col += vec3(1.0, 0.55, 0.25) * ring * fbm(vec2(atan(uv.y, uv.x) * 6.0, 1.0) * 3.0);
+	// the shockwave: a white-hot ring tearing outward
+	col += vec3(1.0, 0.85, 0.7) * sw * 2.5 * (1.0 - smoothstep(0.62, 1.0, p));
+	// debris streaking out past the camera
+	float da = floor((ang + 3.14159) * 40.0);
+	float dpos = fract(h(vec2(da, 9.0)) + (p - 0.62) * 1.8);
+	float streak = smoothstep(0.03, 0.0, abs(length(uv) - dpos * 1.2)) * step(0.85, h(vec2(da, 4.0))) * split;
+	col += vec3(1.0, 0.6, 0.3) * streak * 2.0;
+	col = mix(col, vec3(1.0), smoothstep(0.62, 0.635, p) * (1.0 - smoothstep(0.635, 0.7, p))); // the flash
 	col = mix(col, vec3(1.0), smoothstep(0.93, 1.0, p));
 	COLOR = vec4(col, 1.0);
 }
@@ -6007,32 +6931,44 @@ void fragment() {
 """
 
 
+func _dev_shot(file: String) -> void:
+	var img := get_viewport().get_texture().get_image()
+	if img:
+		img.save_png(file)
+
+
 func _dev_eva(dir: String) -> void:
 	await get_tree().create_timer(6.0).timeout
 	request_interact("EvaHarness")
 	await get_tree().create_timer(0.8).timeout
-	get_viewport().get_texture().get_image().save_png(dir + "/eva0.png")
-	await get_tree().create_timer(4.5).timeout
+	_dev_shot(dir + "/eva0.png")
 	var me = local_player
+	print("[EvaTest] suiting: cine=%s stance=%d tp=%s" % [cinematic, me.scripted_stance, me.third_person])
+	await get_tree().create_timer(4.5).timeout
+	print("[EvaTest] outside: cine=%s stance=%d tp=%s harness=%s" % [cinematic, me.scripted_stance, me.third_person, me.body.spine.get_node_or_null("EvaHarness") != null])
+	await get_tree().create_timer(5.5).timeout
+	print("[EvaTest] after kick: cine=%s stance=%d" % [cinematic, me.scripted_stance])
 	var w0: Node3D = info["eva"]["welds"][0]["node"]
 	me.look_at(Vector3(w0.global_position.x, me.global_position.y, w0.global_position.z), Vector3.UP)
 	me.head.rotation.x = -0.25
 	await get_tree().create_timer(1.0).timeout
-	get_viewport().get_texture().get_image().save_png(dir + "/eva1.png")
+	_dev_shot(dir + "/eva1.png")
 	me.head.rotation.x = 0.1
 	me.rotate_y(PI * 0.8)
 	await get_tree().create_timer(0.5).timeout
-	get_viewport().get_texture().get_image().save_png(dir + "/eva2.png")
+	_dev_shot(dir + "/eva2.png")
 	me.view_model.set_welding(true)
 	await get_tree().create_timer(6.0).timeout
-	get_viewport().get_texture().get_image().save_png(dir + "/eva_weld.png")
+	_dev_shot(dir + "/eva_weld.png")
 	me.view_model.set_welding(false)
 	for i in 3:
 		request_interact("EvaWeld%d" % i)
 	await get_tree().create_timer(7.0).timeout
+	var hp_now: float = me.health
+	print("[EvaTest] cine=%s stance=%d tp=%s harness=%s ladder=%s" % [cinematic, me.scripted_stance, me.third_person, me.body.spine.get_node_or_null("EvaHarness") != null, info["eva"].has("ladder")])
 	print("[EvaTest] state=%d welds=%d pos=%s" % [eva_state, _welds_done, me.global_position])
-	get_viewport().get_texture().get_image().save_png(dir + "/eva3.png")
+	_dev_shot(dir + "/eva3.png")
 	_play_warp()
 	await get_tree().create_timer(4.5).timeout
-	get_viewport().get_texture().get_image().save_png(dir + "/warp.png")
+	_dev_shot(dir + "/warp.png")
 	get_tree().quit()

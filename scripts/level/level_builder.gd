@@ -275,6 +275,12 @@ func _ground() -> void:
 			Props.box(node, Vector3(-8.0, -0.5, (z_near + cz + gap) * 0.5), Vector3(width + 46.0, 1.0, z_near - (cz + gap)), _snow_mat, true)
 			Props.box(node, Vector3(-8.0, -0.5, (cz - gap + z_far) * 0.5), Vector3(width + 46.0, 1.0, (cz - gap) - z_far), _snow_mat, true)
 			_crevasse(node, cz, gap)
+			# Nothing random (towers, pickups, camps) on the gap or the bridge approaches.
+			var cx := -KERB
+			while cx <= KERB:
+				for dz in [-12.0, -6.0, 0.0, 6.0, 12.0]:
+					sg["occupied"].append([cx, cz + dz, 3.5])
+				cx += 3.0
 			# The ledge's rock face dropping into the valley.
 			Props.box(node, Vector3(half_width + 9.0, -14.0, -L * 0.5 + 12.0), Vector3(2.0, 27.0, L + 64.0), _facade_mat(), false)
 		return
@@ -1019,15 +1025,39 @@ func _room_shell(front_z: float, dir: float, exterior: Material) -> Vector3:
 		interior = Mat.surface("rusty_metal_02", 2.0, Color(0.42, 0.44, 0.47), 0.6, 0.7)
 	var hw := half_width + 1.0
 	var height := 12.0
+	# Red Silence: the start "room" is the crashed Long Night's cargo bay. The
+	# blocky shell stays as invisible collision; the hull (_crashed_ship) is
+	# what you see outside, with thin bay panels inside.
+	var ship_bay: bool = chapter.get("warp_intro", false) and dir > 0.0
+	var shell: Array = []
 	var wall_z := front_z + dir * WALL * 0.5
-	Props.box(root, Vector3((-hw - 1.0) * 0.5, height * 0.5, wall_z), Vector3(hw - 1.0, height, WALL), exterior, true)
-	Props.box(root, Vector3((hw + 1.0) * 0.5, height * 0.5, wall_z), Vector3(hw - 1.0, height, WALL), exterior, true)
-	Props.box(root, Vector3(0, 2.5 + (height - 2.5) * 0.5, wall_z), Vector3(2.0, height - 2.5, WALL), exterior, true)
+	shell.append(Props.box(root, Vector3((-hw - 1.0) * 0.5, height * 0.5, wall_z), Vector3(hw - 1.0, height, WALL), exterior, true))
+	shell.append(Props.box(root, Vector3((hw + 1.0) * 0.5, height * 0.5, wall_z), Vector3(hw - 1.0, height, WALL), exterior, true))
+	shell.append(Props.box(root, Vector3(0, 2.5 + (height - 2.5) * 0.5, wall_z), Vector3(2.0, height - 2.5, WALL), exterior, true))
 	var room_c := front_z + dir * (WALL + ROOM_DEPTH * 0.5)
-	Props.box(root, Vector3(0, 3.2 + (height - 3.2) * 0.5, room_c), Vector3(ROOM_HALF * 2.0, height - 3.2, ROOM_DEPTH), interior, true)
+	shell.append(Props.box(root, Vector3(0, 3.2 + (height - 3.2) * 0.5, room_c), Vector3(ROOM_HALF * 2.0, height - 3.2, ROOM_DEPTH), interior, true))
 	for side in [-1.0, 1.0]:
-		Props.box(root, Vector3(side * (ROOM_HALF + (hw - ROOM_HALF) * 0.5), height * 0.5, room_c), Vector3(hw - ROOM_HALF, height, ROOM_DEPTH), interior, true)
-	Props.box(root, Vector3(0, height * 0.5, front_z + dir * (WALL + ROOM_DEPTH + 2.0)), Vector3(hw * 2.0, height, 4.0), interior, true)
+		shell.append(Props.box(root, Vector3(side * (ROOM_HALF + (hw - ROOM_HALF) * 0.5), height * 0.5, room_c), Vector3(hw - ROOM_HALF, height, ROOM_DEPTH), interior, true))
+	shell.append(Props.box(root, Vector3(0, height * 0.5, front_z + dir * (WALL + ROOM_DEPTH + 2.0)), Vector3(hw * 2.0, height, 4.0), interior, true))
+	if ship_bay:
+		for b in shell:
+			for ch in (b as Node).get_children():
+				if ch is MeshInstance3D:
+					ch.visible = false
+		# The bay inside: ribbed plating walls, a ceiling with ribs, the rear bulkhead.
+		var ribs := Mat.surface("rusty_metal_02", 1.0, Color(0.3, 0.31, 0.33), 0.6, 0.8)
+		for side in [-1.0, 1.0]:
+			Props.box(root, Vector3(side * (ROOM_HALF + 0.05), 1.65, room_c), Vector3(0.1, 3.3, ROOM_DEPTH), interior, false)
+			Props.box(root, Vector3(side * (1.0 + (ROOM_HALF - 1.0) * 0.5), 1.65, front_z + 0.2), Vector3(ROOM_HALF - 1.0, 3.3, 0.1), interior, false)
+		Props.box(root, Vector3(0, 2.9, front_z + 0.2), Vector3(2.0, 0.8, 0.1), interior, false)
+		Props.box(root, Vector3(0, 3.25, room_c), Vector3(ROOM_HALF * 2.0, 0.1, ROOM_DEPTH), interior, false)
+		Props.box(root, Vector3(0, 1.65, front_z + WALL + ROOM_DEPTH + 0.05), Vector3(ROOM_HALF * 2.0, 3.3, 0.1), interior, false)
+		var rz := front_z + 1.0
+		while rz < front_z + ROOM_DEPTH:
+			Props.box(root, Vector3(0, 3.15, rz), Vector3(ROOM_HALF * 2.0, 0.14, 0.18), ribs, false)
+			for side in [-1.0, 1.0]:
+				Props.box(root, Vector3(side * (ROOM_HALF - 0.05), 1.6, rz), Vector3(0.14, 3.2, 0.18), ribs, false)
+			rz += 1.6
 	Props.box(root, Vector3(0, 0.01, room_c), Vector3(ROOM_HALF * 2.0, 0.04, ROOM_DEPTH), Mat.surface("concrete_wall_008", 2.0, Color(0.45, 0.45, 0.45)), false)
 	var frame := Mat.surface("rusty_metal_02", 1.0, Color(0.4, 0.38, 0.36), 0.8, 0.6)
 	for x in [-1.05, 1.05]:
@@ -1046,6 +1076,97 @@ func _room_shell(front_z: float, dir: float, exterior: Material) -> Vector3:
 	root.add_child(lamp)
 	Props.box(root, Vector3(0, 3.1, room_c), Vector3(0.15, 0.15, 0.15), Mat.emissive(Color(1.0, 0.85, 0.6), 6.0), false)
 	return Vector3(0, 0, room_c)
+
+
+## Red Silence: the Long Night, hard down on Mars, seen from outside. Its
+## tail (and the cargo ramp, the start door) faces down the route; the nose
+## is ploughed into the regolith behind, the hull canted, with a gouged
+## trench, scattered panels, small fires and smoke.
+func _crashed_ship(front: float) -> void:
+	# The dropship hull with a doorway cut through its tail (tools/blender/ship_wreck.py).
+	var k: Dictionary = preload("res://scripts/actors/humanoid.gd").kit("res://assets/models/long_night_wreck.glb")
+	if not k.has("LongNight_Wreck"):
+		return
+	var ship := Node3D.new()
+	ship.name = "LongNightWreck"
+	root.add_child(ship)
+	var S := 2.0
+	# Its tail (local +Z, 11.6 m unscaled) ends just behind the ramp.
+	ship.position = Vector3(0, 1.0, front - 0.6 + 11.6 * S)
+	ship.rotation = Vector3(-0.02, PI, 0.03) # nose down into the dirt, a slight list
+	var hull := MeshInstance3D.new()
+	hull.mesh = k["LongNight_Wreck"]
+	hull.scale = Vector3.ONE * S
+	ship.add_child(hull)
+	var scorch := Mat.flat(Color(0.06, 0.05, 0.05), 0.95, 0.1)
+	var plate := Mat.surface("rusty_metal_02", 1.5, Color(0.42, 0.44, 0.47), 0.6, 0.7)
+	# Scorch streaks down the flanks from re-entry.
+	for side in [-1.0, 1.0]:
+		var st := Props.box(ship, Vector3(side * 3.6 * S, 0.9 * S, 2.0 * S), Vector3(0.06, 0.8 * S, 8.0 * S), scorch, false)
+		st.rotation.z = side * 0.2
+	# The trench it dug coming in, and the dirt heaped round the nose.
+	var dirt := Mat.surface("sand_01", 6.0, Color(0.52, 0.27, 0.16))
+	for i in 6:
+		var mound := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 1.0
+		sm.height = 1.0
+		mound.mesh = sm
+		mound.material_override = dirt
+		root.add_child(mound)
+		mound.position = Vector3(rng.randf_range(-12.0, 12.0), -0.6, front + 24.0 * S * 0.5 + 6.0 + i * 3.0)
+		mound.scale = Vector3(rng.randf_range(5.0, 9.0), rng.randf_range(2.0, 4.0), rng.randf_range(4.0, 7.0))
+	# Torn panels and debris scattered behind the ramp, a few still burning.
+	for i in 9:
+		var x := rng.randf_range(-half_width + 1.5, half_width - 1.5)
+		var z := front - rng.randf_range(4.0, 22.0)
+		if absf(x) < 2.0 and z > front - 8.0:
+			continue # keep the foot of the ramp clear
+		var pnl := Props.box(root, Vector3(x, 0.15, z), Vector3(rng.randf_range(0.8, 2.2), 0.08, rng.randf_range(0.6, 1.6)), plate, false)
+		pnl.rotation = Vector3(rng.randf_range(-0.4, 0.4), rng.randf() * TAU, rng.randf_range(-0.3, 0.3))
+		if i % 3 == 0: # still smouldering
+			Props.box(root, Vector3(x, 0.25, z), Vector3(0.3, 0.3, 0.3), Mat.emissive(Color(1.0, 0.4, 0.1), 4.0), false)
+			var fl := OmniLight3D.new()
+			fl.light_color = Color(1.0, 0.45, 0.15)
+			fl.light_energy = 1.5
+			fl.omni_range = 5.0
+			fl.position = Vector3(x, 0.8, z)
+			fl.set_script(preload("res://scripts/fx/flicker.gd"))
+			root.add_child(fl)
+	# Smoke and a flicker of fire from a torn engine.
+	var eng := OmniLight3D.new()
+	eng.light_color = Color(1.0, 0.45, 0.15)
+	eng.light_energy = 3.0
+	eng.omni_range = 14.0
+	eng.position = Vector3(3.0, 3.5, front + 1.0)
+	eng.set_script(preload("res://scripts/fx/flicker.gd"))
+	root.add_child(eng)
+	var smoke := CPUParticles3D.new()
+	smoke.amount = 40
+	smoke.lifetime = 6.0
+	smoke.direction = Vector3.UP
+	smoke.spread = 15.0
+	smoke.gravity = Vector3(0.4, 0.6, 0)
+	smoke.initial_velocity_min = 1.0
+	smoke.initial_velocity_max = 2.0
+	smoke.scale_amount_min = 2.0
+	smoke.scale_amount_max = 5.0
+	var sq := QuadMesh.new()
+	sq.size = Vector2(1.0, 1.0)
+	var smat := StandardMaterial3D.new()
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.albedo_color = Color(0.12, 0.1, 0.1, 0.35)
+	smat.vertex_color_use_as_albedo = true
+	sq.material = smat
+	smoke.mesh = sq
+	var ramp_g := Gradient.new()
+	ramp_g.set_color(0, Color(1, 1, 1, 0.8))
+	ramp_g.set_color(1, Color(1, 1, 1, 0.0))
+	smoke.color_ramp = ramp_g
+	smoke.position = Vector3(3.0, 5.0, front + 3.0)
+	root.add_child(smoke)
 
 
 ## Chapter 1: your landed drop pod in the street outside the (sealed) start
@@ -1128,6 +1249,7 @@ func _start_room() -> void:
 	info["start_door"] = door
 	_interactable("Door", Vector3(0, 1.2, front + WALL + 0.7), "door", "Lower the ramp" if chapter.get("warp_intro", false) else "Open the shelter door")
 	if chapter.get("warp_intro", false): # the start room is the Long Night's cargo bay
+		_crashed_ship(front)
 		_sign("LONG NIGHT  -  CARGO BAY 2  -  RAMP CONTROL", Vector3(0, 2.9, front + WALL + 0.25), 0.0, Color(1.0, 0.6, 0.2))
 		var amber := OmniLight3D.new()
 		amber.light_color = Color(1.0, 0.55, 0.2)
@@ -1354,10 +1476,20 @@ func _build_eva(e: Dictionary) -> void:
 	for sx in [-1.0, 1.0]:
 		Props.box(out, Vector3(sx * 7.6, 0.6, 0), Vector3(0.12, 1.2, 46.0), Mat.flat(Color(0.95, 0.6, 0.1), 0.5, 0.3), true) # handrails
 		Props.box(out, Vector3(sx * 7.6, 0.1, 0), Vector3(0.6, 0.2, 46.0), dark, true)
-	for k in 3: # antennae and a dish
-		var ax := -5.0 + k * 5.0
-		Props.box(out, Vector3(ax, 3.0, -19.0 + k * 2.0), Vector3(0.12, 6.0, 0.12), dark, false)
-		Props.box(out, Vector3(ax, 6.0, -19.0 + k * 2.0), Vector3(0.25, 0.25, 0.25), Mat.emissive(Color(1, 0.2, 0.1), 4.0), false)
+	# The dorsal deck: a raised sensor housing at the bow, 4 m up a ladder,
+	# with rails round its edge. The last breach is up there.
+	Props.box(out, Vector3(0, 2.0, -15.5), Vector3(11.0, 4.0, 11.0), hull, true)
+	Props.box(out, Vector3(0, 4.05, -15.5), Vector3(11.2, 0.1, 11.2), dark, false)
+	for sx in [-1.0, 1.0]:
+		Props.box(out, Vector3(sx * 5.4, 4.6, -15.5), Vector3(0.1, 1.0, 11.0), Mat.flat(Color(0.95, 0.6, 0.1), 0.5, 0.3), true)
+	Props.box(out, Vector3(0, 4.6, -20.9), Vector3(11.0, 1.0, 0.1), Mat.flat(Color(0.95, 0.6, 0.1), 0.5, 0.3), true)
+	for sx in [-1.0, 1.0]: # the front rail, with a gap at the ladder head
+		Props.box(out, Vector3(sx * 3.2, 4.6, -10.1), Vector3(4.4, 1.0, 0.1), Mat.flat(Color(0.95, 0.6, 0.1), 0.5, 0.3), true)
+	_ladder(out, Vector3(0, 0.0, -9.95), 4.1, 0.0)
+	for k in 3: # antennae and a dish on the housing
+		var ax := -4.0 + k * 4.0
+		Props.box(out, Vector3(ax, 7.0, -19.0 + k * 1.0), Vector3(0.12, 6.0, 0.12), dark, false)
+		Props.box(out, Vector3(ax, 10.0, -19.0 + k * 1.0), Vector3(0.25, 0.25, 0.25), Mat.emissive(Color(1, 0.2, 0.1), 4.0), false)
 	var hatch_pos := Vector3(0, 0.05, 20.0)
 	Props.model(out, "station.glb", "Hatch_0", hatch_pos, PI)
 	# The airlock: a coaming ring and a lid on a hinge that swings open.
@@ -1368,8 +1500,26 @@ func _build_eva(e: Dictionary) -> void:
 	var lid := Props.cylinder(lid_pivot, Vector3(0, 0.0, -0.9), 0.85, 0.1, hull)
 	lid.name = "Lid"
 	Props.box(lid_pivot, Vector3(0, 0.07, -0.9), Vector3(0.9, 0.05, 0.1), Mat.flat(Color(0.95, 0.6, 0.1), 0.5, 0.3), false)
+	# A submarine-style hand-wheel on the lid (it spins when the hatch opens).
+	var hatch_wheel := Node3D.new()
+	hatch_wheel.name = "HatchWheel"
+	lid_pivot.add_child(hatch_wheel)
+	hatch_wheel.position = Vector3(0, 0.16, -0.9)
+	var wheel_mat := Mat.flat(Color(0.85, 0.12, 0.08), 0.4, 0.6)
+	var rim := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.3
+	tm.outer_radius = 0.36
+	tm.rings = 24
+	rim.mesh = tm
+	rim.material_override = wheel_mat
+	hatch_wheel.add_child(rim)
+	for k in 3:
+		var spoke := Props.box(hatch_wheel, Vector3.ZERO, Vector3(0.66, 0.035, 0.035), wheel_mat, false)
+		spoke.rotation.y = k * PI / 3.0
+	Props.cylinder(hatch_wheel, Vector3(0, -0.05, 0), 0.05, 0.1, wheel_mat)
 	var welds: Array = []
-	var spots := [Vector3(-4.5, 0.05, 8.0), Vector3(4.0, 0.05, -4.0), Vector3(-2.0, 0.05, -15.0)]
+	var spots := [Vector3(-4.5, 0.05, 8.0), Vector3(4.0, 0.05, -4.0), Vector3(-2.0, 4.1, -14.0)]
 	for i in spots.size():
 		var holder := Node3D.new()
 		out.add_child(holder)
@@ -1406,7 +1556,7 @@ func _build_eva(e: Dictionary) -> void:
 		it.position = Vector3(0, 0.6, 0)
 		welds.append({"node": it, "fx": sp, "crack": crack, "light": light})
 	info["eva"] = {"harness": harness, "inside": inside, "outside": out.to_global(hatch_pos + Vector3(0, 0.3, -2.5)),
-		"anchor": out.to_global(hatch_pos + Vector3(0, 1.0, 0)), "welds": welds, "exterior": out, "lid": lid_pivot, "at": float(e["at"]), "blockade": float(e["blockade"])}
+		"anchor": out.to_global(hatch_pos + Vector3(0, 1.0, 0)), "welds": welds, "exterior": out, "lid": lid_pivot, "hatch_wheel": hatch_wheel, "ladder": out.to_global(Vector3(0, 0, -9.6)), "at": float(e["at"]), "blockade": float(e["blockade"])}
 
 
 ## Holdout chapter: a steel security shutter across the street. It rolls up
@@ -2999,23 +3149,109 @@ func _crevasse(node: Node3D, cz: float, gap: float) -> void:
 	_mountain_mats()
 	var depth := 45.0
 	var wide := width + 46.0
-	var ice := Mat.flat(Color(0.45, 0.62, 0.78), 0.1, 0.0)
 	var deep := Mat.flat(Color(0.02, 0.04, 0.08), 0.9, 0.0)
 	Props.box(node, Vector3(-8.0, -depth, cz), Vector3(wide, 1.0, gap * 2.0), deep, true) # far, far down
-	for zz in [cz + gap + 0.5, cz - gap - 0.5]: # sheer ice walls
-		Props.box(node, Vector3(-8.0, -depth * 0.5, zz), Vector3(wide, depth, 1.0), ice, true)
-	for k in 6: # snow overhangs and icicles at the lip
-		var x := rng.randf_range(-KERB, KERB)
-		for zz2 in [cz + gap - 0.1, cz - gap + 0.1]:
+	for zz0 in [cz + gap + 0.5, cz - gap - 0.5]: # invisible sheer walls: what you'd actually hit falling in
+		var wall := Props.box(node, Vector3(-8.0, -depth * 0.5, zz0), Vector3(wide, depth, 1.0), null, true)
+		for ch in wall.get_children():
+			if ch is MeshInstance3D:
+				ch.visible = false
+	# The walls: not two flat sheets but a jumble of leaning ice slabs, each
+	# row stepping in toward the middle as it drops, so the crack narrows into
+	# a V and swallows the light. Deep blue near the lip, near black below.
+	var ice_hi := Mat.flat(Color(0.5, 0.72, 0.88), 0.06, 0.0)
+	var ice_mid := Mat.flat(Color(0.18, 0.36, 0.55), 0.1, 0.0)
+	var ice_lo := Mat.flat(Color(0.04, 0.09, 0.16), 0.3, 0.0)
+	for side in [1.0, -1.0]:
+		var x := -8.0 - wide * 0.5
+		while x < -8.0 + wide * 0.5:
+			var w := rng.randf_range(1.6, 3.4)
+			for k in 5:
+				var inset := k * 0.75 + rng.randf_range(-0.35, 0.35)
+				var zz: float = cz + side * (gap + 0.4 - inset)
+				var h := rng.randf_range(8.0, 11.0)
+				var slab := MeshInstance3D.new()
+				var bm := BoxMesh.new()
+				bm.size = Vector3(w + rng.randf_range(0.0, 0.8), h, rng.randf_range(1.0, 2.2))
+				slab.mesh = bm
+				slab.material_override = ice_hi if k == 0 else (ice_mid if k < 3 else ice_lo)
+				slab.position = Vector3(x + w * 0.5, -k * 8.5 - h * 0.5 + 0.2, zz + side * bm.size.z * 0.5)
+				slab.rotation = Vector3(side * rng.randf_range(0.05, 0.22), rng.randf_range(-0.12, 0.12), rng.randf_range(-0.08, 0.08))
+				slab.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				node.add_child(slab)
+			x += w
+	# The lip: wind-sculpted snow cornices curling out over the drop, so the
+	# edge is ragged and overhanging, never a straight line.
+	for side2 in [1.0, -1.0]:
+		var cx := -8.0 - wide * 0.5
+		while cx < -8.0 + wide * 0.5:
+			var cw := rng.randf_range(1.2, 3.0)
+			var corn := MeshInstance3D.new()
+			var cs := SphereMesh.new()
+			cs.radius = 1.0
+			cs.height = 1.0
+			cs.radial_segments = 10
+			cs.rings = 5
+			corn.mesh = cs
+			corn.material_override = _snow_mat
+			corn.position = Vector3(cx + cw * 0.5, -0.05, cz + side2 * (gap - rng.randf_range(0.1, 0.7)))
+			corn.scale = Vector3(cw * 0.75, rng.randf_range(0.35, 0.7), rng.randf_range(0.9, 1.6))
+			node.add_child(corn)
+			cx += cw * rng.randf_range(0.7, 1.0)
+	for k in 10: # icicles hanging off the lip
+		var x2 := rng.randf_range(-KERB - 6.0, KERB + 6.0)
+		for zz2 in [cz + gap - 0.3, cz - gap + 0.3]:
 			var ic := MeshInstance3D.new()
 			var cm := CylinderMesh.new()
-			cm.top_radius = 0.12
+			cm.top_radius = rng.randf_range(0.08, 0.18)
 			cm.bottom_radius = 0.0
-			cm.height = rng.randf_range(0.6, 1.6)
+			cm.height = rng.randf_range(0.8, 2.4)
 			ic.mesh = cm
-			ic.material_override = ice
-			ic.position = Vector3(x, -cm.height * 0.5, zz2)
+			ic.material_override = ice_hi
+			ic.position = Vector3(x2, -cm.height * 0.5 - 0.1, zz2)
 			node.add_child(ic)
+	# Cold mist breathing up out of the dark.
+	var mist := CPUParticles3D.new()
+	mist.amount = 60
+	mist.lifetime = 7.0
+	mist.preprocess = 7.0
+	mist.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	mist.emission_box_extents = Vector3(wide * 0.45, 1.0, gap * 0.6)
+	mist.direction = Vector3.UP
+	mist.spread = 10.0
+	mist.gravity = Vector3(0.15, 0.25, 0)
+	mist.initial_velocity_min = 0.6
+	mist.initial_velocity_max = 1.4
+	mist.scale_amount_min = 2.5
+	mist.scale_amount_max = 5.0
+	var mq := QuadMesh.new()
+	mq.size = Vector2(1, 1)
+	var mm := StandardMaterial3D.new()
+	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mm.vertex_color_use_as_albedo = true
+	mm.albedo_color = Color(0.6, 0.8, 1.0, 0.18)
+	mq.material = mm
+	mist.mesh = mq
+	var mg := Gradient.new()
+	mg.set_color(0, Color(1, 1, 1, 0.0))
+	mg.add_point(0.3, Color(1, 1, 1, 1.0))
+	mg.set_color(mg.get_point_count() - 1, Color(1, 1, 1, 0.0))
+	mist.color_ramp = mg
+	mist.position = Vector3(-8.0, -9.0, cz)
+	node.add_child(mist)
+	# The moan of wind down in the crack.
+	if Sfx.streams.has("wind"):
+		var moan := AudioStreamPlayer3D.new()
+		moan.stream = Sfx.streams["wind"][0]
+		moan.volume_db = -2.0
+		moan.pitch_scale = 0.55
+		moan.unit_size = 6.0
+		moan.max_distance = 40.0
+		moan.autoplay = true
+		moan.position = Vector3(0, -6.0, cz)
+		node.add_child(moan)
 	# The ladder bridge: two ladders end to end, lying flat, lashed with rope.
 	var alu := Mat.flat(Color(0.78, 0.8, 0.84), 0.3, 0.9)
 	var rope := Mat.flat(Color(0.9, 0.35, 0.05), 0.6, 0.0)
@@ -3041,12 +3277,13 @@ func _crevasse(node: Node3D, cz: float, gap: float) -> void:
 		for ch in guard.get_children():
 			if ch is MeshInstance3D:
 				ch.visible = false
-	var l := OmniLight3D.new() # a faint blue glow from the depths
-	l.light_color = Color(0.3, 0.6, 1.0)
-	l.light_energy = 1.2
-	l.omni_range = 12.0
-	l.position = Vector3(0, -6.0, cz)
-	node.add_child(l)
+	for d in [[-5.0, 0.9, 10.0], [-18.0, 1.6, 16.0]]: # a faint, cold glow welling up from far below
+		var l := OmniLight3D.new()
+		l.light_color = Color(0.25, 0.55, 1.0)
+		l.light_energy = d[1]
+		l.omni_range = d[2]
+		l.position = Vector3(0, d[0], cz)
+		node.add_child(l)
 	info["crevasse"] = {"y": (node.transform * Vector3(0, 0, cz)).y, "respawn": node.transform * Vector3(0, 0.4, cz + gap + 2.5),
 		"center": node.transform * Vector3(0, 0, cz), "gap": gap, "xf": node.transform, "cz": cz}
 
@@ -3116,6 +3353,26 @@ func _mountain_ledge(z_start: float, w: float) -> void:
 
 
 ## One crag: a low-poly, tilted rock spire with a snow cap.
+## A cliff from cliffs.glb facing +z (toward the trail), positioned so its
+## inner edge sits at x = edge (side -1: the cliff extends to -x, +1: to +x,
+## 0: centred on edge). w_scale / h_scale stretch it.
+func _cave_cliff(variant: int, edge: float, side: float, z: float, w_scale: float, h_scale: float, depth: float) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = Props.model_mesh("cliffs.glb", "Cliff_%d" % variant)
+	for si in mi.mesh.get_surface_count():
+		var sm := mi.mesh.surface_get_material(si)
+		mi.set_surface_override_material(si, _snow_mat if sm and sm.resource_name == "CliffSnow" else _cliff_rock())
+	var ab := mi.mesh.get_aabb()
+	mi.rotation.y = PI # the face looked down -z; now toward the trail
+	mi.scale = Vector3(w_scale, h_scale, depth)
+	# After the half turn, local +x points to world -x.
+	var half := ab.size.x * 0.5 * w_scale
+	var cx := -(ab.position.x + ab.size.x * 0.5) * w_scale # mesh centre offset, flipped
+	mi.position = Vector3(edge + side * half - cx, -0.4, z)
+	root.add_child(mi)
+	return mi
+
+
 func _crag(pos: Vector3, h: float, r: float, lean_side: float) -> void:
 	var mi := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
@@ -3225,9 +3482,14 @@ func _mountain_props(length: float) -> void:
 	_mountain_mats()
 	var rock := _facade_mat()
 	var z := -6.0
+	var crev_z := -length * 0.42 # the crevasse (see _ground): keep its ladder bridge and approaches clear
 	while z > -length + 4.0:
 		var x := rng.randf_range(-KERB + 2.0, KERB - 2.0)
-		match rng.randi() % 4:
+		var kind := rng.randi() % 4
+		if absf(z - crev_z) < 16.0:
+			z -= rng.randf_range(9.0, 15.0)
+			continue
+		match kind:
 			0: # boulder
 				var b := Props.box(root, Vector3(x, 0.7, z), Vector3(rng.randf_range(1.2, 2.4), 1.6, rng.randf_range(1.2, 2.2)), rock, true)
 				b.rotation = Vector3(rng.randf_range(-0.3, 0.3), rng.randf() * TAU, rng.randf_range(-0.3, 0.3))
@@ -3354,6 +3616,8 @@ func _cave(F: float = INF) -> void:
 	var hw := half_width + 1.0
 	var rock := Mat.surface("concrete_wall_008", 5.0, Color(0.28, 0.3, 0.34))
 	var H := 26.0
+	info["cave_mouth"] = _g(Vector3(0, 2.0, F)) # (dev --cavetest probes the view into it)
+	info["cave_out"] = _g(Vector3(0, 1.7, F + 14.0))
 	# The summit face with a cave mouth (5 m wide, 4.5 m high).
 	# Collision for the summit face (kept invisible); the look is crags.
 	for face in [Props.box(root, Vector3(-(hw + 2.5) * 0.5, H * 0.5, F - 1.0), Vector3(hw - 2.5, H, 2.0), rock, true),
@@ -3362,19 +3626,35 @@ func _cave(F: float = INF) -> void:
 		for ch in face.get_children():
 			if ch is MeshInstance3D:
 				ch.visible = false
+	# The face itself: sculpted granite cliffs (cliffs.glb) turned to face the
+	# trail, butting up to either side of the 5 m mouth, a third one sitting
+	# on top of it as the lintel, and the summit rising behind. (Was faceted
+	# 5-sided cones and a stretched low-poly sphere.)
+	if Props.model_mesh("cliffs.glb", "Cliff_0") != null:
+		# The two beside the mouth and the lintel are pressed shallow (the
+		# chamber, 14 m wide, is right behind them); the outer ones are deep.
+		_cave_cliff(0, -2.5, -1.0, F + 0.2, 1.0, 1.25, 0.1)
+		_cave_cliff(2, 2.5, 1.0, F + 0.2, 1.0, 1.15, 0.1)
+		_cave_cliff(1, -14.0, -1.0, F - 1.0, 1.0, 1.0, 1.0)
+		_cave_cliff(3, 14.0, 1.0, F - 1.0, 1.0, 0.95, 1.0)
+		var top := _cave_cliff(3, 0.0, 0.0, F + 0.2, 0.42, 0.75, 0.1) # over the mouth
+		top.position.y = 4.85
+		var back := _cave_cliff(1, 0.0, 0.0, F - 15.0, 1.6, 1.3, 1.0) # the summit, behind the chamber
+		back.position.y = 6.0
+	else:
+		for sd in [-1.0, 1.0]:
+			_crag(Vector3(sd * 11.8, 0, F - 3.0), rng.randf_range(30.0, 38.0), 9.0, -sd)
+	# Rubble at the foot of the mouth.
 	for sd in [-1.0, 1.0]:
-		_crag(Vector3(sd * 11.8, 0, F - 3.0), rng.randf_range(30.0, 38.0), 9.0, -sd)
-		_crag(Vector3(sd * 22.0, 0, F - 6.0), rng.randf_range(24.0, 32.0), 10.0, -sd)
-	_crag(Vector3(0, 6.2, F - 9.0), 34.0, 12.0, 0.0) # the summit itself, above the cave roof
-	var lintel := MeshInstance3D.new() # a fallen slab over the mouth
-	var lm := SphereMesh.new()
-	lm.radial_segments = 6
-	lm.rings = 3
-	lintel.mesh = lm
-	lintel.material_override = rock
-	lintel.position = Vector3(0, 6.2, F - 1.2)
-	lintel.scale = Vector3(7.0, 3.6, 2.6)
-	root.add_child(lintel)
+		var rb := Props.model_mesh("rocks.glb", "Rock_%d" % (1 if sd < 0 else 3))
+		if rb:
+			var r := MeshInstance3D.new()
+			r.mesh = rb
+			r.material_override = rock
+			r.position = Vector3(sd * 3.9, -0.2, F + 0.8)
+			r.rotation.y = rng.randf() * TAU
+			r.scale = Vector3.ONE * 0.55
+			root.add_child(r)
 	for k in 7: # icicles hanging from the lintel
 		var ic := MeshInstance3D.new()
 		var cm := CylinderMesh.new()
@@ -3388,9 +3668,63 @@ func _cave(F: float = INF) -> void:
 	_flare(Vector3(-3.2, 0, F + 1.0))
 	_flare(Vector3(3.2, 0, F + 1.0))
 	# The survey team froze the cache door shut: break the ice (hold E).
-	var ice_wall := Props.box(root, Vector3(0, 2.25, F - 1.0), Vector3(5.0, 4.5, 1.6), Mat.flat(Color(0.6, 0.82, 1.0), 0.05, 0.0), true)
+	# Glacial ice, not a flat slab: translucent and frosted, rippled by a
+	# noise normal map, lit from behind by a cold glow in the cave, with
+	# crystal shards pushing out round its rim so the edge is ragged.
+	var ice_mat := StandardMaterial3D.new()
+	ice_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ice_mat.albedo_color = Color(0.62, 0.85, 1.0, 0.62)
+	ice_mat.roughness = 0.12
+	ice_mat.metallic_specular = 1.0
+	ice_mat.rim_enabled = true
+	ice_mat.rim = 0.6
+	ice_mat.rim_tint = 0.8
+	ice_mat.emission_enabled = true
+	ice_mat.emission = Color(0.2, 0.45, 0.7)
+	ice_mat.emission_energy_multiplier = 0.5
+	var nt := NoiseTexture2D.new()
+	nt.width = 256
+	nt.height = 256
+	nt.as_normal_map = true
+	nt.bump_strength = 6.0
+	var fn := FastNoiseLite.new()
+	fn.frequency = 0.02
+	fn.fractal_octaves = 4
+	nt.noise = fn
+	ice_mat.normal_enabled = true
+	ice_mat.normal_texture = nt
+	ice_mat.normal_scale = 0.8
+	ice_mat.uv1_scale = Vector3(2, 2, 2)
+	var ice_wall := Props.box(root, Vector3(0, 2.25, F - 1.0), Vector3(5.0, 4.5, 1.6), ice_mat, true)
 	ice_wall.name = "IceSeal"
 	info["ice_seal"] = ice_wall
+	var shard_mat := ice_mat.duplicate() as StandardMaterial3D
+	shard_mat.albedo_color = Color(0.75, 0.92, 1.0, 0.8)
+	for k in 16: # crystals round the rim (children of the seal: they go when it breaks)
+		var t := float(k) / 16.0
+		var edge_p: Vector2
+		if t < 0.3:
+			edge_p = Vector2(-2.5, lerpf(-2.25, 2.25, t / 0.3))
+		elif t < 0.5:
+			edge_p = Vector2(lerpf(-2.5, 2.5, (t - 0.3) / 0.2), 2.25)
+		elif t < 0.8:
+			edge_p = Vector2(2.5, lerpf(2.25, -2.25, (t - 0.5) / 0.3))
+		else:
+			edge_p = Vector2(lerpf(2.5, -2.5, (t - 0.8) / 0.2), -2.25)
+		var cr := MeshInstance3D.new()
+		var pm := PrismMesh.new()
+		pm.size = Vector3(rng.randf_range(0.3, 0.7), rng.randf_range(0.8, 1.8), rng.randf_range(0.3, 0.7))
+		cr.mesh = pm
+		cr.material_override = shard_mat
+		ice_wall.add_child(cr)
+		cr.position = Vector3(edge_p.x * 0.92, edge_p.y * 0.92, rng.randf_range(0.2, 0.9))
+		cr.rotation = Vector3(rng.randf_range(-0.6, 0.6), rng.randf() * TAU, atan2(-edge_p.x, edge_p.y) + rng.randf_range(-0.5, 0.5))
+	var cave_glow := OmniLight3D.new() # light inside the cave, shining through the ice
+	cave_glow.light_color = Color(0.4, 0.75, 1.0)
+	cave_glow.light_energy = 2.0
+	cave_glow.omni_range = 7.0
+	cave_glow.position = Vector3(0, 2.2, -2.2)
+	ice_wall.add_child(cave_glow)
 	var seal_it := _interactable("IceSealUse", Vector3(0, 1.2, F + 0.6), "ice_seal", "Break the ice seal on the cache (hold E)", 3.0)
 	seal_it.radius = 3.0
 	# The chamber: 14 m wide, 12 m deep, 5.5 m high.
@@ -3632,6 +3966,10 @@ func _deep_cave(cz: float, rock: Material) -> Vector3:
 	info["end_zone"] = _root_xf() * AABB(Vector3(rcx - rw * 0.5 + 0.3, -1.0, r1 + 0.3), Vector3(rw - 0.6, 5.0, r0 - r1 - 0.6))
 	# Indoors (no snow, thin fog): the cache chamber and everything past it.
 	info["indoor_zones"] = [_root_xf() * AABB(Vector3(-13.0, -1.0, r1 - 1.0), Vector3(30.0, 11.0, cz + 5.0 - (r1 - 1.0)))]
+	# Off the route but in play: the out-of-bounds check lets you be in here.
+	if not info.has("play_zones"):
+		info["play_zones"] = []
+	info["play_zones"].append(_root_xf() * AABB(Vector3(-16.0, -4.0, r1 - 4.0), Vector3(36.0, 20.0, cz + 8.0 - (r1 - 4.0))))
 	# Keep all of it inside the play area (out-of-bounds checks).
 	var b: AABB = info["bounds"]
 	for corner in [Vector3(cxm - cw, -3.0, c1 - 20.0), Vector3(cxm + cw, 14.0, c1 - 20.0), Vector3(rcx - rw, -3.0, r1 - 10.0), Vector3(rcx + rw, 14.0, r1 - 10.0)]:

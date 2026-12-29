@@ -290,14 +290,7 @@ func _build_carrier() -> void:
 		_visual.add_child(body)
 		for z in [-2.4, 0.2, 2.4]:
 			for side in [-1.0, 1.0]:
-				var wmi := MeshInstance3D.new()
-				wmi.mesh = model["Wheel_0"]
-				wmi.position = Vector3(side * (WIDTH * 0.5 - 0.1), 0.56, z)
-				wmi.scale = Vector3(side, 1, 1)
-				_visual.add_child(wmi)
-				_wheels.append(wmi)
-				if z < -2.0:
-					_front_wheels.append(wmi)
+				_add_wheel(model["Wheel_0"], Vector3(side * (WIDTH * 0.5 - 0.1), 0.56, z), side, 1.0, z < -2.0)
 	else:
 		_vis(Vector3(0, 1.4, 0), Vector3(WIDTH, 2.0, LENGTH), dark)
 	_lamps(Vector3(0.85, 1.0, -3.8), 7.0)
@@ -333,17 +326,31 @@ func _build_car(id: String) -> void:
 		for side in [-1.0, 1.0]:
 			if not kit.has(wname):
 				continue
-			var wmi := MeshInstance3D.new()
-			wmi.mesh = kit[wname]
-			wmi.position = Vector3(side * float(veh["wheel_x"]), r, float(z))
-			wmi.scale = Vector3(side * ws, ws, ws)
-			_visual.add_child(wmi)
-			_wheels.append(wmi)
-			if float(z) < 0.0:
-				_front_wheels.append(wmi)
+			_add_wheel(kit[wname], Vector3(side * float(veh["wheel_x"]), r, float(z)), side, ws, float(z) < 0.0)
 	_lamps(Vector3(0.65, 0.75, -LENGTH * 0.5 - 0.1), 5.0)
 	var zr: float = float((veh["wheel_z"] as Array)[1])
 	_smoke_at([Vector3(-float(veh["wheel_x"]), 0.15, zr), Vector3(float(veh["wheel_x"]), 0.15, zr)])
+
+
+## A wheel: a steering pivot at its hub, a half-turn for the left side (so
+## the hub cap faces out without a mirroring negative scale, which turned
+## wheels inside out once they steered and spun) and the spinning tyre.
+func _add_wheel(mesh: Mesh, at: Vector3, side: float, ws: float, front: bool) -> void:
+	var pivot := Node3D.new()
+	pivot.position = at
+	_visual.add_child(pivot)
+	var flip := Node3D.new()
+	if side < 0.0:
+		flip.rotation.y = PI
+	pivot.add_child(flip)
+	var wmi := MeshInstance3D.new()
+	wmi.mesh = mesh
+	wmi.scale = Vector3.ONE * ws
+	wmi.set_meta("spin", side)
+	flip.add_child(wmi)
+	_wheels.append(wmi)
+	if front:
+		_front_wheels.append(pivot)
 
 
 func _lamps(at: Vector3, energy: float) -> void:
@@ -636,7 +643,8 @@ func _physics_process(delta: float) -> void:
 	_engine.pitch_scale = lerpf(_engine.pitch_scale, want_pitch, minf(delta * 6.0, 1.0))
 	_engine.volume_db = lerpf(_engine.volume_db, -10.0 + clampf(absf(thr), 0.0, 1.0) * 6.0, minf(delta * 4.0, 1.0))
 	for wmi in _wheels:
-		wmi.rotate_object_local(Vector3.RIGHT, -speed * delta / 0.45)
+		var w3 := wmi as Node3D
+		w3.rotation.x = wrapf(w3.rotation.x - float(w3.get_meta("spin", 1.0)) * speed * delta / 0.45, -PI, PI)
 
 
 ## Rook: at the wheel when nobody else drives; otherwise standing in the bay
@@ -669,7 +677,9 @@ func _tick_gunner(delta: float) -> void:
 	var rook_bay := ROOK_BAY
 	if vehicle != "carrier":
 		var eye: Vector3 = veh["eye"]
-		rook_seat = eye - Vector3(0, CROUCH_EYE_OFFSET, 0.05)
+		# Seated in the driver's seat (same height as the front passenger seat).
+		var front_seat: Vector3 = (veh["seats"] as Array)[0] if not (veh["seats"] as Array).is_empty() else eye - Vector3(0, 1.0, 0)
+		rook_seat = Vector3(eye.x, front_seat.y, eye.z)
 		var k := seat_peers.find(-1)
 		if gunner and k < 0:
 			_rook.visible = false # no room: he waits at the garage
@@ -683,12 +693,12 @@ func _tick_gunner(delta: float) -> void:
 		if _rook.position != rook_seat:
 			_rook.position = rook_seat
 			_rook.rotation = Vector3.ZERO
-			_rook.pose = Humanoid.Pose.CROUCH
+			_rook.pose = Humanoid.Pose.CROUCH if vehicle == "carrier" else Humanoid.Pose.SIT
 			_rook.animate(0.0, 0.0)
 		return
 	if _rook.position != rook_bay:
 		_rook.position = rook_bay
-		_rook.pose = Humanoid.Pose.NORMAL if vehicle == "carrier" else Humanoid.Pose.CROUCH
+		_rook.pose = Humanoid.Pose.NORMAL if vehicle == "carrier" else Humanoid.Pose.SIT
 	_aim_t -= delta
 	if _aim_t <= 0.0:
 		_aim_t = 0.2

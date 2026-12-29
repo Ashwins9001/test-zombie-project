@@ -138,13 +138,13 @@ def build_wrecks():
             parts.append(box("BedFloor", col, (0, 0.85, 1.4), (W - 0.2, 0.06, 2.0), metal))
         # Crumple: push a corner in.
         displace(body, 0.12, 0.6)
-        # Wheels: some gone, the car sagging onto its hubs.
+        # Wheels: all four, some of them flat (squashed tyre, the car sagging).
         for i, (x, z) in enumerate(((-1, -1), (1, -1), (-1, 1), (1, 1))):
             zz = z * (L / 2 - 0.85)
-            if (v + i) % 3 == 0:
-                parts.append(cylinder("Hub", col, (x * (W / 2 - 0.25), 0.22, zz), (x * (W / 2 + 0.02), 0.22, zz), 0.2, 0.2, metal, verts=10))
-            else:
-                parts.append(cylinder("Tire", col, (x * (W / 2 - 0.25), 0.34, zz), (x * (W / 2 + 0.05), 0.34, zz), 0.34, 0.34, tire, verts=14))
+            flat = (v + i) % 3 == 0
+            r = 0.27 if flat else 0.34
+            parts.append(cylinder("Tire", col, (x * (W / 2 - 0.25), r, zz), (x * (W / 2 + 0.05), r, zz), r, r, tire, verts=14))
+            parts.append(cylinder("Hub", col, (x * (W / 2 + 0.04), r, zz), (x * (W / 2 + 0.07), r, zz), r * 0.55, r * 0.55, metal, verts=10))
         parts.append(box("Bumper", col, (0, 0.45, -L / 2 - 0.04), (W, 0.18, 0.12), metal))
         ob = join(parts, "Wreck_%d" % v)
         ob.rotation_euler = (0, math.radians(rnd.uniform(-2, 2)), 0)

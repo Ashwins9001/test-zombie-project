@@ -640,6 +640,9 @@ func _rail_button(num: String, text: String, hint: String, callback: Callable, w
 	var b := UI.button("%s   %s" % [num, text], callback, w)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.custom_minimum_size = Vector2(w, 44)
+	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	b.clip_text = true
+	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	b.add_theme_font_size_override("font_size", 20)
 	var tf := UI.title_font(4)
 	if tf:
@@ -687,10 +690,10 @@ void fragment() {
 	rail.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
 	rail.offset_left = 56
 	rail.offset_right = 520
-	rail.offset_top = 46
-	rail.offset_bottom = -70
-	rail.add_theme_constant_override("separation", 7)
-	var head := UI.label(Campaign.TITLE, 40, BONE)
+	rail.offset_top = 32
+	rail.offset_bottom = -62
+	rail.add_theme_constant_override("separation", 5)
+	var head := UI.label(Campaign.TITLE, 36, BONE)
 	var tf := UI.title_font(12)
 	if tf:
 		head.add_theme_font_override("font", tf)
@@ -704,8 +707,16 @@ void fragment() {
 	rail.add_child(_spacer(6))
 
 	main_panel = VBoxContainer.new()
-	main_panel.add_theme_constant_override("separation", 7)
-	rail.add_child(main_panel)
+	main_panel.add_theme_constant_override("separation", 5)
+	# In a scroll box: opening the co-op options adds rows, and on a small
+	# window they scroll rather than run off the bottom.
+	var main_scroll := ScrollContainer.new()
+	main_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	main_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	main_scroll.custom_minimum_size = Vector2(440, 0)
+	rail.add_child(main_scroll)
+	main_scroll.add_child(main_panel)
+	main_panel.visibility_changed.connect(func(): main_scroll.visible = main_panel.visible)
 	var cs_row := HBoxContainer.new()
 	cs_row.add_theme_constant_override("separation", 10)
 	var cs_lab := UI.label("CALLSIGN", 14, Color(CYAN, 0.8))
@@ -775,7 +786,12 @@ void fragment() {
 	main_panel.add_child(row2)
 	_hint = UI.label("> select an order", 15, Color(MAGENTA.lerp(BONE, 0.35), 0.9))
 	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_hint.custom_minimum_size = Vector2(420, 40)
+	_hint.custom_minimum_size = Vector2(420, 44)
+	_hint.size = Vector2(420, 44)
+	_hint.max_lines_visible = 2
+	_hint.clip_text = true
+	_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_hint.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	main_panel.add_child(_hint)
 	var ver := UI.label(preload("res://data/version.gd").label(), 12, Color(BONE, 0.45))
 	ver.name = "VersionLabel"
@@ -820,7 +836,12 @@ void fragment() {
 		Net.leave()
 		_show_main("")))
 	lobby_panel.visible = false
+	message.custom_minimum_size = Vector2(440, 0)
+	message.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	message.max_lines_visible = 3
+	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	rail.add_child(message)
+	rail.clip_contents = true
 
 	# ---- the mission dossier (right)
 	var card := PanelContainer.new()
@@ -828,8 +849,8 @@ void fragment() {
 	card.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
 	card.offset_left = -600
 	card.offset_right = -56
-	card.offset_top = -250
-	card.offset_bottom = 250
+	card.offset_top = -275
+	card.offset_bottom = 275
 	var csb := StyleBoxFlat.new()
 	csb.bg_color = Color(0.015, 0.02, 0.045, 0.82)
 	csb.border_color = Color(CYAN, 0.35)
@@ -842,7 +863,9 @@ void fragment() {
 	csb.content_margin_top = 18
 	csb.content_margin_bottom = 18
 	card.add_theme_stylebox_override("panel", csb)
+	card.clip_contents = true
 	var dc := VBoxContainer.new()
+	dc.custom_minimum_size = Vector2(492, 0)
 	dc.add_theme_constant_override("separation", 6)
 	card.add_child(dc)
 	var top := HBoxContainer.new()
@@ -854,18 +877,26 @@ void fragment() {
 	dc.add_child(top)
 	var num_row := HBoxContainer.new()
 	num_row.add_theme_constant_override("separation", 18)
-	var num := UI.label("01", 110, Color(BONE, 0.14))
+	var num := UI.label("01", 96, Color(BONE, 0.14))
+	num.custom_minimum_size = Vector2(120, 0)
 	var nf := UI.title_font(2)
 	if nf:
 		num.add_theme_font_override("font", nf)
 	num_row.add_child(num)
 	var tcol := VBoxContainer.new()
 	tcol.alignment = BoxContainer.ALIGNMENT_CENTER
+	tcol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tcol.custom_minimum_size = Vector2(300, 0)
+	tcol.clip_contents = true
 	var sub_l := UI.label("", 16, Color(CYAN, 0.8))
 	var title_l := UI.label("", 36, BONE)
 	var tf2 := UI.title_font(6)
 	if tf2:
 		title_l.add_theme_font_override("font", tf2)
+	for tl in [sub_l, title_l]:
+		tl.clip_text = true
+		tl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		tl.custom_minimum_size = Vector2(300, 0)
 	tcol.add_child(sub_l)
 	tcol.add_child(title_l)
 	num_row.add_child(tcol)
@@ -874,27 +905,47 @@ void fragment() {
 	pick_row.add_theme_constant_override("separation", 6)
 	pick_row.add_child(UI.button("<", func(): _pick_chapter(-1), 46))
 	chapter_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	chapter_pick.clip_text = true
+	chapter_pick.fit_to_longest_item = false
+	chapter_pick.custom_minimum_size = Vector2(380, 44)
+	chapter_pick.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	pick_row.add_child(chapter_pick)
 	pick_row.add_child(UI.button(">", func(): _pick_chapter(1), 46))
 	dc.add_child(pick_row)
-	var brief := UI.label("", 17, Color(0.82, 0.84, 0.88))
+	# The briefing text scrolls in a fixed box: the card never grows off-screen.
+	var text_scroll := ScrollContainer.new()
+	text_scroll.custom_minimum_size = Vector2(492, 200)
+	text_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	text_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	dc.add_child(text_scroll)
+	var tbox := VBoxContainer.new()
+	tbox.add_theme_constant_override("separation", 6)
+	tbox.custom_minimum_size = Vector2(476, 0)
+	tbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text_scroll.add_child(tbox)
+	var brief := UI.label("", 16, Color(0.82, 0.84, 0.88))
 	brief.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	brief.custom_minimum_size = Vector2(480, 96)
-	dc.add_child(brief)
+	brief.custom_minimum_size = Vector2(470, 0)
+	tbox.add_child(brief)
 	var line2 := ColorRect.new()
 	line2.color = Color(CYAN, 0.25)
 	line2.custom_minimum_size = Vector2(0, 1)
-	dc.add_child(line2)
-	var obj := UI.label("", 17, Color(1.0, 0.85, 0.45))
+	tbox.add_child(line2)
+	var obj := UI.label("", 16, Color(1.0, 0.85, 0.45))
 	obj.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	dc.add_child(obj)
+	obj.custom_minimum_size = Vector2(470, 0)
+	tbox.add_child(obj)
 	var tags := UI.label("", 14, Color(CYAN, 0.85))
 	tags.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	dc.add_child(tags)
+	tags.custom_minimum_size = Vector2(470, 0)
+	tbox.add_child(tags)
 	var threat := UI.label("", 14, Color(1.0, 0.4, 0.45))
 	threat.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	dc.add_child(threat)
+	threat.custom_minimum_size = Vector2(470, 0)
+	tbox.add_child(threat)
 	_dossier = {"num": num, "sub": sub_l, "title": title_l, "brief": brief, "obj": obj, "tags": tags, "threat": threat}
+	if Game.cmd.has("menutest"): # dev: the card and rail must keep their size for every chapter
+		_menu_test.call_deferred(card, rail)
 	chapter_pick.item_selected.connect(func(_i: int):
 		Sfx.play_ui("helmet_click", -10.0, 0.1)
 		_update_dossier())
@@ -994,6 +1045,21 @@ func _pick_chapter(dir: int) -> void:
 	var n := chapter_pick.item_count
 	chapter_pick.select((chapter_pick.selected + dir + n) % n)
 	_update_dossier()
+
+
+func _menu_test(card: Control, rail: Control) -> void:
+	for i in Campaign.CHAPTERS.size():
+		chapter_pick.select(i)
+		_update_dossier()
+		for k in 3:
+			await get_tree().process_frame
+		print("[menutest] ch%d card %s rail %s" % [i, card.size, rail.size])
+	for t in ["short", Game.DIFFICULTY_DESC[3] + " " + Game.DIFFICULTY_DESC[2]]:
+		_hint.text = "> " + t
+		await get_tree().process_frame
+		await get_tree().process_frame
+		print("[menutest] hint %s rail min %.0f fits in %.0f (at 720p)" % [_hint.size, rail.get_combined_minimum_size().y, 720.0 - rail.offset_top + rail.offset_bottom])
+	get_tree().quit()
 
 
 func _update_dossier() -> void:

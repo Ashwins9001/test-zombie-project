@@ -50,6 +50,7 @@ var truck_bar: ProgressBar
 var drive_panel: PanelContainer
 var dash: Control
 var dash_keys: Label
+var _was_cine := false
 var garage: Control
 var _garage_pick := ""
 var _garage_cb: Callable
@@ -117,6 +118,44 @@ void fragment() {
 		ladder += seg(p, vec2(-0.3, 0.0), vec2(-0.1, 0.0), 0.0016) + seg(p, vec2(0.1, 0.0), vec2(0.3, 0.0), 0.0016);
 		vec4 c = vec4(0.0, 0.0, 0.0, clamp(shade + ladder * 0.85, 0.0, 1.0));
 		c = mix(c, vec4(1.0, 0.15, 0.08, 1.0), clamp(chev, 0.0, 1.0));
+		COLOR = c;
+	} else if (kind == 2 || kind == 3) {
+		// Red dot (2) / holographic (3): a 1x reflex sight. The world stays
+		// bright; the sight's housing frames a clear window with a faint blue
+		// coating, and the reticle floats dead centre.
+		float r = length(p);
+		float frame;
+		float win;
+		if (kind == 2) {
+			// a round tube: its rim, and the dark body round it
+			win = 1.0 - smoothstep(0.30, 0.31, r);
+			frame = smoothstep(0.30, 0.31, r) * (1.0 - smoothstep(0.36, 0.38, r)) * 0.95;
+			frame += smoothstep(0.38, 0.6, r) * 0.35;
+		} else {
+			// a wide rectangular window under a hood
+			vec2 q = abs(p) - vec2(0.34, 0.22);
+			float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.03;
+			win = 1.0 - smoothstep(0.0, 0.006, d);
+			frame = smoothstep(0.0, 0.006, d) * (1.0 - smoothstep(0.05, 0.07, d)) * 0.95;
+			frame += smoothstep(0.07, 0.35, d) * 0.3;
+		}
+		vec3 red = vec3(1.0, 0.12, 0.06);
+		float dot_c = 1.0 - smoothstep(0.0025, 0.0045, r);
+		float halo = (1.0 - smoothstep(0.0, 0.016, r)) * 0.35;
+		float ret = dot_c;
+		if (kind == 3) {
+			float ring = 1.0 - smoothstep(0.0012, 0.0026, abs(r - 0.055));
+			float ticks = 0.0;
+			ticks += seg(p, vec2(0.0, 0.062), vec2(0.0, 0.078), 0.0024);
+			ticks += seg(p, vec2(0.0, -0.062), vec2(0.0, -0.078), 0.0024);
+			ticks += seg(p, vec2(0.062, 0.0), vec2(0.078, 0.0), 0.0024);
+			ticks += seg(p, vec2(-0.062, 0.0), vec2(-0.078, 0.0), 0.0024);
+			ret = clamp(dot_c + ring + ticks, 0.0, 1.0);
+			halo += (1.0 - smoothstep(0.0, 0.012, abs(r - 0.055))) * 0.18;
+		}
+		vec4 c = vec4(0.03, 0.035, 0.04, clamp(frame, 0.0, 1.0));
+		c = mix(c, vec4(0.55, 0.75, 1.0, 0.07), win * (1.0 - ret)); // lens coating
+		c = mix(c, vec4(red, 1.0), clamp(ret + halo * win, 0.0, 1.0));
 		COLOR = c;
 	} else {
 	float r = length(p);
@@ -359,8 +398,8 @@ void fragment() {
 	dash_keys = UI.label("W gas   S brake / reverse   A / D steer   SPACE handbrake   T view   E hand back", 14, Color(0.8, 0.85, 0.9, 0.8))
 	root.add_child(dash_keys)
 	dash_keys.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	dash_keys.offset_left = -360
-	dash_keys.offset_right = 360
+	dash_keys.offset_left = -620
+	dash_keys.offset_right = 620
 	dash_keys.offset_top = -262
 	dash_keys.offset_bottom = -240
 	dash_keys.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -521,7 +560,22 @@ func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("menu"):
 		toggle_menu()
 
-	hud_root.visible = not (level and level.cinematic)
+	var cine: bool = level != null and bool(level.cinematic)
+	hud_root.visible = not cine
+	if cine != _was_cine:
+		_was_cine = cine
+		# World-space tags (name tags over players and the like) go too.
+		for n in get_tree().get_nodes_in_group("hide_in_cinematic"):
+			if n is CanvasLayer:
+				(n as CanvasLayer).visible = not cine
+			elif n is GeometryInstance3D:
+				(n as GeometryInstance3D).transparency = 1.0 if cine else 0.0
+			elif n is CanvasItem:
+				(n as CanvasItem).modulate.a = 0.0 if cine else 1.0
+		if cine:
+			dash_keys.visible = false
+			center_label.modulate.a = 0.0
+			_center_t = 0.0
 	var p = level.local_player if level else null
 	if p == null or not is_instance_valid(p):
 		scope.visible = false
@@ -601,7 +655,7 @@ func _update_local(p, delta: float) -> void:
 	stamina_bar.tooltip_text = ""
 	if _exhaust_label == null:
 		_exhaust_label = UI.label("EXHAUSTED", 13, Color(1.0, 0.45, 0.35))
-		root.add_child(_exhaust_label)
+		hud_root.add_child(_exhaust_label) # inside hud_root: gone in cutscenes
 		_exhaust_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 		_exhaust_label.offset_left = -60
 		_exhaust_label.offset_right = 60
@@ -614,14 +668,14 @@ func _update_local(p, delta: float) -> void:
 	var ci: Dictionary = p.ability_info()
 	if _ability_label == null:
 		_ability_bar = UI.bar(ci["color"], 14.0)
-		root.add_child(_ability_bar)
+		hud_root.add_child(_ability_bar)
 		_ability_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 		_ability_bar.offset_left = -130
 		_ability_bar.offset_right = 130
 		_ability_bar.offset_top = -100
 		_ability_bar.offset_bottom = -86
 		_ability_label = UI.label("", 16, Color.WHITE)
-		root.add_child(_ability_label)
+		hud_root.add_child(_ability_label)
 		_ability_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 		_ability_label.offset_left = -200
 		_ability_label.offset_right = 200
@@ -662,7 +716,16 @@ func _update_local(p, delta: float) -> void:
 	items_label.text = "     ".join(parts)
 
 	var ads: float = p.view_model.ads_amount() if p.view_model else 0.0
-	crosshair.visible = not p.dead and not menu.visible and ads < 0.5 and not p.piloting # pilots get the helmet display's reticle
+	# A fitted red dot / holo: aimed in, its reticle replaces the crosshair.
+	var opt: String = String(p.view_model.optic_kind) if p.view_model else ""
+	# (Red dot / holo now show the full sight picture through the scope
+	# overlay like the ACOG; the crosshair's reticle drawing stays unused.)
+	var dot_on: bool = opt != "" and false
+	crosshair.reticle = opt if dot_on else ""
+	crosshair.reticle_a = clampf((ads - 0.75) / 0.2, 0.0, 1.0)
+	if p.view_model:
+		p.view_model.show_optic_reticle(not dot_on)
+	crosshair.visible = not p.dead and not menu.visible and (ads < 0.5 or dot_on) and not p.piloting # pilots get the helmet display's reticle
 	crosshair.spread = clampf(p.move_speed / 6.0, 0.0, 1.0) * (1.0 - ads)
 	prompt_label.text = p.interact_prompt if not p.dead else ""
 	var frac: float = p.interact_fraction()
@@ -717,9 +780,69 @@ func set_driving(on: bool) -> void:
 	_driving = on
 	drive_panel.visible = false
 	dash.visible = on
-	dash_keys.visible = on
 	if on:
-		get_tree().create_timer(12.0).timeout.connect(func(): dash_keys.visible = false)
+		key_hint("W gas   S brake / reverse   A / D steer   SPACE handbrake   T view   E hand back", 12.0)
+	else:
+		key_hint("", 0.0)
+
+
+var _enemy_card: PanelContainer
+var _enemy_tw: Tween
+## "NEW INFECTED" card on the right: how to fight one you just met.
+func enemy_tip(title: String, text: String) -> void:
+	if _enemy_card == null:
+		_enemy_card = PanelContainer.new()
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.06, 0.02, 0.02, 0.85)
+		sb.border_color = Color(1.0, 0.35, 0.25, 0.9)
+		sb.border_width_left = 3
+		sb.content_margin_left = 14
+		sb.content_margin_right = 14
+		sb.content_margin_top = 8
+		sb.content_margin_bottom = 8
+		_enemy_card.add_theme_stylebox_override("panel", sb)
+		_enemy_card.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+		_enemy_card.offset_left = -430
+		_enemy_card.offset_right = -24
+		_enemy_card.offset_top = -170
+		_enemy_card.offset_bottom = -80
+		hud_root.add_child(_enemy_card)
+		var box := VBoxContainer.new()
+		box.name = "Box"
+		_enemy_card.add_child(box)
+		var h := UI.label("", 15, Color(1.0, 0.45, 0.35))
+		h.name = "Head"
+		box.add_child(h)
+		var b := UI.label("", 16, Color(0.95, 0.92, 0.9))
+		b.name = "Body"
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.custom_minimum_size = Vector2(380, 0)
+		box.add_child(b)
+	(_enemy_card.get_node("Box/Head") as Label).text = "NEW INFECTED  -  " + title
+	(_enemy_card.get_node("Box/Body") as Label).text = text
+	Sfx.play_ui("beacon", -10.0)
+	if _enemy_tw:
+		_enemy_tw.kill()
+	_enemy_card.modulate.a = 0.0
+	_enemy_card.visible = true
+	_enemy_tw = create_tween()
+	_enemy_tw.tween_property(_enemy_card, "modulate:a", 1.0, 0.3)
+	_enemy_tw.tween_interval(7.0)
+	_enemy_tw.tween_property(_enemy_card, "modulate:a", 0.0, 0.6)
+
+
+var _hint_id := 0
+## A strip of control hints near the bottom of the screen for `seconds`
+## (empty text hides it). Hidden in cutscenes with the rest of the HUD.
+func key_hint(text: String, seconds: float) -> void:
+	_hint_id += 1
+	var my := _hint_id
+	dash_keys.text = text
+	dash_keys.visible = text != ""
+	if text != "" and seconds > 0.0:
+		get_tree().create_timer(seconds).timeout.connect(func():
+			if my == _hint_id:
+				dash_keys.visible = false)
 
 
 func _update_truck() -> void:

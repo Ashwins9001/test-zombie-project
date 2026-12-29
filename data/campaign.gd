@@ -125,8 +125,9 @@ const CHAPTERS := [
 			{"len": 230.0},
 		],
 		"slope": 0.11,
-		# A whiteout on the mountain: driving snow, white haze, howling wind.
-		"weather": "snow",
+		# A whiteout on the mountain: driving snow, white haze, howling wind
+		# with gusts, spindrift streaming over the ground (level._tick_blizzard).
+		"weather": "blizzard",
 		"ambient_color": Color(0.5, 0.56, 0.68),
 		"ambient_mult": 1.3,
 		"exposure_mult": 1.15,
@@ -375,7 +376,7 @@ const CHAPTERS := [
 			{"type": "swarm", "at": 85.0, "count": 18, "drops": 6, "speaker": "ROOK", "text": "Suits! Dozens of them! Their visors are cracked and they're still breathing!"},
 			{"type": "line", "at": 120.0, "speaker": "GRAFFITI", "text": "\"WE DUG TOO DEEP. IT WAS WAITING UNDER THE ICE.\""},
 			{"type": "recorder", "at": 140.0, "speaker": "MAREN LOG", "text": "Tharsis dig, day two hundred. The thing under the ice is one organism, kilometres across. Every sample we ship out is a seed. God forgive us, we've been planting it."},
-			{"type": "boss", "at": 165.0, "boss": "behemoth", "blockade": 215.0, "drop": "breaker",
+			{"type": "boss", "at": 165.0, "boss": "behemoth", "blockade": 215.0, "drop": "breaker", "eruption": true,
 				"after": "Reach the uplink mast and light the beacon"},
 			{"type": "swarm", "at": 225.0, "count": 22, "drops": 6},
 			{"type": "line", "at": 245.0, "speaker": "COMMAND", "text": "Uplink mast dead ahead. Light it and we can finally tell everyone."},

@@ -167,11 +167,12 @@ Every key below can be **rebound** in **08 CONTROLS** on the menu (click an acti
 | **Tactical sprint** | Double-tap Shift while moving forward (a faster burst, ~2.6 s) |
 | **Mantle** (climb onto a ledge 0.5-2 m high) | Jump into it, or hold Space against it in the air |
 | Crouch, or **slide** while running | C or Ctrl (pressing it just before landing also works) |
+| **Prone** | Hold C / Ctrl for half a second while not sprinting. Release to stand; jumping also gets you up. Slow, but your recoil is lighter. |
 | Slide-cancel (keep your speed) | Jump during a slide (speed boost), or crouch / sprint |
 | **Dolphin dive** | Sprint, press **Space** to jump, then press **C / Ctrl** while you're still in the air. You launch forward flat out and land in a long belly slide. (Also works off a slide-jump.) |
-| **Class ability** | F (Rocket Boots / Cloak / Repulse, see [Classes](#classes)) |
+| **Class ability** | F (Rocket Boots / Cloak / Repulse, see [Classes](#classes)). With Rocket Boots and a melee weapon in hand it becomes a **Rocket Charge**: you smash through everything in your path and finish with a ground slam. |
 | Shoot / aim down sights | Left click / Right click |
-| **Melee** (knife slash) | G (heavy melee weapons swing on left click) |
+| **Melee** (knife slash) | G (heavy melee weapons swing on left click). Within about 4 m you **lunge** at the infected in front of you, and a hard hit sends them tumbling. |
 | Reload | R (guns also reload themselves when empty) |
 | **Infrared sight** (thermal vision; stays on until you turn it off) | Y |
 | **Build a barricade** | B (uses a barricade kit) |
@@ -309,7 +310,7 @@ Hordes build their bodies one or two per tick and slow down further when frames 
 
 ## Versions and tests
 
-- **`version.json`** holds the version (`2.2.0`), a **build number** that goes up on every stamped build, the git commit, the build date, the channel (dev or release) and the save format. The menu shows it in the bottom-right corner, the log prints it at start-up, and `project.godot` carries the same version.
+- **`version.json`** holds the version (`3.0.0`), a **build number** that goes up on every stamped build, the git commit, the build date, the channel (dev or release) and the save format. The menu shows it in the bottom-right corner, the log prints it at start-up, and `project.godot` carries the same version.
 - **`python tools/stamp_build.py --out build/DarkMatter-v2.2`** bumps the build number, records the commit (with a `+` if built from uncommitted changes) and writes `BUILD_INFO.txt` next to the exported game. `--version 2.3.0` starts a new version.
 - **Unit tests:** `godot --headless --path . -s res://tests/run_tests.gd -- --nosteam` (or `tools/run_tests.sh`). They run in about 3 seconds, and the exit code is the number of failures. They check that:
   - every script compiles;
@@ -337,8 +338,8 @@ A **prologue** (narrated title cards over black) tells the story so far before C
 | 2 | **The Ascent** | A glacier: snowfall, crags, pines, prayer flags, frozen lakes and ridges below | Uphill the whole way. Cross a bottomless **crevasse on Everest-style ladders** lashed end to end, survive an **avalanche** that buries the trail behind you, then **draw your ice axes and climb the 16 m summit ice face** while the infected claw up the wall after you. Break the **ice seal** on the Saint Veyra cache: prototype weapons and **combat serums**. |
 | 3 | Mercy General | Hospital district, storm | Climb to Vesper's gunship. One player **flies** while the others man the doors: clear three rescue roofs, land on Mercy General and work down to the shelter. |
 | 4 | **The Run** | A huge sunlit desert of dunes, mesas and black glass | Mad Max: jump into **Rook's war rig** and race across the desert as hordes of **Runners, Leapers and Ravagers** chase it down. **Drive it yourself** (E at the cab door: W faster, S brake, A/D steer) or let Rook drive and fight from the back. **The Behemoth** charges in. Reach the lifter. |
-| 5 | Kestrel Station | Orbit: a ringed gas giant, Tethys below | Float through the station. **EVA:** harness up, float out on a tether, weld three breaches. Ends with a warp jump. |
-| 6 | Red Silence (finale) | Mars | **Intro:** the Long Night drops out of warp, falls through the Martian sky and sets down; you lower the cargo ramp yourself. Cross the outpost (find Dr Maren's last log), reach the uplink mast and **arm the planet cracker**. **Ending:** the warhead goes down the dig shaft and Mars breaks apart, with Maren's final recording: stop the flood at its source. |
+| 5 | Kestrel Station | Orbit: a ringed gas giant, Tethys below | Float through the station. **EVA:** the shutter won't open, so the orange harness rack is marked. Strap in (third person), climb out of the hatch and kick off the infected that drops on you. Then weld three breaches, the last one up a ladder on the dorsal deck. Your tether hauls you back if you stray. Ends with a warp jump. |
+| 6 | Red Silence (finale) | Mars | **Intro:** the Long Night drops out of warp, falls through the Martian sky and sets down; you lower the cargo ramp yourself. Cross the outpost (find Dr Maren's last log). **Kill the Behemoth and Olympus Mons erupts**: burning rock rains down and a lava flow chases you, so outrun it to the uplink mast and **arm the planet cracker**. **Ending:** the warhead goes down the dig shaft and Mars breaks apart, with Maren's final recording: stop the flood at its source. |
 
 **Final stand:** lighting a chapter's beacon draws in every infected nearby. One last horde comes through the way you came in, nothing new spawns after it, and the chapter only ends when **every last one is dead** (the objective counts them down and the waymarker points at the nearest).
 
@@ -366,7 +367,7 @@ Chapters open with a camera fly-through cutscene (Space skips it in solo). Every
 
 **Enemies (the Bloomed):** Husks (the horde), **Sporers** (lob spore sacs), **Needlers** (bone-needle volleys), **Stalkers** (lunge and retreat), **Wisps** (floating orb-shooters), **Screamers** (hide dormant, then shriek for the horde), **Phasers** (blink short distances), **Berserkers** (tough and relentless, a flurry of fast hits). In daylight chapters, **swarm runners** are husks 40% faster. Bosses: the Shrieker, the Matriarch and the Behemoth.
 
-**Heavy starter weapons:** **Revenant Chainsword** (click repeatedly for a four-swing combo: cleave, backhand, overhead chop and a heavy finisher, each with a blade trail and a short hit-stop; hold right click to rev. The engine idles while you hold it and bogs down as the chain bites. Anything caught on the teeth is held in place, blood sprays onto the blade and your visor, and kills dismember: the head comes off and tumbles while the neck pumps), **Hellfire Projector** (flamethrower), **Helion Charge Laser** (hold to charge), **Grimhammer Rocket Launcher**.
+**Heavy starter weapons:** **Revenant Chainsaw Gun** (left click fires bursting bolts from twin barrels along the spine; hold right click to rev the chain, which carves in a four-swing combo on its own: cleave, backhand, overhead chop and a heavy finisher, each with a blade trail and a short hit-stop. The engine idles while you hold it and bogs down as the chain bites. Anything caught on the teeth is held in place, blood sprays onto the blade and your visor, and kills dismember: the head comes off and tumbles while the neck pumps), **Hellfire Projector** (flamethrower), **Helion Charge Laser** (hold to charge), **Grimhammer Rocket Launcher**. **Melee weapons** (found and in the starter pool): Butcher Cleaver, Breach Sledge, Ash Machete, Solace Arc Blade, and two new ones. The **Thunder Maul** calls down a lightning shockwave on each heavy third or fourth blow. The **Ember Glaive** has a long reach and sets the infected burning.
 **Weapons:** VK-9 Sidearm, Hammer Magnum, **Twin Hammers** (akimbo magnums) and **Twin Wasps** (akimbo PDWs; the two guns fire in turn and kick independently, hip fire only), Wasp PDW, Breacher Shotgun, AR-77 Pulse Carbine (4x ACOG-style prism scope with an illuminated chevron and bullet-drop ladder), Riot Cannon and the Longwatch Rail Rifle (scoped). Every gun is a Blender model with gloved hands, its own inspect routine (V) and a hand-animated reload with matching foley.
 
 **Cars** (Blender sedans, hatchbacks and pickups) are solid: jump on the bonnet, then the roof. Shoot one and it starts smoking and burning below a third of its health, then blows a few seconds later (or at once if you keep shooting). The blast kills infected within 8 m and hurts players within 5 m. The body jumps and lands charred with the hood thrown open, and nearby cars chain-react. Grenades, rockets and gunship missiles set them off too.

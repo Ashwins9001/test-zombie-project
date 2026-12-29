@@ -111,6 +111,7 @@ var _cockpit_view := false
 var _model: Node3D = null
 var _missile_nodes: Array = []
 var _missile_cd := 0.0
+var _rearm_t := 0.0
 var _rail := 0
 var seated := 0 # rescued survivors sitting in the cabin
 
@@ -128,6 +129,7 @@ func setup(lvl, pad_pos: Vector3, yaw: float, pad_b_pos: Vector3) -> void:
 
 
 func _ready() -> void:
+	add_to_group("no_climb") # the infected can't scale the gunship (zombie.gd wall climb)
 	collision_layer = LAYER_WORLD
 	collision_mask = LAYER_WORLD # for test_move against buildings and the ground
 	sync_to_physics = true
@@ -575,8 +577,12 @@ func _simulate(delta: float) -> void:
 	var lv := yaw_basis.inverse() * _vel
 	var la := yaw_basis.inverse() * (desired - _vel) # what the stick is asking for
 	var turn := wrapf(view_yaw - _yaw, -PI, PI)
+	# Looking down at a target dips the nose onto it, so the nose gun and
+	# the reticle line up (a gunship hovers nose-down to strafe the ground).
+	var aim_v: Vector3 = _input.get("aim", Vector3.FORWARD)
+	var aim_dip := clampf(asin(clampf(aim_v.y, -1.0, 1.0)), -0.9, 0.0) * 0.55
 	var want_tilt := Vector2(
-		clampf(lv.z * 0.022 + la.z * 0.035, -0.5, 0.42),
+		clampf(lv.z * 0.022 + la.z * 0.035 + aim_dip, -0.62, 0.42),
 		clampf(-lv.x * 0.05 - la.x * 0.05 - turn * 0.3, -0.5, 0.5))
 	if grounded:
 		want_tilt = Vector2.ZERO
@@ -594,6 +600,12 @@ func _simulate(delta: float) -> void:
 			_gun_cd = GUN_RATE
 			_gun_shot(aim)
 	_missile_cd -= delta
+	# Down on a roof or the pad: the ground crew's rockets go back on the rails.
+	if grounded and state != State.PARKED and missiles < MISSILES:
+		_rearm_t -= delta
+		if _rearm_t <= 0.0:
+			_rearm_t = 0.6
+			missiles += 1
 	# Getting close to pad B / landing on it (only once the rescues are done).
 	var flat := Vector2(pos.x - pad_b.x, pos.z - pad_b.z).length()
 	if state == State.FLYING and level.rescues_done():

@@ -3,6 +3,50 @@
 Versions follow MAJOR.MINOR.PATCH. Each exported build also gets a build
 number (see `version.json` and `tools/stamp_build.py`).
 
+## 3.0.0
+
+- Red Silence (Mars):
+  - You start inside the crashed Long Night. The cargo ramp drops out of its tail, and outside are the hull, its trench, scattered panels and smoke.
+  - Kill the Behemoth and Olympus Mons erupts. A crane-shot cutscene shows the summit blow: fire fountain, ash column, glowing bombs and a shockwave. Then burning rock rains down (red rings mark where it will land) and a lava flow chases you to the uplink mast.
+  - New ending in two acts. On the ground, the warhead falls into the dig shaft, a pillar of light bursts out, fissures and lava geysers race across the outpost, and the Long Night escapes. From orbit, Mars swells, cracks, splits into shards round a molten heart, and a shockwave and debris tear past the camera.
+- Kestrel Station EVA:
+  - A wall-safe third-person camera pans out as you strap on the harness and seal the helmet.
+  - The hatch's hand-wheel spins and the lid blows open in venting air. You climb out, and an infected scrambles over the hull edge and pounces: press SPACE to kick it into the void.
+  - The last breach is up a ladder on a raised dorsal deck. Coming back, you climb down the hatch and it seals over you, and a horde comes through the shutter.
+  - Your tether hauls you back if you stray off the hull. A waypoint and a key hint point to the harness rack.
+- Weapons:
+  - The Revenant is now a chainsaw gun. Left click fires bursting bolts; hold right click to rev the chain and carve in combos.
+  - New Thunder Maul: its heavy blows call down a lightning shockwave.
+  - New Ember Glaive: a long-reach polearm that sets the infected alight.
+  - Rocket Charge: a Jetstriker who fires the Rocket Boots holding any melee weapon rockets forward weapon-first, smashing through everything in the way and ending in a ground slam.
+  - Melee: Halo-style lunge, slash trails, impact bursts, a third-person swing, and ragdoll tumbles on hard hits.
+  - Red dot and holographic sights work like the ACOG. Aimed in, you look through the sight: the housing frames a clear window, and a glowing red dot (holo: dot, ring and ticks) sits dead centre.
+  - The Longwatch fires explosive rounds with a louder bang, shoots where the scope points, and keeps far zombies fully drawn. More recoil on revolvers, shotguns, the AK-47 and the DMR.
+- The Ascent:
+  - A real blizzard: driving snow, spindrift over the ground, gusts that white out the view and make the wind howl, and frost at the screen edges.
+  - The crevasse is now a jagged crack. Leaning ice slabs narrow into darkness, snow cornices overhang the lip, and cold mist and a low moan rise from below. No camp clutter blocks the ladder bridge.
+  - The cave's ice seal is translucent glacial ice, lit from inside and ringed with crystals.
+  - The ice climb has axe lurches, brittle ice that gives way, spindrift and no gun in view. There are new cliffs at the cave entrance.
+- Mercy General:
+  - The gunship re-arms its rockets while landed.
+  - The infected can't climb it, no new ones spawn while it's down, and the stragglers clear when you reach the pad.
+- The Run:
+  - Every wreck has four wheels.
+  - Rook sits properly in the cars.
+  - No gun floats in view while you drive.
+  - The rides have proper wheels and hollow cabins.
+- Movement: dolphin dive, prone (hold crouch while not sprinting), and zombies climb walls.
+- Cloak hides your body and gun in first person (active camo). Rocket Boots have their own third-person pose.
+- A tip card explains each new kind of infected the first time you meet it.
+- Helicopter: a piloting key hint, and the nose dips when you aim down.
+- Fixes:
+  - A stray pistol no longer shows next to other guns.
+  - The minimap hides behind full menus.
+  - Main menu: buttons, the hover hint and the mission dossier have fixed sizes. Long text is trimmed or scrolls instead of stretching the panels off-screen.
+  - Out-of-bounds follows the route.
+  - HUD cards hide during cutscenes.
+  - Loading no longer flashes the level.
+
 ## 2.3.0
 
 - Guns:

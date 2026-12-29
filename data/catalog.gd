@@ -21,7 +21,7 @@ const WEAPONS := {
 	"revolver": {
 		"name": "Hammer Magnum", "slot": 1, "kind": "gun", "model": "revolver", "sound": "shot_magnum",
 		"damage": 85.0, "rate": 0.32, "auto": false, "mag": 6, "reserve": -1, "reload": 2.0,
-		"spread": 0.004, "move_spread": 0.03, "pellets": 1, "range": 100.0, "recoil": 0.04, "pierce": 3,
+		"spread": 0.004, "move_spread": 0.03, "pellets": 1, "range": 100.0, "recoil": 0.06, "pierce": 3,
 		"ads_fov": 58.0,
 	},
 	"akimbo_revolver": {
@@ -47,7 +47,7 @@ const WEAPONS := {
 	"shotgun": {
 		"name": "Breacher Shotgun", "slot": 0, "kind": "gun", "model": "shotgun", "sound": "shot_shotgun",
 		"damage": 22.0, "rate": 0.85, "auto": false, "mag": 8, "reserve": 72, "reload": 2.6,
-		"spread": 0.075, "move_spread": 0.09, "pellets": 9, "range": 35.0, "recoil": 0.05, "pierce": 1,
+		"spread": 0.075, "move_spread": 0.09, "pellets": 9, "range": 35.0, "recoil": 0.08, "pierce": 1,
 		"ads_fov": 66.0,
 	},
 	"rifle": {
@@ -59,19 +59,20 @@ const WEAPONS := {
 	"ak47": {
 		"name": "AK-47", "slot": 0, "kind": "gun", "model": "ak47", "sound": "shot_ak",
 		"damage": 44.0, "rate": 0.105, "auto": true, "mag": 30, "reserve": 300, "reload": 2.5,
-		"spread": 0.013, "move_spread": 0.042, "pellets": 1, "range": 110.0, "recoil": 0.017, "pierce": 2,
+		"spread": 0.013, "move_spread": 0.042, "pellets": 1, "range": 110.0, "recoil": 0.026, "pierce": 2,
 		"ads_fov": 54.0, "desc": "Heavy 7.62 rounds on full auto. Hits harder than the carbine and kicks like it.",
 	},
 	"auto_shotgun": {
 		"name": "Riot Cannon", "slot": 0, "kind": "gun", "model": "auto_shotgun", "sound": "shot_shotgun",
 		"damage": 20.0, "rate": 0.28, "auto": true, "mag": 10, "reserve": 90, "reload": 3.0,
-		"spread": 0.085, "move_spread": 0.1, "pellets": 10, "range": 35.0, "recoil": 0.04, "pierce": 1,
+		"spread": 0.085, "move_spread": 0.1, "pellets": 10, "range": 35.0, "recoil": 0.055, "pierce": 1,
 		"ads_fov": 66.0,
 	},
 	"sniper": {
 		"name": "Longwatch Rail Rifle", "slot": 0, "kind": "gun", "model": "sniper", "sound": "shot_sniper",
 		"damage": 260.0, "rate": 1.35, "auto": false, "mag": 8, "bolt_action": true, "reserve": 96, "reload": 3.4,
-		"spread": 0.002, "move_spread": 0.05, "pellets": 1, "range": 260.0, "recoil": 0.06, "pierce": 6,
+		"spread": 0.0005, "move_spread": 0.05, "pellets": 1, "range": 420.0, "recoil": 0.09, "pierce": 6,
+		"blast_radius": 3.5, "blast_damage": 160.0, # explosive rounds: burst on impact
 		"ads_fov": 18.0, "scope": true, "hip_penalty": 3.5,
 		"ads_time": 0.34, "weight": 0.86, "kick": 2.8, # a heavy rifle: slow to shoulder, slows you down, hits like a truck
 		"desc": "Anti-materiel rail rifle. Slow, heavy, and nothing walks away from it.",
@@ -79,13 +80,13 @@ const WEAPONS := {
 	"dmr": {
 		"name": "Vanta Marksman", "slot": 0, "kind": "gun", "model": "dmr", "sound": "shot_magnum",
 		"damage": 72.0, "rate": 0.22, "auto": false, "mag": 20, "reserve": 160, "reload": 2.5,
-		"spread": 0.003, "move_spread": 0.03, "pellets": 1, "range": 160.0, "recoil": 0.03, "pierce": 3,
+		"spread": 0.003, "move_spread": 0.03, "pellets": 1, "range": 160.0, "recoil": 0.045, "pierce": 3,
 		"ads_fov": 40.0, "desc": "Semi-automatic marksman rifle. Fast, accurate, hits like a magnum.",
 	},
 	"lmg": {
 		"name": "Bulwark LMG", "slot": 0, "kind": "gun", "model": "lmg", "sound": "shot_rifle",
 		"damage": 30.0, "rate": 0.075, "auto": true, "mag": 120, "reserve": 480, "reload": 4.2,
-		"spread": 0.022, "move_spread": 0.06, "pellets": 1, "range": 100.0, "recoil": 0.009, "pierce": 2,
+		"spread": 0.022, "move_spread": 0.06, "pellets": 1, "range": 100.0, "recoil": 0.014, "pierce": 2,
 		"ads_fov": 55.0, "desc": "A 120-round drum. Plant your feet and hold the line.",
 	},
 	"machine_pistol": {
@@ -116,6 +117,23 @@ const WEAPONS := {
 		"swing": 1.0, "gib": 0.9, "ads_fov": 0.0,
 		"desc": "A demolition sledgehammer. Slow. Nothing gets back up.",
 	},
+	# Thunder Maul (original design): a storm-forged hammer with copper coils
+	# round the head. Heavy hits (third and fourth in a combo) crack down a
+	# lightning shockwave that throws back everything round the target.
+	"stormmaul": {
+		"name": "Thunder Maul", "slot": 0, "kind": "melee", "model": "stormmaul", "sound": "sword_swing",
+		"damage": 210.0, "mag": 1, "reserve": -1, "auto": true, "range": 2.3, "force": 14.0,
+		"swing": 0.9, "gib": 0.6, "ads_fov": 0.0, "shock_radius": 4.5, "shock_damage": 130.0,
+		"desc": "Storm hammer. Every heavy blow calls down a lightning shockwave.",
+	},
+	# Ember Glaive (original design): a long polearm with a curved blade that
+	# glows like a forge. Long reach, wide sweeps, and it sets them alight.
+	"emberglaive": {
+		"name": "Ember Glaive", "slot": 0, "kind": "melee", "model": "emberglaive", "sound": "sword_swing",
+		"damage": 125.0, "mag": 1, "reserve": -1, "auto": true, "range": 3.3, "force": 7.0,
+		"swing": 0.6, "gib": 0.55, "ads_fov": 0.0, "burn_damage": 18.0, "burn_time": 4.0, "polearm": true,
+		"desc": "Forge-hot polearm. Long sweeping cuts that leave them burning.",
+	},
 	"machete": {
 		"name": "Ash Machete", "slot": 0, "kind": "melee", "model": "machete", "sound": "sword_swing",
 		"damage": 115.0, "mag": 1, "reserve": -1, "auto": true, "range": 1.9, "force": 4.0,
@@ -133,11 +151,16 @@ const WEAPONS := {
 		"desc": "Hard-light blade. Left click to cut; right click to hurl a slash-wave down the street.",
 	},
 	# ---- Heavy starters (primary slot, refillable at ammo piles)
+	# Revenant Chainsaw Gun (original design): a chain-bladed greatsword with
+	# twin bolt barrels along its spine. Left click: heavy explosive-tipped
+	# bolts. Hold right click: the chain screams up and you carve in combos.
 	"chainsword": {
-		"name": "Revenant Chainsword", "slot": 0, "kind": "chainsword", "model": "chainsword", "sound": "sword_swing",
-		"damage": 120.0, "rate": 0.55, "mag": 1, "reserve": -1, "auto": true, "range": 2.6,
-		"saw_damage": 220.0, "force": 6.0, "ads_fov": 0.0,
-		"desc": "A greatsword with a chainsaw edge. Click to cleave, hold right click to rev the chain and grind through them.",
+		"name": "Revenant Chainsaw Gun", "slot": 0, "kind": "chainsword", "model": "chainsword", "sound": "shot_launcher",
+		"damage": 62.0, "rate": 0.2, "mag": 24, "reserve": 192, "reload": 2.5, "auto": true, "range": 90.0,
+		"spread": 0.01, "move_spread": 0.035, "pellets": 1, "recoil": 0.035, "pierce": 1, "kick": 0.25,
+		"blast_radius": 1.6, "blast_damage": 45.0,
+		"swing_damage": 140.0, "swing_range": 2.6, "saw_damage": 240.0, "force": 6.0, "ads_fov": 0.0,
+		"desc": "Chain-bladed greatsword with twin bolt barrels. Left click fires bursting bolts; hold right click to rev the chain and carve.",
 	},
 	"torch": {
 		"name": "Hellfire Projector", "slot": 0, "kind": "flame", "model": "torch", "sound": "flame_loop",
@@ -197,9 +220,9 @@ const WEAPONS := {
 }
 
 ## Guns on the rack in the chapter 1 shelter. Take one, swap any time.
-const STARTER_WEAPONS := ["arcblade", "chainsword", "sawcarbine", "smg", "akimbo_smg", "shotgun", "sniper", "rifle", "ak47", "dmr", "lmg", "torch", "helion", "rocket", "cleaver", "sledge", "machete", "machine_pistol"]
+const STARTER_WEAPONS := ["arcblade", "chainsword", "sawcarbine", "smg", "akimbo_smg", "shotgun", "sniper", "rifle", "ak47", "dmr", "lmg", "torch", "helion", "rocket", "cleaver", "sledge", "machete", "machine_pistol", "stormmaul", "emberglaive"]
 ## Guns that turn up as random drops (crates, fallen troopers, power-up caches).
-const DROP_WEAPONS := ["smg", "shotgun", "rifle", "ak47", "dmr", "lmg", "sawcarbine", "auto_shotgun", "sniper", "machine_pistol", "cleaver", "sledge", "machete", "akimbo_smg", "arcblade"]
+const DROP_WEAPONS := ["smg", "shotgun", "rifle", "ak47", "dmr", "lmg", "sawcarbine", "auto_shotgun", "sniper", "machine_pistol", "cleaver", "sledge", "machete", "akimbo_smg", "arcblade", "stormmaul", "emberglaive"]
 ## Specials that can turn up in side alleys and boss arenas.
 const SPECIAL_WEAPONS := ["lance", "ripsaw", "furnace", "breaker"]
 
@@ -330,7 +353,9 @@ static func weapon_with(id: String, attach: Dictionary) -> Dictionary:
 		w["damage"] = float(w["damage"]) * 0.95
 	var optic := String(attach.get("optic", (GUN_ATTACH[id]["optic"] as Array)[0]))
 	if OPTIC_FOV.has(optic):
-		w["scope"] = false
+		# A red dot / holo works like the ACOG: aimed in, the HUD shows the
+		# sight picture (hud.gd scope overlay); irons use the gun model.
+		w["scope"] = optic if optic in ["reddot", "holo"] else false
 		var base_fov := float(w.get("ads_fov", 0.0))
 		w["ads_fov"] = maxf(base_fov, float(OPTIC_FOV[optic])) if base_fov > 0.0 else 0.0
 	if attach.get("under", "none") == "launcher":

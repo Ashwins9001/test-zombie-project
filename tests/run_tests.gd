@@ -149,11 +149,13 @@ func test_melee_reach() -> void:
 		var w: Dictionary = Catalog.WEAPONS[id]
 		var kind := String(w.get("kind", ""))
 		if kind == "melee":
-			check(float(w["range"]) <= 2.3, "%s reach %.1f <= 2.3 m" % [id, float(w["range"])])
+			var cap := 3.4 if w.get("polearm", false) else 2.3 # polearms trade speed for reach
+			check(float(w["range"]) <= cap, "%s reach %.1f <= %.1f m" % [id, float(w["range"]), cap])
 			check(float(w["damage"]) >= 100.0, "%s hits hard (%.0f)" % [id, float(w["damage"])])
 			check(w.has("swing") and w.has("force"), "%s has swing and force" % id)
-		if kind == "chainsword":
-			check(float(w["range"]) <= 2.6, "%s reach %.1f <= 2.6 m" % [id, float(w["range"])])
+		if kind == "chainsword": # a gun too now: "range" is the bolts', "swing_range" the blade's
+			var reach := float(w.get("swing_range", w["range"]))
+			check(reach <= 2.6, "%s blade reach %.1f <= 2.6 m" % [id, reach])
 	var saw: Dictionary = Catalog.WEAPONS.get("sawcarbine", {})
 	check(not saw.is_empty() and not saw.has("fuel"), "the Sawcarbine blade has no fuel limit")
 	var rip: Dictionary = Catalog.WEAPONS.get("ripsaw", {})

@@ -15,6 +15,7 @@ extends CharacterBody3D
 ##
 ## AI states: IDLE (wander) -> CHASE (move toward the target) -> attack.
 
+const RagdollFlop = preload("res://scripts/fx/ragdoll_flop.gd")
 const Catalog = preload("res://data/catalog.gd")
 const Humanoid = preload("res://scripts/actors/humanoid.gd")
 const Fx = preload("res://scripts/fx/fx.gd")
@@ -679,7 +680,9 @@ func _visual_tick(delta: float) -> void:
 	if _lod_t <= 0.0:
 		_lod_t = 0.25 + randf() * 0.1
 		var cam := get_viewport().get_camera_3d()
-		var far := cam != null and not is_boss and not flying and global_position.distance_to(cam.global_position) > CrowdLod.FAR_DISTANCE
+		# Through a scope distant ones look close: zoom shrinks the distance.
+		var zoom := clampf(cam.fov / 70.0, 0.12, 1.0) if cam else 1.0
+		var far := cam != null and not is_boss and not flying and global_position.distance_to(cam.global_position) * zoom > CrowdLod.FAR_DISTANCE
 		if far != lod_far:
 			lod_far = far
 			body.visible = not far
@@ -711,8 +714,13 @@ func _visual_tick(delta: float) -> void:
 		if hit_tick != _seen_hit:
 			_seen_hit = hit_tick
 			body.flinch = 0.6
-		body.pose = anim_pose
-		body.animate(delta, anim_speed if not floater else 0.0)
+		if anim_pose == CLIMB_POSE: # clawing up a wall
+			body.pose = Humanoid.Pose.NORMAL
+			body.animate(delta, 0.0)
+			body.pose_climb(global_position.y * 1.2)
+		else:
+			body.pose = anim_pose
+			body.animate(delta, anim_speed if not floater else 0.0)
 		if floater and state != State.DEAD:
 			var ft := Time.get_ticks_msec() * 0.001 + _float_phase
 			body.rotation = Vector3(sin(ft * 0.6) * 0.35, 0.0, cos(ft * 0.45) * 0.3)
@@ -823,6 +831,7 @@ func _server_tick(delta: float) -> void:
 
 	if flying:
 		_hover(delta)
+	_tick_wall_climb(delta)
 	move_and_slide()
 	anim_speed = speed if speed > 0.0 else Vector2(velocity.x, velocity.z).length()
 	_sync_out()
@@ -832,10 +841,66 @@ func _server_tick(delta: float) -> void:
 		queue_free()
 
 
+## Scaling walls: when the one it's chasing is up on a roof or a ledge and
+## it's pressed against a wall, it claws its way straight up the face and
+## hauls itself over the top. (Bosses, fliers and floaters don't.)
+const CLIMB_POSE := 50 # anim_pose value for "on the wall"
+var _wclimb := false
+var _wnormal := Vector3.ZERO
+var _wclimb_t := 0.0
+var _wall_push_t := 0.0
+
+func _tick_wall_climb(delta: float) -> void:
+	if is_boss or flying or floater or blind or state == State.DEAD:
+		_wclimb = false
+		return
+	var chasing := state == State.CHASE and _valid_target()
+	if _wclimb:
+		_wclimb_t += delta
+		var up := clampf(float(stats["run"]) * speed_mul * 0.4, 1.6, 3.6)
+		velocity = Vector3(-_wnormal.x * 1.2, up, -_wnormal.z * 1.2)
+		if _wclimb_t > 0.35 and not is_on_wall():
+			# Over the lip: haul up and forward onto the top.
+			velocity = -_wnormal * 3.2 + Vector3.UP * 3.0
+			_wclimb = false
+		elif _wclimb_t > 12.0 or not chasing or target.global_position.y < global_position.y - 0.5:
+			_wclimb = false
+		elif is_on_ceiling():
+			_wclimb = false # an overhang: give up and drop
+		return
+	if not chasing:
+		_wall_push_t = 0.0
+		return
+	var dy: float = target.global_position.y - global_position.y
+	var flat := Vector2(target.global_position.x - global_position.x, target.global_position.z - global_position.z).length()
+	# Never up the gunship (or after anyone riding it), or anything marked no_climb.
+	var hl = level.get("heli") if level else null
+	if hl and is_instance_valid(hl) and (target.get("piloting") or hl.is_aboard(target)):
+		_wall_push_t = 0.0
+		return
+	if is_on_wall():
+		var wc := get_last_slide_collision()
+		if wc and wc.get_collider() is Node and (wc.get_collider() as Node).is_in_group("no_climb"):
+			_wall_push_t = 0.0
+			return
+	if dy > 2.0 and flat < 16.0 and is_on_wall() and absf(get_wall_normal().y) < 0.3:
+		_wall_push_t += delta
+		if _wall_push_t > 0.35: # it's not getting round: go up
+			_wclimb = true
+			_wclimb_t = 0.0
+			_wnormal = Vector3(get_wall_normal().x, 0.0, get_wall_normal().z).normalized()
+			rotation.y = atan2(_wnormal.x, _wnormal.z) # face the wall
+	else:
+		_wall_push_t = maxf(0.0, _wall_push_t - delta)
+
+
 func _sync_out() -> void:
 	net_position = global_position
 	net_yaw = rotation.y
 	hp_frac = clampf(hp / max_hp, 0.0, 1.0)
+	if _wclimb:
+		anim_pose = CLIMB_POSE
+		return
 	match state:
 		State.WINDUP, State.LUNGE, State.DORMANT:
 			anim_pose = Humanoid.Pose.CROUCH
@@ -1832,12 +1897,12 @@ func _die(dir: Vector3, headshot: bool, killer: int) -> void:
 	level.on_zombie_killed(self, killer, headshot)
 	if zombie_type == "sporer":
 		level.server_gas(global_position, false)
-	_on_death.rpc(dir, headshot, _gib_next)
+	_on_death.rpc(dir, headshot, _gib_next, knockback.length() if not is_boss else 0.0)
 	get_tree().create_timer(10.0).timeout.connect(queue_free)
 
 
 @rpc("authority", "call_local", "reliable")
-func _on_death(dir: Vector3, headshot: bool, gib: bool = false) -> void:
+func _on_death(dir: Vector3, headshot: bool, gib: bool = false, fling: float = 0.0) -> void:
 	_died = true
 	var chest := global_position + Vector3.UP * (1.5 if headshot else 1.1) * scale_f
 	if flying:
@@ -1853,6 +1918,16 @@ func _on_death(dir: Vector3, headshot: bool, gib: bool = false) -> void:
 		_dismember(dir)
 	elif headshot and not is_boss:
 		_pop_head(dir)
+	if fling > 4.0 and not is_boss:
+		# A hard hit throws the body: tumbling ragdoll flight (ragdoll_flop.gd).
+		var rag := RagdollFlop.new()
+		add_child(rag)
+		rag.launch(body, dir, fling, LAYER_WORLD)
+		Fx.blood(level.fx_root, chest, dir if dir != Vector3.ZERO else Vector3.UP)
+		Fx.blood_decal(level.fx_root, global_position + dir * 0.6, 1.9 * scale_f)
+		if headshot or gib:
+			Fx.gore(level.fx_root, chest, dir if dir != Vector3.ZERO else Vector3.UP)
+		return
 	var local_dir := global_transform.basis.inverse() * dir
 	var fall := PI / 2.0 if local_dir.z > 0.0 else -PI / 2.0
 	var tween := create_tween()

@@ -101,7 +101,7 @@ def irons(name, front_z, front_base, rear_z, rear_base, axis):
 def build_attachments():
     """Shared attachments, mounted by view_model.gd at each gun's mount points.
     att_reddot / att_holo: origin at the bottom of the mount, sight axis 0.026 /
-    0.03 above it. att_silencer: origin at its back end, runs along -z.
+    0.036 above it (the middle of the holo window). att_silencer: origin at its back end, runs along -z.
     att_launcher: origin at the top of its rail clamp, tube below and forward."""
     # Red dot: a short tube with a tinted lens and an emitter.
     def open_tube(a, b, r, t, m):
@@ -125,10 +125,8 @@ def build_attachments():
     ho.append(rbox((0, 0.036, -0.008), (0.03, 0.017, 0.002), LENS, 0.0))
     ring_bm = bmesh.new()
     bmesh.ops.create_circle(ring_bm, segments=24, radius=0.006)
-    for k in range(4):  # the reticle: a ring of dots and a centre dot
-        a = k * math.pi / 2
-        ho.append(rbox((math.cos(a) * 0.006, 0.03 + math.sin(a) * 0.006, -0.009), (0.0012, 0.0012, 0.001), DOT, 0.0))
-    ho.append(rbox((0, 0.03, -0.009), (0.0012, 0.0012, 0.001), DOT, 0.0))
+    # (The reticle, a glowing ring and centre dot projected at the window's
+    # centre, 0.036 up, is added in game so it can glow.)
     ring_bm.free()
     finish(ho, "att_holo")
     # Suppressor: a long can with baffle rings.

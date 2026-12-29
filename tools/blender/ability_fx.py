@@ -13,6 +13,10 @@ Godot coordinates.
                  segments and an inner ring of rune marks, on the ground
   FX_Shock_Crown Warden repulse: a jagged ring of ice-like spikes (r 1)
                  that leaps up out of the ground
+  FX_Slash       melee swing trail: a crescent blade of light (r 1, 150
+                 degrees, in the XZ plane, thick in the middle, tapering)
+  FX_Impact      melee impact flash: a flat, spiky starburst (r 1, XY plane,
+                 facing +Z) with a hot core
 All geometry is generated here, so it's free to use.
 """
 import bpy, bmesh, math, os
@@ -135,8 +139,41 @@ def shock_crown():
     join(parts, "FX_Shock_Crown")
 
 
+def slash():
+    bm = bmesh.new()
+    n = 28
+    inner, outer = [], []
+    for k in range(n + 1):
+        t = k / n
+        a = math.radians(-75 + 150 * t)
+        w = 0.04 + 0.22 * math.sin(math.pi * t) ** 1.3 # widest mid-swing
+        inner.append(bm.verts.new(G(math.sin(a) * (1.0 - w), 0.0, -math.cos(a) * (1.0 - w))))
+        outer.append(bm.verts.new(G(math.sin(a) * 1.0, 0.0, -math.cos(a) * 1.0)))
+    for k in range(n):
+        bm.faces.new((inner[k], inner[k + 1], outer[k + 1], outer[k]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh_object("FX_Slash", bm, col, CORE)
+
+
+def impact():
+    bm = bmesh.new()
+    c = bm.verts.new(G(0, 0, 0))
+    ring = []
+    n = 14
+    for k in range(n * 2):
+        a = k / (n * 2) * math.tau
+        r = (1.0 if k % 2 == 0 else 0.28) * (0.75 + 0.25 * ((k * 5) % 3) / 2.0 if k % 2 == 0 else 1.0)
+        ring.append(bm.verts.new(G(math.cos(a) * r, math.sin(a) * r, 0)))
+    for k in range(n * 2):
+        bm.faces.new((c, ring[k], ring[(k + 1) % (n * 2)]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh_object("FX_Impact", bm, col, CORE)
+
+
 plume()
 streak()
+slash()
+impact()
 hex_shell()
 rune_ring()
 shock_crown()

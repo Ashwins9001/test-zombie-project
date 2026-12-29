@@ -201,7 +201,7 @@ func on_shove() -> void:
 
 
 ## Weapons that use the big combo swing track (greatsword-style).
-const BIG_SWINGERS := ["chainsword", "breaker", "cleaver", "sledge", "machete", "arcblade"]
+const BIG_SWINGERS := ["chainsword", "breaker", "cleaver", "sledge", "machete", "arcblade", "stormmaul", "emberglaive"]
 var swing_scale := 1.0 # per-weapon swing speed (heavy melee: catalog "swing")
 
 
@@ -294,6 +294,45 @@ func on_mouse_motion(rel: Vector2) -> void:
 
 
 ## 0..1 charge for the Breaker Blade (makes the edge glow and pulls it back).
+## Active camo (Wraith cloak) in first person: the hands and gun turn into a
+## faint refractive shimmer, like heat haze bending what's behind them.
+var _cloak_on := false
+static var _camo_mat: ShaderMaterial = null
+
+func set_cloak(on: bool) -> void:
+	if on == _cloak_on and not on:
+		return
+	_cloak_on = on
+	if _camo_mat == null:
+		var sh := Shader.new()
+		sh.code = """shader_type spatial;
+render_mode unshaded, depth_draw_never, cull_back, shadows_disabled;
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
+void fragment() {
+	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.5);
+	vec2 off = NORMAL.xy * 0.035 + vec2(sin(TIME * 6.0 + VERTEX.y * 60.0), cos(TIME * 5.0 + VERTEX.x * 50.0)) * 0.004;
+	vec3 bg = texture(screen_tex, SCREEN_UV + off).rgb;
+	ALBEDO = bg + vec3(0.35, 0.3, 0.7) * rim * 0.5;
+}
+"""
+		_camo_mat = ShaderMaterial.new()
+		_camo_mat.shader = sh
+	for mi in find_children("*", "GeometryInstance3D", true, false):
+		var g := mi as GeometryInstance3D
+		if on:
+			if not g.has_meta("pre_camo"):
+				g.set_meta("pre_camo", g.material_override if g.material_override else false)
+				g.set_meta("pre_camo_shadow", g.cast_shadow)
+			g.material_override = _camo_mat
+			g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif g.has_meta("pre_camo"):
+			var prev = g.get_meta("pre_camo")
+			g.material_override = prev if prev is Material else null
+			g.cast_shadow = g.get_meta("pre_camo_shadow")
+			g.remove_meta("pre_camo")
+			g.remove_meta("pre_camo_shadow")
+
+
 func set_charge(c: float) -> void:
 	_charge = c
 
@@ -407,6 +446,18 @@ func set_flame(on: bool) -> void:
 
 
 ## How far into aim-down-sights the gun is (0 = hip, 1 = fully aimed).
+## The fitted red dot / holo ("" for irons or a scope). Aimed in, the HUD
+## draws its reticle (crosshair.gd) and the little 3D one hides, so it's
+## always crisp and dead centre.
+var optic_kind := ""
+var _reticle_nodes: Array = []
+
+func show_optic_reticle(on: bool) -> void:
+	for n in _reticle_nodes:
+		if is_instance_valid(n):
+			(n as Node3D).visible = on
+
+
 func ads_amount() -> float:
 	return _ads
 
@@ -611,7 +662,7 @@ func _build(id: String) -> void:
 	var steel := Mat.flat(Color(0.5, 0.5, 0.52), 0.3, 1.0)
 	if gun_loadout != null:
 		gun_skin = Armory.gun_material(gun_loadout, id)
-	var skin_on: bool = gun_skin != null and not id in ["chainsword", "knife", "axe", "cleaver", "sledge", "machete", "arcblade"]
+	var skin_on: bool = gun_skin != null and not id in ["chainsword", "knife", "axe", "cleaver", "sledge", "machete", "arcblade", "stormmaul", "emberglaive"]
 	if skin_on: # the Gunsmith camo also covers the hand-built guns
 		dark_metal = gun_skin
 		polymer = gun_skin
@@ -816,6 +867,41 @@ func _build(id: String) -> void:
 			_part(Vector3(0.04, 0.04, 0.05), Vector3(0, 0.0, 0.17), glow_mat) # power core pommel
 			grip = Vector3(0, -0.04, 0.05)
 			fore = Vector3(0, -0.04, 0.12)
+		"stormmaul":
+			# A storm hammer: a squared iron head ringed with copper coils that
+			# crackle blue, on a long wrapped haft.
+			length = 0.85
+			var iron := Mat.surface("rusty_metal_02", 0.6, Color(0.3, 0.31, 0.34), 0.55, 0.9)
+			var copper := Mat.flat(Color(0.75, 0.42, 0.2), 0.3, 1.0)
+			glow_mat = Mat.emissive(Color(0.45, 0.75, 1.0), 4.0).duplicate()
+			_cyl(0.02, 0.75, Vector3(0, 0.0, -0.2), wood) # haft
+			_part(Vector3(0.16, 0.13, 0.13), Vector3(0, 0.0, -0.62), iron) # head
+			_part(Vector3(0.2, 0.05, 0.05), Vector3(0, 0.0, -0.62), iron) # striking faces
+			for k in 3:
+				_part(Vector3(0.17, 0.015, 0.14), Vector3(0, -0.045 + k * 0.045, -0.62), copper) # coils
+			_part(Vector3(0.04, 0.04, 0.15), Vector3(0, 0.08, -0.62), glow_mat) # the charged core
+			_part(Vector3(0.03, 0.03, 0.12), Vector3(0, 0.0, 0.18), copper) # pommel
+			grip = Vector3(0, 0.0, 0.14)
+			fore = Vector3(0, 0.0, -0.18)
+			sight_height = 0.0
+			if not display:
+				gun.rotation = Vector3(0.5, 0.3, -0.35)
+		"emberglaive":
+			# A polearm: a long black haft and a curved blade glowing forge-orange.
+			length = 1.4
+			var haft := Mat.flat(Color(0.08, 0.07, 0.07), 0.6, 0.3)
+			glow_mat = Mat.emissive(Color(1.0, 0.45, 0.1), 3.5).duplicate()
+			_cyl(0.017, 1.3, Vector3(0, 0.0, -0.5), haft)
+			for k in 4: # the curved blade, in segments
+				var seg := _part(Vector3(0.012, 0.07 - k * 0.012, 0.12), Vector3(0, 0.03 + k * 0.03, -1.15 - k * 0.1), glow_mat)
+				seg.rotation.x = 0.25 + k * 0.18
+			_part(Vector3(0.05, 0.04, 0.05), Vector3(0, 0.0, -1.1), Mat.flat(Color(0.6, 0.45, 0.2), 0.3, 1.0)) # collar
+			_part(Vector3(0.03, 0.03, 0.06), Vector3(0, 0.0, 0.18), Mat.flat(Color(0.6, 0.45, 0.2), 0.3, 1.0))
+			grip = Vector3(0, 0.0, 0.1)
+			fore = Vector3(0, 0.0, -0.35)
+			sight_height = 0.0
+			if not display:
+				gun.rotation = Vector3(0.35, 0.3, -0.25)
 		"chainsword":
 			# Two-handed greatsword: a long toothed bar with a chain running round it.
 			length = 1.25
@@ -834,11 +920,29 @@ func _build(id: String) -> void:
 				_part(Vector3(0.025, 0.08, 0.004), Vector3(-0.06 + k * 0.06, -0.04, -0.15), red)
 			_cyl(0.022, 0.3, Vector3(0, -0.01, 0.2), polymer) # long two-handed grip
 			_part(Vector3(0.05, 0.05, 0.05), Vector3(0, -0.01, 0.37), trim) # pommel
+			# The gun half: twin bolt barrels along the spine, a receiver over
+			# the motor and a drum magazine hanging off the side.
+			for bx in [-0.028, 0.028]:
+				var brl := MeshInstance3D.new()
+				var bc := CylinderMesh.new()
+				bc.top_radius = 0.019
+				bc.bottom_radius = 0.019
+				bc.height = 0.62
+				brl.mesh = bc
+				brl.material_override = dark_metal
+				brl.rotation.x = PI * 0.5
+				brl.position = Vector3(bx, 0.145, -0.38)
+				_layer(brl)
+				gun.add_child(brl)
+				_part(Vector3(0.03, 0.03, 0.05), Vector3(bx, 0.145, -0.7), trim) # muzzle shrouds
+			_part(Vector3(0.1, 0.06, 0.2), Vector3(0, 0.13, -0.02), dark_metal) # receiver
+			_cyl(0.06, 0.05, Vector3(0.085, 0.06, 0.02), trim) # drum mag
+			_part(Vector3(0.012, 0.03, 0.04), Vector3(0, 0.175, 0.04), Mat.emissive(Color(1.0, 0.3, 0.1), 3.0)) # aiming rune
 			grip = Vector3(0, -0.04, 0.3)
 			fore = Vector3(0, -0.04, 0.12)
-			sight_height = 0.0
+			sight_height = 0.175
 			if not display:
-				gun.rotation = Vector3(0.45, 0.35, -0.3) # held angled up across the body
+				gun.rotation = Vector3(0.08, 0.12, -0.06) # held forward like a heavy rifle
 		"torch":
 			# Heavy flamethrower with twin fuel tanks under the barrel.
 			length = 0.72
@@ -894,7 +998,7 @@ func _build(id: String) -> void:
 			grip = Vector3(0, -0.11, 0.0)
 			fore = Vector3(0, -0.11, -0.3)
 	var gmap := {"GunMetal": dark_metal, "Polymer": polymer, "Wood": wood, "Steel": steel}
-	if gun_skin and not id in ["chainsword", "knife", "axe", "cleaver", "sledge", "machete", "arcblade"]:
+	if gun_skin and not id in ["chainsword", "knife", "axe", "cleaver", "sledge", "machete", "arcblade", "stormmaul", "emberglaive"]:
 		gmap["GunMetal"] = gun_skin
 		gmap["Polymer"] = gun_skin
 		gmap["Olive"] = gun_skin
@@ -948,11 +1052,11 @@ func _build(id: String) -> void:
 			fore = fit["fore"]
 	_model_children = gun.get_child_count()
 	muzzle = Node3D.new()
-	muzzle.position = Vector3(0, 0.02, -length)
+	muzzle.position = Vector3(0, 0.02, -length) if id != "chainsword" else Vector3(0, 0.145, -0.74) # the chainsaw gun's barrels
 	gun.add_child(muzzle)
 	if id == "furnace" or id == "torch":
 		_build_flame()
-	if id not in ["breaker", "lance", "furnace", "torch", "chainsword", "singularity", "puppeteer", "chronos", "cleaver", "sledge", "machete", "arcblade"]:
+	if id not in ["breaker", "lance", "furnace", "torch", "singularity", "puppeteer", "chronos", "cleaver", "sledge", "machete", "arcblade", "stormmaul", "emberglaive"]:
 		_build_flash()
 		if _silenced and flash: # a suppressor all but hides the flash
 			flash.scale = Vector3.ONE * 0.3
@@ -1315,6 +1419,8 @@ func _fit_attachments(id: String, gmap: Dictionary) -> Dictionary:
 	# Optic.
 	var optic := String(at.get("optic", "iron"))
 	var factory := String(FACTORY_OPTIC.get(id, ""))
+	optic_kind = optic if optic in ["reddot", "holo"] and optic != factory else ""
+	_reticle_nodes.clear()
 	if parts.has("optic"):
 		(parts["optic"] as Node3D).visible = optic == factory
 	if parts.has("irons"):
@@ -1346,11 +1452,41 @@ func _fit_attachments(id: String, gmap: Dictionary) -> Dictionary:
 			dm.height = 0.0022
 			dot.mesh = dm
 			dot.material_override = Mat.glow(Color(1.0, 0.15, 0.08), 6.0, false)
-			dot.position = Vector3(0, 0.026 if optic == "reddot" else 0.03, -0.012)
+			dot.position = Vector3(0, 0.026 if optic == "reddot" else 0.036, -0.012)
 			dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			_layer(dot)
 			mi.add_child(dot)
-		sight_height = rail + (0.026 if optic == "reddot" else 0.03)
+			_reticle_nodes.append(dot)
+			if optic == "holo":
+				# The holographic reticle: a thin glowing ring round the dot,
+				# floating in the middle of the window.
+				var ring := MeshInstance3D.new()
+				var tm := TorusMesh.new()
+				tm.inner_radius = 0.0068
+				tm.outer_radius = 0.0076
+				tm.rings = 24
+				tm.ring_segments = 6
+				ring.mesh = tm
+				ring.material_override = dot.material_override
+				ring.rotation.x = PI * 0.5 # face the eye (torus lies in XZ)
+				ring.position = Vector3(0, 0.036, -0.012)
+				ring.scale = Vector3(1, 0.15, 1)
+				ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				_layer(ring)
+				mi.add_child(ring)
+				_reticle_nodes.append(ring)
+				for k in 4: # tick marks at 12, 3, 6, 9
+					var tk := MeshInstance3D.new()
+					var bm := BoxMesh.new()
+					bm.size = Vector3(0.0008, 0.0025, 0.0005) if k % 2 == 0 else Vector3(0.0025, 0.0008, 0.0005)
+					tk.mesh = bm
+					tk.material_override = dot.material_override
+					var a := k * PI * 0.5
+					tk.position = Vector3(sin(a) * 0.0095, 0.036 + cos(a) * 0.0095, -0.012)
+					_layer(tk)
+					mi.add_child(tk)
+					_reticle_nodes.append(tk)
+		sight_height = rail + (0.026 if optic == "reddot" else 0.036)
 	# Suppressor.
 	var mz: Array = m["mz"]
 	if at.get("muzzle", "none") == "silencer" and g.has("att_silencer"):

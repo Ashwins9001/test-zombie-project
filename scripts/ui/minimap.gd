@@ -26,6 +26,13 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	visible = level != null and level.local_player != null and is_instance_valid(level.local_player) and not level.cinematic
+	# Out of the way of full panels (the pause menu, Rook's garage, the shop).
+	var h = get_parent()
+	if visible and h:
+		if (h.get("menu") and (h.menu as Control).visible) or (h.get("garage") and (h.garage as Control).visible):
+			visible = false
+		elif h.get("shop") != null and h.shop is Control and (h.shop as Control).visible:
+			visible = false
 	if visible:
 		queue_redraw()
 

@@ -734,9 +734,17 @@ func _mars(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
 	vc.height = 220.0
 	vc.radial_segments = 48
 	volcano.mesh = vc
-	volcano.material_override = rock
+	# Not fogged: it's ~1.4 km out and Mars's haze would swallow it whole.
+	# It reads as a dark silhouette on the horizon instead.
+	var vrock := StandardMaterial3D.new()
+	vrock.albedo_color = Color(0.36, 0.17, 0.11)
+	vrock.roughness = 1.0
+	vrock.disable_fog = true
+	volcano.material_override = vrock
 	add_child(volcano)
 	volcano.global_position = center + Vector3(-1100.0, 90.0, -900.0)
+	if get_parent(): # where Olympus Mons's summit is, for the eruption (eruption.gd)
+		get_parent().set_meta("volcano_top", volcano.global_position + Vector3.UP * 112.0)
 	# Phobos (lumpy, close) and Deimos (a bright dot).
 	for m in [[Vector3(400, 520, -700), 28.0], [Vector3(-600, 700, 500), 9.0]]:
 		var mi := MeshInstance3D.new()

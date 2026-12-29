@@ -75,7 +75,7 @@ var limp := 0.0
 var bulk := 1.0
 
 # Animation state (set by the owner)
-enum Pose { NORMAL, DOWNED, DEAD, CROUCH, PINNING }
+enum Pose { NORMAL, DOWNED, DEAD, CROUCH, PINNING, SIT, PRONE, DIVE, BELLY, JET, HARNESS, KICK, CHARGE }
 var pose: Pose = Pose.NORMAL
 var pitch := 0.0 # survivors: aim up/down (radians)
 var flinch := 0.0 # set to ~0.5 when hit; decays
@@ -698,6 +698,10 @@ func animate(delta: float, speed: float) -> void:
 		_play_external(speed)
 	flinch = move_toward(flinch, 0.0, delta * 3.0)
 	attack = move_toward(attack, 0.0, delta * 2.2)
+	if pose != Pose.JET:
+		_jet_t0 = -1.0
+	if pose != Pose.HARNESS and pose != Pose.KICK:
+		_script_t0 = -1.0
 	match pose:
 		Pose.DOWNED:
 			_pose_downed()
@@ -712,6 +716,27 @@ func animate(delta: float, speed: float) -> void:
 			return
 		Pose.PINNING:
 			_pose_crouch(1.0)
+			return
+		Pose.SIT:
+			_pose_sit()
+			return
+		Pose.PRONE:
+			_pose_prone(delta, speed)
+			return
+		Pose.DIVE, Pose.BELLY:
+			_pose_dive(pose == Pose.BELLY)
+			return
+		Pose.JET:
+			_pose_jet()
+			return
+		Pose.HARNESS:
+			_pose_harness()
+			return
+		Pose.CHARGE:
+			_pose_charge()
+			return
+		Pose.KICK:
+			_pose_kick()
 			return
 
 	var run := clampf(speed / 4.5, 0.0, 1.0)
@@ -764,6 +789,7 @@ func animate(delta: float, speed: float) -> void:
 		r_elbow.rotation = Vector3(0.45, 0, 0)
 		l_shoulder.rotation = Vector3(1.3 + pitch, 0.25, 0.6)
 		l_elbow.rotation = Vector3(0.7, 0, 0)
+		_melee_overlay()
 
 
 ## The other zombie strikes. `attack` runs 1 -> 0 over the strike, so
@@ -818,6 +844,191 @@ func _pose_downed() -> void:
 	l_elbow.rotation = Vector3(0.6, 0, 0)
 
 
+var _jet_t0 := -1.0
+var _crawl := 0.0
+## Melee (survivors): 0..1 through a swing, and which swing of the combo.
+var melee_t := -1.0
+var melee_style := 0
+
+
+## Sat in a car seat: thighs forward, shins down, still aiming.
+func _pose_sit() -> void:
+	hips.position.y = 0.42
+	hips.rotation = Vector3(0.12, 0, 0)
+	spine.rotation = Vector3(-0.18, 0, 0)
+	head.rotation = Vector3(0.1 - pitch * 0.5, 0, 0)
+	l_hip.rotation = Vector3(1.45, 0, 0.12)
+	r_hip.rotation = Vector3(1.45, 0, -0.12)
+	l_knee.rotation.x = -1.25
+	r_knee.rotation.x = -1.35
+	r_shoulder.rotation = Vector3(1.2 + pitch, -0.1, -0.3)
+	r_elbow.rotation = Vector3(0.45, 0, 0)
+	l_shoulder.rotation = Vector3(1.3 + pitch, 0.25, 0.6)
+	l_elbow.rotation = Vector3(0.7, 0, 0)
+	_melee_overlay()
+
+
+## Flat on the belly, gun out in front; legs and elbows work when crawling.
+func _pose_prone(delta: float, speed: float) -> void:
+	_crawl += delta * speed * 3.2
+	var mv := clampf(speed / 0.8, 0.0, 1.0)
+	var s := sin(_crawl) * mv
+	hips.position.y = 0.2
+	hips.rotation = Vector3(-PI * 0.5 + 0.06, s * 0.06, 0)
+	spine.rotation = Vector3(0.08, s * 0.1, s * 0.05)
+	head.rotation = Vector3(1.3 - pitch * 0.4, 0, 0)
+	l_hip.rotation = Vector3(0.1 + s * 0.35, 0, 0.18 + maxf(s, 0.0) * 0.3)
+	r_hip.rotation = Vector3(0.1 - s * 0.35, 0, -0.18 - maxf(-s, 0.0) * 0.3)
+	l_knee.rotation.x = -0.15 - maxf(s, 0.0) * 1.1
+	r_knee.rotation.x = -0.15 - maxf(-s, 0.0) * 1.1
+	r_shoulder.rotation = Vector3(2.75 + pitch * 0.6 + s * 0.08, -0.1, -0.25)
+	r_elbow.rotation = Vector3(0.75, 0, 0)
+	l_shoulder.rotation = Vector3(2.85 + pitch * 0.6 - s * 0.12, 0.2, 0.35)
+	l_elbow.rotation = Vector3(0.95, 0, 0)
+
+
+## Dolphin dive: launched flat out like a torpedo, gun first. `belly`:
+## landed and sliding along the ground on your chest.
+func _pose_dive(belly: bool) -> void:
+	hips.position.y = 0.3 if belly else 0.75
+	hips.rotation = Vector3(-PI * 0.5 + (0.12 if belly else 0.35), 0, 0)
+	spine.rotation = Vector3(0.05 if belly else -0.12, 0, 0)
+	head.rotation = Vector3(1.25 - pitch * 0.4, 0, 0)
+	var kick := sin(_t * 7.0) * (0.0 if belly else 0.12)
+	l_hip.rotation = Vector3(-0.15 + kick, 0, 0.08)
+	r_hip.rotation = Vector3(-0.05 - kick, 0, -0.08)
+	l_knee.rotation.x = -0.25 if belly else -0.55
+	r_knee.rotation.x = -0.4 if belly else -0.9
+	r_shoulder.rotation = Vector3(2.7 + pitch * 0.5, -0.1, -0.25)
+	r_elbow.rotation = Vector3(0.55, 0, 0)
+	l_shoulder.rotation = Vector3(2.8 + pitch * 0.5, 0.2, 0.35)
+	l_elbow.rotation = Vector3(0.8, 0, 0)
+
+
+## Rocket Boots: a crouched spring off the ground with the knees tucked,
+## then stretched out flying low and fast, free arm swept back, one fist
+## of the gun forward like a hero landing in reverse.
+func _pose_jet() -> void:
+	if _jet_t0 < 0.0:
+		_jet_t0 = _t
+	var k := clampf((_t - _jet_t0) / 0.18, 0.0, 1.0) # 0 tuck -> 1 stretched
+	var e := k * k * (3.0 - 2.0 * k)
+	hips.position.y = lerpf(0.6, 0.85, e)
+	hips.rotation = Vector3(lerpf(-0.35, -1.05, e), 0, sin(_t * 9.0) * 0.06)
+	spine.rotation = Vector3(lerpf(0.5, 0.1, e), 0, 0)
+	head.rotation = Vector3(lerpf(-0.1, 0.85, e) - pitch * 0.4, 0, 0)
+	l_hip.rotation = Vector3(lerpf(1.7, -0.25, e), 0, 0.06)
+	r_hip.rotation = Vector3(lerpf(1.3, 0.05, e), 0, -0.06)
+	l_knee.rotation.x = lerpf(-2.1, -0.35, e)
+	r_knee.rotation.x = lerpf(-1.8, -0.8, e)
+	r_shoulder.rotation = Vector3(lerpf(1.2, 2.2, e) + pitch * 0.5, -0.1, -0.3)
+	r_elbow.rotation = Vector3(0.4, 0, 0)
+	l_shoulder.rotation = Vector3(lerpf(0.4, -0.9, e), 0.0, lerpf(0.5, 0.35, e)) # swept back
+	l_elbow.rotation = Vector3(lerpf(1.2, 0.2, e), 0, 0)
+
+
+var _script_t0 := -1.0
+
+func _script_k(length: float) -> float:
+	if _script_t0 < 0.0:
+		_script_t0 = _t
+	return clampf((_t - _script_t0) / length, 0.0, 1.0)
+
+
+## Suiting up for an EVA (2.4 s): hands up over the head pulling the straps
+## down onto the shoulders, both hands snapping the chest buckle, then
+## reaching up to twist the helmet seal.
+func _pose_harness() -> void:
+	var k := _script_k(2.4)
+	hips.position.y = 0.95
+	hips.rotation = Vector3.ZERO
+	l_hip.rotation = Vector3(0.05, 0, 0.06)
+	r_hip.rotation = Vector3(-0.05, 0, -0.06)
+	l_knee.rotation.x = -0.1
+	r_knee.rotation.x = -0.1
+	var straps := 1.0 - smoothstep(0.0, 0.4, k) # arms come down from overhead
+	var buckle := smoothstep(0.3, 0.45, k) * (1.0 - smoothstep(0.62, 0.72, k))
+	var helmet := smoothstep(0.66, 0.8, k)
+	var up := lerpf(1.0, 2.9, straps)
+	var sh_x := lerpf(up, 0.9, buckle)
+	sh_x = lerpf(sh_x, 2.5, helmet)
+	l_shoulder.rotation = Vector3(sh_x, 0.0, lerpf(0.5, 0.35, buckle) + helmet * 0.4)
+	r_shoulder.rotation = Vector3(sh_x, 0.0, -lerpf(0.5, 0.35, buckle) - helmet * 0.4)
+	l_elbow.rotation = Vector3(lerpf(0.6, 1.9, buckle) + helmet * 1.2, 0, 0)
+	r_elbow.rotation = Vector3(lerpf(0.6, 1.9, buckle) + helmet * 1.2, 0, 0)
+	spine.rotation = Vector3(0.15 * buckle - 0.08 * straps, sin(k * 12.0) * 0.05 * straps, 0)
+	head.rotation = Vector3(0.35 * buckle - 0.1 * helmet, 0, sin(_t * 9.0) * 0.08 * helmet)
+
+
+## Rocket Charge: flying forward behind the weapon, both hands driving it
+## out in front, body stretched flat out, legs streaming behind the boots.
+func _pose_charge() -> void:
+	var flutter := sin(_t * 30.0) * 0.06
+	hips.position.y = 0.95
+	hips.rotation = Vector3(-0.55, 0, 0) # pitched forward into it
+	spine.rotation = Vector3(-0.25, 0, 0)
+	head.rotation = Vector3(0.6, 0, 0) # eyes up, on the target
+	l_shoulder.rotation = Vector3(1.75, 0.0, 0.25)
+	r_shoulder.rotation = Vector3(1.6, 0.0, -0.15)
+	l_elbow.rotation = Vector3(0.2, 0, 0)
+	r_elbow.rotation = Vector3(0.35, 0, 0)
+	l_hip.rotation = Vector3(-0.35 + flutter, 0, 0.05)
+	r_hip.rotation = Vector3(-0.15 - flutter, 0, -0.05)
+	l_knee.rotation.x = -0.5
+	r_knee.rotation.x = -0.25
+
+
+## Flat on your back, kicking something off you with both feet.
+func _pose_kick() -> void:
+	var k := _script_k(0.5)
+	var kick := sin(minf(k, 1.0) * PI) # out and back
+	hips.position.y = 0.2
+	hips.rotation = Vector3(PI * 0.5 - 0.15, 0, 0) # on the back
+	spine.rotation = Vector3(-0.4, 0, 0)
+	head.rotation = Vector3(-0.5, 0, 0)
+	l_hip.rotation = Vector3(lerpf(2.2, 1.1, kick), 0, 0.15)
+	r_hip.rotation = Vector3(lerpf(2.1, 1.0, kick), 0, -0.15)
+	l_knee.rotation.x = lerpf(-2.2, -0.05, kick)
+	r_knee.rotation.x = lerpf(-2.1, -0.1, kick)
+	l_shoulder.rotation = Vector3(0.6, 0, 1.0)
+	r_shoulder.rotation = Vector3(0.6, 0, -1.0)
+	l_elbow.rotation.x = 1.2
+	r_elbow.rotation.x = 1.2
+
+
+## Survivor melee in third person, layered on whatever the legs are doing:
+## a wind-up over the shoulder, a hard follow-through, the torso throwing
+## its weight into it. Styles: 0 forehand slash, 1 backhand, 2 overhead
+## smash, 3 thrust / bash.
+func _melee_overlay() -> void:
+	if melee_t < 0.0 or is_zombie:
+		return
+	var k := melee_t
+	var wind := smoothstep(0.0, 0.25, k) * (1.0 - smoothstep(0.25, 0.42, k))
+	var hit := smoothstep(0.25, 0.45, k) * (1.0 - smoothstep(0.7, 1.0, k))
+	match melee_style % 4:
+		0:
+			r_shoulder.rotation = Vector3(1.6 + wind * 0.9 - hit * 0.3, -0.1, -0.3 - wind * 1.1 + hit * 1.9)
+			r_elbow.rotation.x = 0.4 + wind * 1.1 - hit * 0.3
+			spine.rotation.y += wind * 0.55 - hit * 0.75
+		1:
+			r_shoulder.rotation = Vector3(1.4 + wind * 0.6, 0.0, 1.0 * wind - hit * 1.6 - 0.2)
+			r_elbow.rotation.x = 0.3 + wind * 1.3
+			spine.rotation.y += -wind * 0.6 + hit * 0.7
+		2:
+			r_shoulder.rotation = Vector3(1.3 + wind * 1.8 - hit * 1.2, -0.1, -0.2)
+			l_shoulder.rotation = Vector3(1.3 + wind * 1.8 - hit * 1.2, 0.1, 0.2)
+			r_elbow.rotation.x = 0.3 + wind * 0.9
+			l_elbow.rotation.x = 0.3 + wind * 0.9
+			spine.rotation.x += -wind * 0.35 + hit * 0.55
+		3:
+			r_shoulder.rotation = Vector3(1.4 + hit * 0.25, -0.1, -0.3)
+			r_elbow.rotation.x = 1.4 * wind + 0.15 * (1.0 - hit)
+			spine.rotation.x += hit * 0.3
+			spine.rotation.y += -wind * 0.3 + hit * 0.2
+	hips.rotation.y += hit * 0.15 * (1.0 if melee_style % 2 == 0 else -1.0)
+
+
 ## Crouched to pounce (amount 0) or on top of a victim clawing (amount 1).
 func _pose_crouch(clawing: float) -> void:
 	hips.position.y = 0.5
@@ -852,6 +1063,7 @@ func _pose_survivor_crouch(speed: float) -> void:
 	r_elbow.rotation = Vector3(0.45, 0, 0)
 	l_shoulder.rotation = Vector3(1.3 + pitch, 0.25, 0.6)
 	l_elbow.rotation = Vector3(0.7, 0, 0)
+	_melee_overlay()
 
 
 ## Limp, sprawled limbs for a corpse. The owner rotates the whole body to the floor.
