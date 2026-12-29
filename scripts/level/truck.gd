@@ -21,13 +21,15 @@ const Mat = preload("res://scripts/fx/materials.gd")
 const Props = preload("res://scripts/level/props.gd")
 const Fx = preload("res://scripts/fx/fx.gd")
 const NetUtil = preload("res://scripts/net/net_util.gd")
+const Vehicles = preload("res://data/vehicles.gd")
+const RIDES := "res://assets/models/rides.glb"
 
 const LAYER_WORLD := 1 # same layer as walls: players and enemies collide with it
-const MAX_HP := 500.0
+var MAX_HP := 500.0
 const REPAIR_RATE := 3.0 # armour per second Rook patches up while nothing is clawing
 const BED_HEIGHT := 1.0
-const LENGTH := 7.2
-const WIDTH := 2.7
+var LENGTH := 7.2
+var WIDTH := 2.7
 
 enum State { PARKED, DRIVING, WAITING, BLOCKED, ARRIVED, DESTROYED }
 
@@ -87,6 +89,35 @@ var _prev_dist := 0.0
 var _prev_lat := 0.0
 var shown_speed := 0.0 # m/s, smoothed
 var local_steer := 0.0 # the local driver's A/D, for the wheel
+## Rook's garage (data/vehicles.gd): which ride this is. Synced; every peer
+## rebuilds the body when it changes.
+var vehicle := "carrier"
+var _built := ""
+var veh: Dictionary = Vehicles.get_vehicle("carrier")
+var _shapes: Array = [] # collision shapes of the current body
+var _visual: Node3D # the body meshes, wheels and lamps (rolls and pitches)
+var _front_wheels: Array = []
+## Free driving (the player at the wheel): the ride has a heading of its own
+## relative to the road (yaw_off) and a velocity that only follows the nose
+## as fast as the tyres grip, so it can slide. V is in road space: x across
+## the road (metres/s to the right), y along it.
+var yaw_off := 0.0 # synced
+var slip := 0.0 # synced: sideways speed in the car's frame (drift)
+var steer_in := 0.0 # synced: the driver's steering
+var throttle_in := 0.0 # synced: gas (+) / brake (-)
+var handbrake := false
+var _V := Vector2.ZERO
+var _yaw_rate := 0.0
+var _hit_t := 0.0
+var drift_score := 0.0 # local: points for the current slide
+## Passenger seats (the cars): who sits where. 0 = empty, -1 = Rook, else a peer.
+var seat_peers: Array = []
+## The first-person cockpit (only shown to the local driver in cockpit view).
+var cockpit: Node3D
+var cockpit_wheel: Node3D
+var cockpit_shifter: Node3D
+var _smoke: Array = []
+var _skid: AudioStreamPlayer3D
 
 
 func setup(lvl, route_path: Array, cfg: Dictionary, length: float) -> void:
@@ -101,7 +132,7 @@ func setup(lvl, route_path: Array, cfg: Dictionary, length: float) -> void:
 	drivable = cfg.get("drivable", false)
 	chase = cfg.get("chase", false)
 	lat_limit = maxf(2.0, float(lvl.builder.half_width) - 3.5)
-	NetUtil.add_synchronizer(self, ["net_dist", "hp", "state", "driver_peer", "lat", "briefed"], 0.05)
+	NetUtil.add_synchronizer(self, ["net_dist", "hp", "state", "driver_peer", "lat", "briefed", "vehicle", "yaw_off", "slip", "speed", "steer_in", "throttle_in", "seat_peers"], 0.05)
 
 
 func _ready() -> void:
@@ -115,56 +146,7 @@ func _ready() -> void:
 # ---------------------------------------------------------------- model
 
 func _build() -> void:
-	var dark := Mat.flat(Color(0.03, 0.03, 0.035), 0.6, 0.4)
-	var hazard := Mat.flat(Color(0.1, 0.1, 0.11), 0.4, 0.7)
-	var model := Humanoid.kit("res://assets/models/carrier.glb")
-	# Collision: chassis, bay floor, bay walls to the firing band, front wall,
-	# roof over the bay, a ramp at the back. The visible hull is the Blender
-	# carrier (tools/blender/vehicles.py): an all-black armoured troop carrier.
-	_solid(Vector3(0, 0.55, 0), Vector3(WIDTH - 0.2, 0.5, LENGTH), null)
-	_solid(Vector3(0, BED_HEIGHT - 0.1, 1.0), Vector3(WIDTH, 0.2, 4.6), null)
-	for side in [-1.0, 1.0]:
-		_solid(Vector3(side * (WIDTH * 0.5 - 0.08), BED_HEIGHT + 0.55, 1.0), Vector3(0.16, 1.1, 4.6), null)
-	_solid(Vector3(0, BED_HEIGHT + 1.0, -1.3), Vector3(WIDTH, 2.0, 0.15), null)
-	_solid(Vector3(0, BED_HEIGHT + 2.02, 1.0), Vector3(WIDTH, 0.14, 4.7), null)
-	var ramp := _solid(Vector3(0, BED_HEIGHT * 0.5 - 0.05, 4.4), Vector3(1.6, 0.12, 2.4), hazard)
-	ramp.rotation.x = -atan2(BED_HEIGHT, 2.3)
-	_solid(Vector3(0, 1.45, -2.45), Vector3(WIDTH - 0.1, 1.5, 2.2), null)
-	if model.has("Carrier_Body"):
-		var body := MeshInstance3D.new()
-		body.mesh = model["Carrier_Body"]
-		add_child(body)
-		for z in [-2.4, 0.2, 2.4]:
-			for side in [-1.0, 1.0]:
-				var wmi := MeshInstance3D.new()
-				wmi.mesh = model["Wheel_0"]
-				wmi.position = Vector3(side * (WIDTH * 0.5 - 0.1), 0.56, z)
-				wmi.scale = Vector3(side, 1, 1)
-				add_child(wmi)
-				_wheels.append(wmi)
-	else:
-		_vis(Vector3(0, 1.4, 0), Vector3(WIDTH, 2.0, LENGTH), dark)
-	# Headlights: hard white beams; cyan glow strips light the bay.
-	for x in [-0.85, 0.85]:
-		var hl := SpotLight3D.new()
-		hl.position = Vector3(x, 1.0, -3.8)
-		hl.light_energy = 7.0
-		hl.spot_range = 40.0
-		hl.spot_angle = 28.0
-		hl.shadow_enabled = true
-		add_child(hl)
-	var work := OmniLight3D.new()
-	work.light_color = Color(0.4, 0.85, 1.0)
-	work.light_energy = 1.4
-	work.omni_range = 6.0
-	work.position = Vector3(0, BED_HEIGHT + 1.7, 1.0)
-	add_child(work)
-	var dash := OmniLight3D.new() # dim dashboard glow so you can see the driver
-	dash.light_color = Color(0.4, 0.9, 0.7)
-	dash.light_energy = 0.8
-	dash.omni_range = 2.0
-	dash.position = Vector3(-0.4, 1.5, -3.1)
-	add_child(dash)
+	_build_body(vehicle)
 	# Rook, the driver.
 	var rook := Humanoid.new()
 	rook.build({"zombie": false,
@@ -189,50 +171,7 @@ func _build() -> void:
 	_gun.position = Vector3(0.1, 1.28, -0.5)
 	_gun.visible = false
 	rook.add_child(_gun)
-	# Steering wheel and dash in front of the driver's seat.
-	var col := Node3D.new()
-	col.position = Vector3(-0.55, 1.45, -3.1)
-	col.rotation.x = deg_to_rad(65.0) # tilted up toward the driver
-	add_child(col)
-	_wheel_spin = Node3D.new()
-	col.add_child(_wheel_spin)
-	var rim := MeshInstance3D.new()
-	var tor := TorusMesh.new()
-	tor.inner_radius = 0.17
-	tor.outer_radius = 0.205
-	tor.rings = 24
-	tor.ring_segments = 8
-	rim.mesh = tor
-	rim.material_override = Mat.flat(Color(0.05, 0.05, 0.06), 0.6)
-	_wheel_spin.add_child(rim)
-	for k in 3:
-		var spoke := MeshInstance3D.new()
-		var sb := BoxMesh.new()
-		sb.size = Vector3(0.03, 0.02, 0.19)
-		spoke.mesh = sb
-		spoke.material_override = rim.material_override
-		spoke.rotation.y = k * TAU / 3.0
-		spoke.position = Vector3(sin(k * TAU / 3.0), 0, cos(k * TAU / 3.0)) * 0.09
-		_wheel_spin.add_child(spoke)
-	var hub := MeshInstance3D.new()
-	var hc := CylinderMesh.new()
-	hc.top_radius = 0.05
-	hc.bottom_radius = 0.05
-	hc.height = 0.05
-	hub.mesh = hc
-	hub.material_override = Mat.emissive(Color(0.3, 0.9, 1.0), 2.0)
-	_wheel_spin.add_child(hub)
-	var shaft := MeshInstance3D.new()
-	var shc := CylinderMesh.new()
-	shc.top_radius = 0.025
-	shc.bottom_radius = 0.03
-	shc.height = 0.4
-	shaft.mesh = shc
-	shaft.material_override = rim.material_override
-	shaft.position = Vector3(0, -0.22, 0)
-	col.add_child(shaft)
-	_vis(Vector3(-0.2, 1.2, -3.35), Vector3(2.2, 0.2, 0.35), Mat.flat(Color(0.08, 0.08, 0.09), 0.6)) # dash
-	_vis(Vector3(-0.55, 1.33, -3.2), Vector3(0.3, 0.02, 0.12), Mat.emissive(Color(0.3, 0.9, 1.0), 1.5)) # gauge strip
+	_build_cockpit()
 	# "Climb aboard" from anywhere around the truck.
 	var it := Interactable.new()
 	it.name = "TruckBoard"
@@ -240,6 +179,7 @@ func _build() -> void:
 	it.radius = 3.5
 	it.position = Vector3(0, 1.0, 3.6)
 	add_child(it)
+	_board_it = it
 	var talk := Interactable.new()
 	talk.name = "RookTalk"
 	talk.configure("rook_talk", "Talk to Rook", 0.0, false)
@@ -256,17 +196,323 @@ func _build() -> void:
 		wheel.position = Vector3(-1.6, 1.2, -2.6) # at the driver's door
 		wheel.enabled = false # after the briefing
 		add_child(wheel)
+		_wheel_it = wheel
 		if level:
 			level.info["interactables"]["TruckWheel"] = wheel
 	# Engine.
 	_engine = AudioStreamPlayer3D.new()
-	_engine.stream = Sfx.streams["saw_loop"][0]
+	_engine.stream = (Sfx.streams["engine_loop"] if Sfx.streams.has("engine_loop") else Sfx.streams["saw_loop"])[0]
 	_engine.pitch_scale = 0.35
-	_engine.volume_db = -8.0
+	_engine.volume_db = -6.0
 	_engine.unit_size = 8.0
 	_engine.autoplay = true
 	add_child(_engine)
-	_bed_zone = AABB(Vector3(-WIDTH * 0.5, BED_HEIGHT - 0.3, -1.3), Vector3(WIDTH, 2.3, 4.9))
+	if Sfx.streams.has("skid_loop"):
+		_skid = AudioStreamPlayer3D.new()
+		_skid.stream = Sfx.streams["skid_loop"][0]
+		_skid.volume_db = -60.0
+		_skid.unit_size = 10.0
+		_skid.autoplay = true
+		add_child(_skid)
+	_place_interactables()
+
+
+var _board_it: Node3D
+var _wheel_it: Node3D
+
+
+## Build (or rebuild) the body of the chosen ride: collision, the model,
+## wheels, lamps, the bed / seats. Called again when the pick changes.
+func _build_body(id: String) -> void:
+	_built = id
+	veh = Vehicles.get_vehicle(id)
+	for n in _shapes:
+		if is_instance_valid(n):
+			n.free()
+	_shapes.clear()
+	if _visual:
+		_visual.free()
+	_visual = Node3D.new()
+	_visual.name = "Visual"
+	add_child(_visual)
+	_wheels.clear()
+	_front_wheels.clear()
+	LENGTH = float(veh["length"])
+	WIDTH = float(veh["width"])
+	var hp_was := hp_frac() if MAX_HP > 0.0 else 1.0
+	MAX_HP = float(veh["hp"])
+	hp = MAX_HP * hp_was
+	var seats: Array = veh["seats"]
+	if seat_peers.size() != seats.size():
+		seat_peers = []
+		for k in seats.size():
+			seat_peers.append(0)
+	if id == "carrier":
+		_build_carrier()
+	else:
+		_build_car(id)
+	_bed_zone = AABB(Vector3(-WIDTH * 0.5, BED_HEIGHT - 0.3, -1.3), Vector3(WIDTH, 2.3, 4.9)) if id == "carrier" else AABB()
+	_place_interactables()
+	if cockpit:
+		_fit_cockpit()
+
+
+func _place_interactables() -> void:
+	if _board_it:
+		_board_it.position = Vector3(0, 1.0, 3.6) if vehicle == "carrier" else Vector3(WIDTH * 0.5 + 0.4, 0.9, 0.6)
+		(_board_it as Interactable).prompt = "Climb aboard the truck" if vehicle == "carrier" else "Get in (passenger seat)"
+	if _wheel_it:
+		var eye: Vector3 = veh["eye"]
+		_wheel_it.position = Vector3(-1.6, 1.2, -2.6) if vehicle == "carrier" else Vector3(-WIDTH * 0.5 - 0.5, 1.0, eye.z)
+		(_wheel_it as Interactable).prompt = "Drive the %s (Rook rides shotgun)" % ("truck" if vehicle == "carrier" else String(veh["name"]).capitalize())
+
+
+func _build_carrier() -> void:
+	var dark := Mat.flat(Color(0.03, 0.03, 0.035), 0.6, 0.4)
+	var hazard := Mat.flat(Color(0.1, 0.1, 0.11), 0.4, 0.7)
+	var model := Humanoid.kit("res://assets/models/carrier.glb")
+	# Collision: chassis, bay floor, bay walls to the firing band, front wall,
+	# roof over the bay, a ramp at the back. The visible hull is the Blender
+	# carrier (tools/blender/vehicles.py): an all-black armoured troop carrier.
+	_solid(Vector3(0, 0.55, 0), Vector3(WIDTH - 0.2, 0.5, LENGTH), null)
+	_solid(Vector3(0, BED_HEIGHT - 0.1, 1.0), Vector3(WIDTH, 0.2, 4.6), null)
+	for side in [-1.0, 1.0]:
+		_solid(Vector3(side * (WIDTH * 0.5 - 0.08), BED_HEIGHT + 0.55, 1.0), Vector3(0.16, 1.1, 4.6), null)
+	_solid(Vector3(0, BED_HEIGHT + 1.0, -1.3), Vector3(WIDTH, 2.0, 0.15), null)
+	_solid(Vector3(0, BED_HEIGHT + 2.02, 1.0), Vector3(WIDTH, 0.14, 4.7), null)
+	var ramp := _solid(Vector3(0, BED_HEIGHT * 0.5 - 0.05, 4.4), Vector3(1.6, 0.12, 2.4), hazard)
+	ramp.rotation.x = -atan2(BED_HEIGHT, 2.3)
+	_solid(Vector3(0, 1.45, -2.45), Vector3(WIDTH - 0.1, 1.5, 2.2), null)
+	if model.has("Carrier_Body"):
+		var body := MeshInstance3D.new()
+		body.mesh = model["Carrier_Body"]
+		body.name = "Body"
+		_visual.add_child(body)
+		for z in [-2.4, 0.2, 2.4]:
+			for side in [-1.0, 1.0]:
+				var wmi := MeshInstance3D.new()
+				wmi.mesh = model["Wheel_0"]
+				wmi.position = Vector3(side * (WIDTH * 0.5 - 0.1), 0.56, z)
+				wmi.scale = Vector3(side, 1, 1)
+				_visual.add_child(wmi)
+				_wheels.append(wmi)
+				if z < -2.0:
+					_front_wheels.append(wmi)
+	else:
+		_vis(Vector3(0, 1.4, 0), Vector3(WIDTH, 2.0, LENGTH), dark)
+	_lamps(Vector3(0.85, 1.0, -3.8), 7.0)
+	var work := OmniLight3D.new()
+	work.light_color = Color(0.4, 0.85, 1.0)
+	work.light_energy = 1.4
+	work.omni_range = 6.0
+	work.position = Vector3(0, BED_HEIGHT + 1.7, 1.0)
+	_visual.add_child(work)
+	_smoke_at([Vector3(-1.2, 0.2, 2.4), Vector3(1.2, 0.2, 2.4)])
+
+
+## One of the cars from rides.glb: a body box to collide with, the model in
+## its paint, four wheels and two headlamps.
+func _build_car(id: String) -> void:
+	var kit := Humanoid.kit(RIDES)
+	var bh := float(veh.get("body_h", 0.9))
+	_solid(Vector3(0, 0.25 + bh * 0.5, 0), Vector3(WIDTH - 0.1, bh, LENGTH - 0.2), null)
+	if kit.has(String(veh["model"])):
+		var body := MeshInstance3D.new()
+		body.mesh = kit[String(veh["model"])]
+		body.name = "Body"
+		var paint := Mat.surface("rusty_metal_02", 1.5, veh["paint"], 0.38, 0.55) if id == "scorcher" or id == "mule" else Mat.flat(veh["paint"], 0.28, 0.45)
+		for i in body.mesh.get_surface_count():
+			var m := body.mesh.surface_get_material(i)
+			if m and m.resource_name == "Paint":
+				body.set_surface_override_material(i, paint)
+		_visual.add_child(body)
+	var wname := String(veh["wheel"])
+	var ws := float(veh["wheel_scale"])
+	var r := (0.36 if wname == "Ride_Wheel" else 0.46) * ws
+	for z in veh["wheel_z"]:
+		for side in [-1.0, 1.0]:
+			if not kit.has(wname):
+				continue
+			var wmi := MeshInstance3D.new()
+			wmi.mesh = kit[wname]
+			wmi.position = Vector3(side * float(veh["wheel_x"]), r, float(z))
+			wmi.scale = Vector3(side * ws, ws, ws)
+			_visual.add_child(wmi)
+			_wheels.append(wmi)
+			if float(z) < 0.0:
+				_front_wheels.append(wmi)
+	_lamps(Vector3(0.65, 0.75, -LENGTH * 0.5 - 0.1), 5.0)
+	var zr: float = float((veh["wheel_z"] as Array)[1])
+	_smoke_at([Vector3(-float(veh["wheel_x"]), 0.15, zr), Vector3(float(veh["wheel_x"]), 0.15, zr)])
+
+
+func _lamps(at: Vector3, energy: float) -> void:
+	for x in [-at.x, at.x]:
+		var hl := SpotLight3D.new()
+		hl.position = Vector3(x, at.y, at.z)
+		hl.light_energy = energy
+		hl.spot_range = 40.0
+		hl.spot_angle = 28.0
+		hl.shadow_enabled = true
+		_visual.add_child(hl)
+
+
+## Tyre smoke at the rear wheels: billows while the ride slides.
+func _smoke_at(points: Array) -> void:
+	_smoke.clear()
+	for pt in points:
+		var ps := CPUParticles3D.new()
+		ps.position = pt
+		ps.emitting = false
+		ps.amount = 40
+		ps.lifetime = 1.4
+		ps.local_coords = false
+		ps.direction = Vector3(0, 1, 0.4)
+		ps.spread = 35.0
+		ps.initial_velocity_min = 0.6
+		ps.initial_velocity_max = 1.8
+		ps.gravity = Vector3(0, 0.4, 0)
+		ps.scale_amount_min = 0.6
+		ps.scale_amount_max = 1.4
+		var curve := Curve.new()
+		curve.add_point(Vector2(0, 0.3))
+		curve.add_point(Vector2(1, 2.2))
+		ps.scale_amount_curve = curve
+		var q := QuadMesh.new()
+		q.size = Vector2(0.9, 0.9)
+		var sm := StandardMaterial3D.new()
+		sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		sm.albedo_texture = Mat.radial_texture(1.0)
+		sm.albedo_color = Color(0.75, 0.74, 0.72, 0.35)
+		sm.vertex_color_use_as_albedo = true
+		q.material = sm
+		ps.mesh = q
+		var grad := Gradient.new()
+		grad.set_color(0, Color(1, 1, 1, 0.8))
+		grad.set_color(1, Color(1, 1, 1, 0.0))
+		ps.color_ramp = grad
+		_visual.add_child(ps)
+		_smoke.append(ps)
+
+
+## The driver's cockpit: a dashboard with lit dials, a centre console with
+## the gear lever and a steering wheel that turns with your hands. Only the
+## local driver sees it, in the cockpit view (player.gd toggles it).
+func _build_cockpit() -> void:
+	var kit := Humanoid.kit(RIDES)
+	cockpit = Node3D.new()
+	cockpit.name = "Cockpit"
+	cockpit.visible = false
+	add_child(cockpit)
+	if kit.has("Cockpit_Dash"):
+		var d := MeshInstance3D.new()
+		d.mesh = kit["Cockpit_Dash"]
+		d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cockpit.add_child(d)
+	var col := Node3D.new() # the column: tilted toward the driver
+	col.position = Vector3(0, -0.36, -0.42)
+	col.rotation.x = deg_to_rad(-22.0)
+	cockpit.add_child(col)
+	cockpit_wheel = Node3D.new()
+	col.add_child(cockpit_wheel)
+	if kit.has("Cockpit_Wheel"):
+		var w := MeshInstance3D.new()
+		w.mesh = kit["Cockpit_Wheel"]
+		w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cockpit_wheel.add_child(w)
+	cockpit_shifter = Node3D.new()
+	cockpit_shifter.position = Vector3(0.42, -0.53, -0.22)
+	cockpit.add_child(cockpit_shifter)
+	if kit.has("Cockpit_Shifter"):
+		var sh := MeshInstance3D.new()
+		sh.mesh = kit["Cockpit_Shifter"]
+		sh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cockpit_shifter.add_child(sh)
+	var glow := OmniLight3D.new() # the dials light your hands a little
+	glow.light_color = Color(0.4, 0.9, 1.0)
+	glow.light_energy = 0.5
+	glow.omni_range = 1.2
+	glow.position = Vector3(0, -0.25, -0.5)
+	cockpit.add_child(glow)
+	_fit_cockpit()
+
+
+func _fit_cockpit() -> void:
+	var eye: Vector3 = veh["eye"]
+	cockpit.position = eye
+	# The carrier's cab is wide and tall; the cars are snug.
+	cockpit.scale = Vector3.ONE * (1.1 if vehicle == "carrier" else 1.0)
+
+
+## Everyone: show the ride the host picked (and Rook's garage preview).
+func set_vehicle(id: String) -> void:
+	if not Vehicles.VEHICLES.has(id):
+		return
+	vehicle = id
+	if _built != id:
+		_build_body(id)
+
+
+## World point where a passenger in seat k sits (their feet).
+func seat_point(k: int) -> Vector3:
+	var seats: Array = veh["seats"]
+	if k < 0 or k >= seats.size():
+		return bed_point()
+	return global_transform * (seats[k] as Vector3)
+
+
+func seat_of(peer: int) -> int:
+	return seat_peers.find(peer)
+
+
+## Host: a passenger wants in. Rook gives up his seat if that's the last one.
+@rpc("any_peer", "call_local", "reliable")
+func request_seat() -> void:
+	if not multiplayer.is_server():
+		return
+	var who := Net.sender_id()
+	if who == 0:
+		who = multiplayer.get_unique_id()
+	if seat_of(who) >= 0 or who == driver_peer:
+		return
+	var k := seat_peers.find(0)
+	if k < 0:
+		k = seat_peers.find(-1) # Rook hops out for you
+	if k < 0:
+		return
+	var sp := seat_peers.duplicate()
+	sp[k] = who
+	seat_peers = sp
+
+
+@rpc("any_peer", "call_local", "reliable")
+func request_leave_seat() -> void:
+	if not multiplayer.is_server():
+		return
+	var who := Net.sender_id()
+	if who == 0:
+		who = multiplayer.get_unique_id()
+	free_seat(who)
+
+
+func free_seat(who: int) -> void:
+	var k := seat_of(who)
+	if k >= 0:
+		var sp := seat_peers.duplicate()
+		sp[k] = 0
+		seat_peers = sp
+
+
+## Where you step out: beside the passenger door.
+func exit_point(k: int) -> Vector3:
+	var seats: Array = veh["seats"]
+	var x := WIDTH * 0.5 + 0.7
+	if k >= 0 and k < seats.size() and (seats[k] as Vector3).x < 0.0:
+		x = -x
+	var z := (seats[k] as Vector3).z if k >= 0 and k < seats.size() else 0.0
+	return global_transform * Vector3(x, 0.2, z)
 
 
 func _solid(pos: Vector3, size: Vector3, mat: Material) -> Node3D:
@@ -276,6 +522,7 @@ func _solid(pos: Vector3, size: Vector3, mat: Material) -> Node3D:
 	cs.shape = shape
 	cs.position = pos
 	add_child(cs)
+	_shapes.append(cs)
 	if mat == null:
 		return cs
 	var mi := MeshInstance3D.new()
@@ -298,21 +545,33 @@ func _vis(pos: Vector3, size: Vector3, mat: Material) -> void:
 	mi.position = pos
 	if pos.y > 1.2:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
+	_visual.add_child(mi)
 
 
 # ---------------------------------------------------------------- queries
 
 ## World-space point in the middle of the flatbed.
 func driver_seat() -> Vector3:
-	return global_transform * Vector3(-0.55, 0.55, -2.55)
+	if vehicle == "carrier":
+		return global_transform * Vector3(-0.55, 0.55, -2.55)
+	var eye: Vector3 = veh["eye"]
+	return global_transform * (eye - Vector3(0, CROUCH_EYE_OFFSET, 0.0))
+
+
+const CROUCH_EYE_OFFSET := 1.0 # a seated (crouched) player's eye is this far above their feet
+
+
+## World position of the driver's eye in the cockpit.
+func eye_point() -> Vector3:
+	return global_transform * (veh["eye"] as Vector3)
 
 
 ## Host: the driver's controls, ~20 times a second.
 @rpc("any_peer", "call_local", "unreliable")
-func drive_input(v: Vector2) -> void:
+func drive_input(v: Vector2, hb: bool = false) -> void:
 	if multiplayer.is_server() and Net.sender_id() == driver_peer:
 		_input = v
+		handbrake = hb
 		_input_age = 0.0
 
 
@@ -326,6 +585,8 @@ func bed_point() -> Vector3:
 
 
 func is_aboard(p) -> bool:
+	if vehicle != "carrier":
+		return seat_of(int(p.peer_id)) >= 0
 	return _bed_zone.has_point(global_transform.affine_inverse() * p.global_position)
 
 
@@ -344,26 +605,38 @@ func hp_frac() -> float:
 # ---------------------------------------------------------------- driving
 
 func _physics_process(delta: float) -> void:
+	if vehicle != _built:
+		_build_body(vehicle)
 	if multiplayer.is_server():
 		_server_drive(delta)
 	else:
 		dist = lerpf(dist, net_dist, minf(delta * 8.0, 1.0))
 	_place(false)
+	_tick_feel(delta)
 	if briefed and not _brief_seen: # late joiners get it through the synchronizer
 		set_briefed()
 	if _rook:
 		_tick_gunner(delta)
 	if delta > 0.0:
 		shown_speed = lerpf(shown_speed, absf(dist - _prev_dist) / delta, minf(delta * 4.0, 1.0))
-		var steer_target := local_steer * 2.4 if driver_peer == multiplayer.get_unique_id() else clampf((lat - _prev_lat) / delta * 0.6, -2.4, 2.4)
+		var st_in := local_steer if driver_peer == multiplayer.get_unique_id() else steer_in
+		var steer_target := st_in * 2.4 if driver_peer != 0 else clampf((lat - _prev_lat) / delta * 0.6, -2.4, 2.4)
 		_steer = lerpf(_steer, steer_target, minf(delta * 8.0, 1.0))
-		if _wheel_spin:
-			_wheel_spin.rotation.y = _steer
+		if cockpit_wheel:
+			cockpit_wheel.rotation.z = -_steer * 0.75 # lock to lock: about 1.5 turns
+		for fw in _front_wheels:
+			(fw as Node3D).rotation.y = -_steer * 0.16
 	_prev_dist = dist
 	_prev_lat = lat
-	_engine.pitch_scale = lerpf(_engine.pitch_scale, 0.3 + speed * 0.05, delta * 3.0)
+	var thr := throttle_in
+	if driver_peer == multiplayer.get_unique_id():
+		thr = -_input.y
+	var rpm := Vehicles.rpm_at(veh, speed, thr)
+	var want_pitch := float(veh.get("engine_pitch", 0.35)) * (0.55 + rpm / float(veh["rpm_max"]) * 1.25)
+	_engine.pitch_scale = lerpf(_engine.pitch_scale, want_pitch, minf(delta * 6.0, 1.0))
+	_engine.volume_db = lerpf(_engine.volume_db, -10.0 + clampf(absf(thr), 0.0, 1.0) * 6.0, minf(delta * 4.0, 1.0))
 	for wmi in _wheels:
-		wmi.rotate_object_local(Vector3.RIGHT, -speed * delta / 0.56)
+		wmi.rotate_object_local(Vector3.RIGHT, -speed * delta / 0.45)
 
 
 ## Rook: at the wheel when nobody else drives; otherwise standing in the bay
@@ -392,17 +665,30 @@ func _tick_gunner(delta: float) -> void:
 		_rook_out = false
 		_rook.position = Vector3(99, 0, 0) # forces the seat / bay placement below
 	var gunner := driver_peer != 0 and state != State.DESTROYED
+	var rook_seat := ROOK_SEAT
+	var rook_bay := ROOK_BAY
+	if vehicle != "carrier":
+		var eye: Vector3 = veh["eye"]
+		rook_seat = eye - Vector3(0, CROUCH_EYE_OFFSET, 0.05)
+		var k := seat_peers.find(-1)
+		if gunner and k < 0:
+			_rook.visible = false # no room: he waits at the garage
+			_gun.visible = false
+			return
+		_rook.visible = true
+		if k >= 0:
+			rook_bay = (veh["seats"] as Array)[k]
 	_gun.visible = gunner
 	if not gunner:
-		if _rook.position != ROOK_SEAT:
-			_rook.position = ROOK_SEAT
+		if _rook.position != rook_seat:
+			_rook.position = rook_seat
 			_rook.rotation = Vector3.ZERO
 			_rook.pose = Humanoid.Pose.CROUCH
 			_rook.animate(0.0, 0.0)
 		return
-	if _rook.position != ROOK_BAY:
-		_rook.position = ROOK_BAY
-		_rook.pose = Humanoid.Pose.NORMAL
+	if _rook.position != rook_bay:
+		_rook.position = rook_bay
+		_rook.pose = Humanoid.Pose.NORMAL if vehicle == "carrier" else Humanoid.Pose.CROUCH
 	_aim_t -= delta
 	if _aim_t <= 0.0:
 		_aim_t = 0.2
@@ -493,22 +779,34 @@ func _server_drive(delta: float) -> void:
 			alive += 1
 			if is_aboard(p) or p.peer_id == driver_peer:
 				aboard += 1
-	var want := max_speed
+	var want := max_speed * clampf(float(veh["top"]) / 15.5, 1.0, 1.35)
 	_input_age += delta
+	# Rook takes a free seat to shoot from when you drive (the cars).
+	if vehicle != "carrier":
+		var rk := seat_peers.find(-1)
+		if driver_peer != 0 and rk < 0 and seat_peers.find(0) >= 0:
+			var sp := seat_peers.duplicate()
+			sp[sp.find(0)] = -1
+			seat_peers = sp
+		elif driver_peer == 0 and rk >= 0:
+			var sp2 := seat_peers.duplicate()
+			sp2[rk] = 0
+			seat_peers = sp2
 	if driver_peer != 0:
 		if _input_age > 0.5:
 			_input = Vector2.ZERO
-		# All yours: W gas, S brake then reverse, nothing = coast to a stop.
-		# A/D steer across the road (only while rolling).
-		if _input.y < -0.2:
-			want = 15.5 * minf(-_input.y, 1.0)
-		elif _input.y > 0.2:
-			want = -4.0 if speed <= 0.3 else 0.0
-		else:
-			want = 0.0
-		lat = clampf(lat + _input.x * delta * minf(absf(speed), 9.0) * 0.9, -lat_limit, lat_limit)
+			handbrake = false
+		# Keys are all-or-nothing: the wheel winds on over a quarter second
+		# and snaps back quicker, like a pad's stick.
+		var st_rate := 4.5 if absf(_input.x) > absf(steer_in) else 7.0
+		steer_in = move_toward(steer_in, _input.x, delta * st_rate)
+		throttle_in = -_input.y
 	else:
+		steer_in = 0.0
+		throttle_in = 1.0 if speed < want - 0.5 else 0.0
 		lat = move_toward(lat, 0.0, delta * 1.5)
+		yaw_off = move_toward(yaw_off, 0.0, delta * 0.8)
+		slip = 0.0
 	var new_state := State.DRIVING
 	if alive == 0 or aboard * 2 < alive or aboard == 0:
 		want = 0.0
@@ -523,11 +821,13 @@ func _server_drive(delta: float) -> void:
 		var old := state
 		state = new_state
 		level.on_truck_state(old, state)
-	var accel := 3.0 if want > speed else 6.0
-	if driver_peer != 0 and _input.y > -0.2 and _input.y < 0.2:
-		accel = 1.6 # coasting: off the gas, she rolls to a stop
-	speed = move_toward(speed, want, delta * accel)
-	dist = maxf(dist + speed * delta, 2.0)
+	if driver_peer != 0:
+		_free_drive(delta, new_state == State.WAITING)
+	else:
+		var accel := 3.0 if want > speed else 6.0
+		speed = move_toward(speed, want, delta * accel)
+		dist = maxf(dist + speed * delta, 2.0)
+		_V = Vector2(0.0, speed)
 	net_dist = dist
 	if dist >= end_dist:
 		state = State.ARRIVED
@@ -538,6 +838,123 @@ func _server_drive(delta: float) -> void:
 		_tick_enemies()
 	if chase and state == State.DRIVING:
 		_chase_tick(delta)
+
+
+## Host: you at the wheel. A small arcade car model in road space:
+## the nose has its own heading (yaw_off), the velocity only swings round to
+## follow it as fast as the tyres grip, so a hard turn at speed - or the
+## handbrake (SPACE) - steps the tail out into a drift. Hitting the edge of
+## the road (the barriers) bounces you back and scrapes the armour.
+func _free_drive(delta: float, hold: bool) -> void:
+	var thr := throttle_in
+	if hold:
+		thr = minf(thr, 0.0) # not everyone's aboard: she won't go
+	var f := Vector2(-sin(yaw_off), cos(yaw_off)) # forward in road space (x right, y along)
+	var r := Vector2(cos(yaw_off), sin(yaw_off)) # right
+	var vf := _V.dot(f)
+	var vr := _V.dot(r)
+	var top := float(veh["top"])
+	# Gas / brake / reverse, with the gearbox's shove fading near the top.
+	if thr > 0.1:
+		if vf < -0.4:
+			vf = move_toward(vf, 0.0, float(veh["brake"]) * delta)
+		else:
+			var g := Vehicles.gear_at(veh, vf, thr)
+			var push := float(veh["accel"]) * thr * (1.15 - 0.25 * float(g) / float((veh["gears"] as Array).size() + 1))
+			vf += push * (1.0 - clampf(vf / top, 0.0, 1.0) * clampf(vf / top, 0.0, 1.0)) * delta
+	elif thr < -0.1:
+		if vf > 0.4:
+			vf = move_toward(vf, 0.0, float(veh["brake"]) * -thr * delta)
+		else:
+			vf = move_toward(vf, -float(veh["reverse"]), float(veh["accel"]) * 0.6 * delta)
+	else:
+		vf = move_toward(vf, 0.0, (0.9 + 0.012 * vf * vf) * delta) # rolling resistance and drag
+	if handbrake:
+		vf = move_toward(vf, 0.0, 4.0 * delta)
+	# Tyres: sideways speed bleeds away by grip; less with the handbrake,
+	# and less when you're hard on the gas through a turn (power oversteer).
+	var grip := float(veh["grip"])
+	if handbrake:
+		grip = float(veh["hb_grip"])
+	elif thr > 0.6 and absf(steer_in) > 0.4 and vf > top * 0.45:
+		grip *= 0.55
+	vr *= exp(-grip * delta)
+	# Steering: turn rate grows with speed, softens near the top, flips in reverse.
+	var spd_k := clampf(absf(vf) / 5.0, 0.0, 1.0) * lerpf(1.0, 0.62, clampf(absf(vf) / top, 0.0, 1.0))
+	var target_rate := -steer_in * float(veh["turn"]) * spd_k * signf(vf if absf(vf) > 0.1 else 1.0)
+	if handbrake:
+		target_rate *= 1.6
+	# Self-centre: off the wheel she straightens up with the road.
+	if absf(steer_in) < 0.1 and not handbrake:
+		target_rate += -yaw_off * 1.2 * clampf(absf(vf) / 8.0, 0.2, 1.0)
+	_yaw_rate = lerpf(_yaw_rate, target_rate, minf(delta * (9.0 if grip > 4.0 else 4.0), 1.0))
+	# The nose can only swing so far from the road's line: further while drifting.
+	var lim := 1.25 if handbrake or absf(vr) > 2.0 else 0.95
+	yaw_off = clampf(yaw_off + _yaw_rate * delta, -1.25, 1.25)
+	if absf(yaw_off) > lim:
+		yaw_off = move_toward(yaw_off, signf(yaw_off) * lim, delta * 1.5)
+	f = Vector2(-sin(yaw_off), cos(yaw_off))
+	r = Vector2(cos(yaw_off), sin(yaw_off))
+	_V = f * vf + r * vr
+	speed = vf
+	slip = vr
+	# Integrate along / across the road.
+	dist = maxf(dist + _V.y * delta, 2.0)
+	lat += _V.x * delta
+	_hit_t -= delta
+	if absf(lat) > lat_limit:
+		var side := signf(lat)
+		lat = side * lat_limit
+		var hit := absf(_V.x)
+		_V.x = -side * hit * 0.25
+		_V.y *= 0.9
+		yaw_off *= 0.6
+		_yaw_rate = 0.0
+		if hit > 3.0 and _hit_t <= 0.0:
+			_hit_t = 0.4
+			damage(hit * 1.2)
+			_scrape.rpc(hit)
+	# Wrecks across the road: you stop dead against them.
+	for s in stops:
+		if dist < s and dist > s - 7.5 - LENGTH * 0.5:
+			var hit2 := _V.y
+			dist = s - 7.5 - LENGTH * 0.5
+			_V.y = minf(_V.y, 0.0)
+			if hit2 > 4.0 and _hit_t <= 0.0:
+				_hit_t = 0.6
+				damage(hit2 * 2.0)
+				_scrape.rpc(hit2)
+
+
+## Everyone: a scrape or a crash - sparks, a crunch, a jolt for the driver.
+@rpc("authority", "call_local", "unreliable")
+func _scrape(force: float) -> void:
+	var at := global_transform * Vector3(signf(lat) * WIDTH * 0.5, 0.8, -LENGTH * 0.3)
+	Sfx.play_3d("slam", at, clampf(force * 0.8, 0.0, 8.0), 0.15)
+	Fx.burst(level.fx_root if level else self, at, Color(1.0, 0.8, 0.4), int(clampf(force * 2.0, 6.0, 30.0)))
+	if level and level.local_player and level.local_player.peer_id == driver_peer:
+		level.local_player.shake = maxf(level.local_player.shake, clampf(force * 0.25, 0.5, 2.0))
+
+
+## Everyone: the ride leans into turns, squats under power, dives on the
+## brakes; tyre smoke and a squeal while it slides.
+func _tick_feel(delta: float) -> void:
+	if _visual == null:
+		return
+	var lean := clampf(-steer_in * absf(speed) * 0.006 + slip * 0.012, -0.07, 0.07)
+	var pitch := clampf(throttle_in * 0.018, -0.03, 0.03) if absf(speed) > 1.0 or throttle_in > 0.1 else 0.0
+	_visual.rotation.z = lerpf(_visual.rotation.z, lean, minf(delta * 5.0, 1.0))
+	_visual.rotation.x = lerpf(_visual.rotation.x, pitch, minf(delta * 4.0, 1.0))
+	var sliding := absf(slip) > 2.2 or (handbrake and absf(speed) > 4.0)
+	for ps in _smoke:
+		(ps as CPUParticles3D).emitting = sliding
+	if _skid:
+		_skid.volume_db = lerpf(_skid.volume_db, -2.0 if sliding else -60.0, minf(delta * 8.0, 1.0))
+		_skid.pitch_scale = 0.9 + clampf(absf(slip) * 0.03, 0.0, 0.4)
+	if sliding and driver_peer == multiplayer.get_unique_id():
+		drift_score += absf(slip) * absf(speed) * delta * 2.0
+	elif drift_score > 0.0 and driver_peer == multiplayer.get_unique_id():
+		drift_score = move_toward(drift_score, 0.0, delta * 400.0)
 
 
 ## Host: the Glass Flats hunt the engine noise. Packs of chasers burst out
@@ -631,11 +1048,8 @@ func _place(snap: bool) -> void:
 		target_yaw = atan2(-dir.x, -dir.z)
 	_yaw = target_yaw if snap else lerp_angle(_yaw, target_yaw, minf(get_physics_process_delta_time() * 2.5, 1.0))
 	var b := Basis(Vector3.UP, _yaw)
-	var steer := 0.0
-	if driver_peer != 0:
-		steer = -_input.x * 0.18 * clampf(absf(speed) / 4.0, 0.0, 1.0) * (-1.0 if speed < -0.1 else 1.0)
 	pos += b.x * lat
-	global_transform = Transform3D(Basis(Vector3.UP, _yaw + steer), Vector3(pos.x, 0.0, pos.z))
+	global_transform = Transform3D(Basis(Vector3.UP, _yaw + yaw_off), Vector3(pos.x, 0.0, pos.z))
 
 
 ## Everyone: blow it up.

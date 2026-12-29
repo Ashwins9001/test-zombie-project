@@ -3478,7 +3478,7 @@ func waypoint() -> Dictionary:
 		if rt != null and is_instance_valid(rt) and rt.enabled:
 			return {"pos": rt.global_position + Vector3.UP * 1.3, "label": "TALK TO ROOK", "color": green}
 	if truck and truck.state != TruckScript.State.ARRIVED and truck.state != TruckScript.State.DESTROYED and not truck.is_aboard(me) and truck.driver_peer != me.peer_id:
-		return {"pos": truck.global_position + Vector3.UP * 3.0, "label": "GET ON THE WAR RIG" if chapter.get("truck", {}).get("chase", false) else "GET ON THE TRUCK", "color": green}
+		return {"pos": truck.global_position + Vector3.UP * (3.0 if truck.vehicle == "carrier" else 1.8), "label": "GET ON THE WAR RIG" if chapter.get("truck", {}).get("chase", false) else ("GET ON THE TRUCK" if truck.vehicle == "carrier" else "GET IN THE CAR"), "color": green}
 	var wc = info["interactables"].get("WonderCase")
 	if wc != null and is_instance_valid(wc) and wc.enabled and wc.visible and me.global_position.distance_to(wc.global_position) < 70.0:
 		return {"pos": wc.global_position + Vector3.UP * 1.2, "label": "WONDER CASE", "color": Color(0.75, 0.4, 1.0)}
@@ -4005,16 +4005,19 @@ func request_interact(node_name: String) -> void:
 			_interact_done.rpc(node_name)
 			_intel_downloaded.rpc()
 		"rook_talk":
-			if truck == null or truck.briefed:
+			if truck == null or truck.briefed or _brief_started:
 				return
-			_interact_done.rpc(node_name)
-			_rook_briefing.rpc(sender)
-			get_tree().create_timer(9.5 if not Game.cmd.has("autoshelter") else 1.0).timeout.connect(func():
-				if truck and not truck.briefed:
-					_rook_briefed.rpc())
+			# The Run: Rook's garage first (dev runs take --vehicle=ID or the carrier).
+			var auto := Game.cmd.has("autoshelter") or Game.cmd.has("autobrief") or Game.cmd.has("vehicle")
+			if truck.drivable and not auto:
+				_open_garage.rpc_id(sender, truck.vehicle)
+				return
+			_start_briefing(sender, String(Game.cmd.get("vehicle", truck.vehicle)))
 		"truck_wheel":
 			if truck == null or not truck.briefed:
 				return
+			if truck.driver_peer == 0 and truck.seat_of(sender) >= 0:
+				truck.free_seat(sender) # from the passenger seat round to the wheel
 			if truck.driver_peer == 0:
 				truck.driver_peer = sender
 			elif truck.driver_peer == sender:
@@ -4118,7 +4121,8 @@ func _grant_item(item: String) -> void:
 @rpc("authority", "call_local", "reliable")
 func _rook_briefing(_talker: int) -> void:
 	var chase: bool = chapter.get("truck", {}).get("chase", false)
-	hud.show_line("ROOK", "There you are. Name's Rook. This rig is the only thing with wheels between here and the survey station.")
+	var ride := "This rig" if truck == null or truck.vehicle == "carrier" else ("The %s" % String(truck.veh["name"]).replace("THE ", "").capitalize())
+	hud.show_line("ROOK", "There you are. Name's Rook. %s is the only thing with wheels between here and the survey station." % ride)
 	get_tree().create_timer(3.6).timeout.connect(func():
 		hud.show_line("ROOK", "Engine noise brings them running across the Flats. Once we roll, we don't stop for anything." if chase else "Once we roll, we don't stop for anything."))
 	get_tree().create_timer(7.0).timeout.connect(func():
@@ -4128,13 +4132,49 @@ func _rook_briefing(_talker: int) -> void:
 			hud.show_line("ROOK", "Climb in the back and keep them off us. I'll drive."))
 
 
+var _brief_started := false
+
+
+## Host: the ride is picked; Rook gives his briefing.
+func _start_briefing(sender: int, vehicle_id: String) -> void:
+	if _brief_started or truck == null:
+		return
+	_brief_started = true
+	truck.set_vehicle(vehicle_id)
+	_interact_done.rpc("RookTalk")
+	_rook_briefing.rpc(sender)
+	get_tree().create_timer(9.5 if not Game.cmd.has("autoshelter") else 1.0).timeout.connect(func():
+		if truck and not truck.briefed:
+			_rook_briefed.rpc())
+
+
+## The talker: open Rook's garage.
+@rpc("authority", "call_local", "reliable")
+func _open_garage(current: String) -> void:
+	hud.open_garage(current, func(id: String): request_vehicle.rpc_id(1, id))
+	hud.show_line("ROOK", "Before we roll: pick a ride. The carrier's slow but it'll take a beating.")
+
+
+## Host: the talker picked a ride from the garage.
+@rpc("any_peer", "call_local", "reliable")
+func request_vehicle(id: String) -> void:
+	if not multiplayer.is_server():
+		return
+	_start_briefing(Net.sender_id(), id)
+
+
 ## Everyone: the briefing's done; the wheel unlocks and Rook heads for his seat.
 @rpc("authority", "call_local", "reliable")
 func _rook_briefed() -> void:
 	if truck == null:
 		return
 	truck.set_briefed()
-	if truck.drivable:
+	if Game.cmd.has("autodrive") and multiplayer.is_server(): # dev: take the wheel
+		get_tree().create_timer(1.0).timeout.connect(func(): request_interact("TruckWheel"))
+	if truck.drivable and truck.vehicle != "carrier":
+		hud.set_objective("Drive (E at the driver's door), or get in a passenger seat and Rook drives")
+		hud.show_center("DRIVE: press E at the driver's door - Rook rides shotgun\nRIDE: E at the passenger side - shoot from your seat", 6.0)
+	elif truck.drivable:
 		hud.set_objective("Drive the truck (E at the driver's door), or climb in the back and Rook drives")
 		hud.show_center("DRIVE: press E at the driver's door - Rook takes the gun\nRIDE: climb in the back - Rook drives", 6.0)
 	else:
@@ -4149,14 +4189,14 @@ func _driver_changed(peer: int) -> void:
 	var wheel = info["interactables"].get("TruckWheel")
 	var me := multiplayer.get_unique_id()
 	if wheel:
-		wheel.prompt = "Hand the wheel back to Rook" if peer == me else "Drive the truck (Rook takes the gun)"
+		wheel.prompt = "Hand the wheel back to Rook" if peer == me else ("Drive the truck (Rook takes the gun)" if truck.vehicle == "carrier" else "Drive (Rook rides shotgun)")
 		wheel.enabled = truck.briefed and (peer == 0 or peer == me)
 	if local_player and is_instance_valid(local_player):
 		local_player.set_driving(peer == me)
 	if peer == 0:
-		hud.show_line("ROOK", "My rig again. Get in the back and shoot!")
+		hud.show_line("ROOK", "My rig again. Get in the back and shoot!" if truck.vehicle == "carrier" else "My wheel again. Get in and shoot!")
 	elif peer == me:
-		hud.show_line("ROOK", "She's all yours. W for gas, S to brake. Let go and she rolls to a stop. I've got the gun.")
+		hud.show_line("ROOK", "She's all yours. W for gas, S to brake, SPACE for the handbrake if you want her sideways. I've got the gun.")
 	else:
 		hud.show_line("ROOK", "%s's driving. Lord help us." % Net.players.get(peer, {}).get("name", "Someone") if Net.players.get(peer) is Dictionary else "Someone else is driving.")
 

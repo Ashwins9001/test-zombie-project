@@ -676,6 +676,62 @@ VOICES = {
 }
 
 
+# ---------------------------------------------------------------- vehicles
+def _seamless(x, fade):
+    """Crossfade the tail into the head so the sample loops without a click."""
+    n = int(fade * SR)
+    head, tail = x[:n].copy(), x[-n:]
+    w = np.linspace(0, 1, n)
+    out = x[:-n].copy()
+    out[:n] = head * w + tail * (1 - w)
+    return out
+
+
+def engine_loop(seed):
+    """A big V8 at idle-ish revs (the game pitches it up with the rpm):
+    a lumpy firing pulse train, a saw body and some intake noise."""
+    global rng
+    rng = np.random.default_rng(seed)
+    dur = 2.25
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    f0 = 48.0
+    ph = 2 * np.pi * f0 * t
+    saw = 2 * ((f0 * t) % 1.0) - 1
+    body = lp(saw, 700) * 0.6 + np.sin(ph) * 0.5 + np.sin(2 * ph + 0.4) * 0.3
+    # Firing pulses: 4 per cycle, uneven (the cross-plane lope).
+    pulse = np.zeros(n)
+    k = 0
+    tt = 0.0
+    while tt < dur:
+        i = int(tt * SR)
+        L = min(int(0.012 * SR), n - i)
+        if L > 0:
+            pulse[i:i + L] += np.exp(-np.arange(L) / (0.003 * SR)) * (1.0 if k % 4 != 2 else 0.65)
+        k += 1
+        tt += 1.0 / (f0 * 4) * (1.0 + (0.08 if k % 2 else -0.08))
+    pulse = bp(pulse * 4.0 + noise(n) * 0.05, 60, 900)
+    intake = bp(noise(n), 300, 1800) * 0.08
+    x = body * 0.6 + pulse * 1.3 + intake
+    x *= 1.0 + 0.12 * np.sin(2 * np.pi * 3.0 * t)
+    x = np.tanh(x * 1.8)
+    return finish(_seamless(x, 0.25), peak=0.8)
+
+
+def skid_loop(seed):
+    """Tyre squeal: a wavering resonant whine over a hiss of rubber."""
+    global rng
+    rng = np.random.default_rng(seed)
+    dur = 1.6
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    f = 1350 + 120 * np.sin(2 * np.pi * 5.5 * t) + 60 * np.sin(2 * np.pi * 13 * t)
+    whine = np.sin(2 * np.pi * np.cumsum(f) / SR) * 0.5 + np.sin(2 * np.pi * np.cumsum(f * 2.02) / SR) * 0.18
+    hiss = bp(noise(n), 900, 4200) * 0.6
+    x = resonator(hiss, 1400, 220) * 0.6 + whine * (0.7 + 0.3 * np.sin(2 * np.pi * 2.1 * t)) + hiss * 0.4
+    return finish(_seamless(np.tanh(x * 1.5), 0.2), peak=0.7)
+
+
 # ---------------------------------------------------------------- main
 def main():
     want = sys.argv[1:]
@@ -689,6 +745,8 @@ def main():
     for name, count in SAWS.items():
         for i in range(count):
             jobs.append((name, i, lambda s, name=name: saw_sound(name, s)))
+    for name, fn in (("engine_loop", engine_loop), ("skid_loop", skid_loop)):
+        jobs.append((name, 0, fn))
     for name, (count, fn) in VOICES.items():
         for i in range(count):
             jobs.append((name, i, fn))

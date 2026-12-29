@@ -13,6 +13,8 @@ const SettingsPanel = preload("res://scripts/ui/settings_panel.gd")
 const HeliHud = preload("res://scripts/ui/heli_hud.gd")
 const Waymarker = preload("res://scripts/ui/waymarker.gd")
 const Mat = preload("res://scripts/fx/materials.gd")
+const DriveDash = preload("res://scripts/ui/drive_dash.gd")
+const Vehicles = preload("res://data/vehicles.gd")
 
 var level = null
 
@@ -46,6 +48,12 @@ var truck_bar: ProgressBar
 ## Driving HUD (The Run, at the wheel): speed, where you are across the road,
 ## distance to go, controls, and that Rook is on the gun.
 var drive_panel: PanelContainer
+var dash: Control
+var dash_keys: Label
+var garage: Control
+var _garage_pick := ""
+var _garage_cb: Callable
+var _garage_labels := {}
 var drive_speed: Label
 var drive_info: Label
 var drive_lane: ProgressBar
@@ -343,6 +351,20 @@ void fragment() {
 	dv.add_child(drive_info)
 	dv.add_child(UI.label("W gas   S brake/reverse   A / D steer   T camera   E hand back", 14, Color(0.75, 0.8, 0.85)))
 	drive_panel.visible = false
+	# The real instruments (scripts/ui/drive_dash.gd) replace the old panel.
+	dash = DriveDash.new()
+	dash.level = level
+	dash.visible = false
+	root.add_child(dash)
+	dash_keys = UI.label("W gas   S brake / reverse   A / D steer   SPACE handbrake   T view   E hand back", 14, Color(0.8, 0.85, 0.9, 0.8))
+	root.add_child(dash_keys)
+	dash_keys.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	dash_keys.offset_left = -360
+	dash_keys.offset_right = 360
+	dash_keys.offset_top = -262
+	dash_keys.offset_bottom = -240
+	dash_keys.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	dash_keys.visible = false
 
 	# Arcade kill combo, right of the crosshair.
 	combo_label = UI.label("", 30, Color(1.0, 0.8, 0.3))
@@ -693,7 +715,11 @@ func _update_team() -> void:
 
 func set_driving(on: bool) -> void:
 	_driving = on
-	drive_panel.visible = on
+	drive_panel.visible = false
+	dash.visible = on
+	dash_keys.visible = on
+	if on:
+		get_tree().create_timer(12.0).timeout.connect(func(): dash_keys.visible = false)
 
 
 func _update_truck() -> void:
@@ -702,8 +728,9 @@ func _update_truck() -> void:
 	if not truck_box.visible:
 		drive_panel.visible = false
 		return
-	drive_panel.visible = _driving
-	if _driving:
+	drive_panel.visible = false
+	dash.visible = _driving
+	if _driving and drive_panel.visible:
 		drive_speed.text = "%d km/h" % int(round(float(t.shown_speed) * 3.6))
 		var lim: float = maxf(float(t.lat_limit), 1.0)
 		drive_lane.value = (float(t.lat) / lim * 0.5 + 0.5) * 100.0
@@ -721,7 +748,7 @@ func _update_truck() -> void:
 			status = "  -  ARRIVED"
 		Truck.State.DESTROYED:
 			status = "  -  DESTROYED"
-	truck_label.text = ("ROOK'S WAR RIG" if level.chapter.get("truck", {}).get("chase", false) else "ROOK'S TRUCK") + status
+	truck_label.text = ("ROOK'S WAR RIG" if level.chapter.get("truck", {}).get("chase", false) else ("ROOK'S TRUCK" if t.vehicle == "carrier" else String(t.veh["name"]))) + status
 
 
 func _update_boss() -> void:
@@ -795,8 +822,101 @@ func _build_menu() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	# Clicking the window grabs the mouse again (e.g. after alt-tab).
-	if event is InputEventMouseButton and event.pressed and not menu.visible and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	if event is InputEventMouseButton and event.pressed and not menu.visible and not (garage and garage.visible) and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+## Rook's garage: pick the ride for the run. Browsing swaps the parked
+## vehicle so you can walk round it; TAKE IT tells the host.
+func open_garage(current: String, on_pick: Callable) -> void:
+	_garage_cb = on_pick
+	if garage == null:
+		_build_garage()
+	garage.visible = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var p = level.local_player if level else null
+	if p and is_instance_valid(p):
+		p.input_enabled = false
+	_garage_show(current)
+
+
+func _build_garage() -> void:
+	garage = PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.01, 0.015, 0.03, 0.88)
+	sb.border_color = Color(1.0, 0.6, 0.25, 0.8)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(6)
+	sb.set_content_margin_all(18)
+	garage.add_theme_stylebox_override("panel", sb)
+	root.add_child(garage)
+	garage.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	garage.offset_left = -560
+	garage.offset_right = -30
+	garage.offset_top = -270
+	garage.offset_bottom = 270
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	garage.add_child(v)
+	v.add_child(UI.label("ROOK'S GARAGE", 30, Color(1.0, 0.75, 0.4)))
+	v.add_child(UI.label("\"Pick your ride. I'll keep the rest running.\"", 15, Color(0.8, 0.8, 0.85)))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	v.add_child(row)
+	for id in Vehicles.ORDER:
+		var b := UI.button(String(Vehicles.VEHICLES[id]["name"]).replace("THE ", "").replace("ROOK'S ", ""), func(): _garage_show(id), 96)
+		b.add_theme_font_size_override("font_size", 13)
+		b.custom_minimum_size = Vector2(96, 40)
+		row.add_child(b)
+	_garage_labels["name"] = UI.label("", 26, Color(1, 1, 1))
+	v.add_child(_garage_labels["name"])
+	_garage_labels["kind"] = UI.label("", 15, Color(1.0, 0.75, 0.4))
+	v.add_child(_garage_labels["kind"])
+	_garage_labels["desc"] = UI.label("", 15, Color(0.85, 0.88, 0.92))
+	(_garage_labels["desc"] as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	(_garage_labels["desc"] as Label).custom_minimum_size = Vector2(480, 44)
+	v.add_child(_garage_labels["desc"])
+	for st in [["top", "TOP SPEED"], ["accel", "ACCELERATION"], ["grip", "GRIP"], ["drift", "DRIFT"], ["hp", "ARMOUR"]]:
+		var h := HBoxContainer.new()
+		var l := UI.label(String(st[1]), 14, Color(0.7, 0.75, 0.8))
+		l.custom_minimum_size = Vector2(140, 22)
+		h.add_child(l)
+		var bar := UI.bar(Color(1.0, 0.65, 0.3), 10.0)
+		bar.custom_minimum_size = Vector2(330, 14)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		h.add_child(bar)
+		v.add_child(h)
+		_garage_labels[st[0]] = bar
+	_garage_labels["seats"] = UI.label("", 14, Color(0.7, 0.75, 0.8))
+	v.add_child(_garage_labels["seats"])
+	v.add_child(UI.button("TAKE IT", func(): _garage_take(), 200))
+
+
+func _garage_show(id: String) -> void:
+	_garage_pick = id
+	var veh: Dictionary = Vehicles.get_vehicle(id)
+	(_garage_labels["name"] as Label).text = String(veh["name"])
+	(_garage_labels["kind"] as Label).text = String(veh["kind"]).to_upper()
+	(_garage_labels["desc"] as Label).text = String(veh["desc"])
+	(_garage_labels["top"] as ProgressBar).value = float(veh["top"]) / 30.0 * 100.0
+	(_garage_labels["accel"] as ProgressBar).value = float(veh["accel"]) / 8.0 * 100.0
+	(_garage_labels["grip"] as ProgressBar).value = float(veh["grip"]) / 8.5 * 100.0
+	(_garage_labels["drift"] as ProgressBar).value = (1.0 - float(veh["hb_grip"]) / 2.8) * 100.0 + 8.0
+	(_garage_labels["hp"] as ProgressBar).value = float(veh["hp"]) / 500.0 * 100.0
+	var seats: Array = veh["seats"]
+	(_garage_labels["seats"] as Label).text = "CREW: a walled troop bay for the whole squad" if seats.is_empty() else "CREW: driver + %d seats (everyone can shoot)" % seats.size()
+	if level and level.truck and is_instance_valid(level.truck):
+		level.truck.set_vehicle(id) # preview it where it's parked
+
+
+func _garage_take() -> void:
+	garage.visible = false
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	var p = level.local_player if level else null
+	if p and is_instance_valid(p):
+		p.input_enabled = true
+	if _garage_cb.is_valid():
+		_garage_cb.call(_garage_pick)
 
 
 func toggle_menu() -> void:

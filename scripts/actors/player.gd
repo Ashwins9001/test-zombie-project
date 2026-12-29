@@ -655,6 +655,7 @@ func _local_physics(delta: float) -> void:
 	if driving:
 		_drive_physics(delta)
 		return
+	_tick_seat()
 	if ice_climbing:
 		_climb_physics(delta)
 		return
@@ -816,7 +817,17 @@ func _local_physics(delta: float) -> void:
 					_try_mantle() # hold jump into a ledge to climb it
 	_update_stamina(delta, sprinting)
 	_update_collision_height(delta)
-	if _mantle_t >= 0.0:
+	if _seat_k >= 0 and level.truck and is_instance_valid(level.truck):
+		# A passenger: sat in the seat, free to look round and shoot.
+		crouched = true
+		sliding = false
+		velocity = Vector3.ZERO
+		_fall_speed = 0.0
+		global_position = level.truck.seat_point(_seat_k)
+		_follow_ride_yaw(level.truck)
+		if can_act and Input.is_action_just_pressed("jump"):
+			level.truck.request_leave_seat.rpc_id(1)
+	elif _mantle_t >= 0.0:
 		_mantle_tick(delta)
 	else:
 		if not is_on_floor():
@@ -1716,6 +1727,7 @@ func _update_items(delta: float) -> void:
 
 # ---------------------------------------------------------------- class abilities
 
+const Vehicles = preload("res://data/vehicles.gd")
 const Classes = preload("res://data/classes.gd")
 var spec := "jetstriker" # specialist class (data/classes.gd), synced
 var cloaked := false # Wraith cloak active (synced: others render us faint; infected ignore us)
@@ -2097,7 +2109,9 @@ func _complete_interaction() -> void:
 					global_position = level.heli.seat(maxi(ids.find(peer_id), 0))
 					velocity = Vector3.ZERO
 			"board":
-				if level.truck:
+				if level.truck and level.truck.vehicle != "carrier":
+					level.truck.request_seat.rpc_id(1)
+				elif level.truck:
 					global_position = level.truck.bed_point()
 					velocity = Vector3.ZERO
 	else:
@@ -2797,6 +2811,25 @@ func _remote_pilot() -> bool:
 
 
 var driving := false
+var _seat_k := -1 # passenger seat in one of Rook's cars (-1 = not seated)
+
+
+## Passengers: the host's seat list (synced on the ride) says where we sit.
+func _tick_seat() -> void:
+	var t = level.truck if level and level.truck and is_instance_valid(level.truck) else null
+	var k: int = t.seat_of(peer_id) if t and is_local and not dead else -1
+	if k == _seat_k:
+		return
+	if k >= 0 and _seat_k < 0:
+		add_collision_exception_with(t)
+		_last_ride_yaw = t.global_rotation.y
+		level.hud.show_center("SEATED - shoot from the window\nSPACE to hop out", 2.5)
+	elif k < 0 and _seat_k >= 0 and t:
+		remove_collision_exception_with(t)
+		global_position = t.exit_point(_seat_k)
+		velocity = Vector3.ZERO
+		crouched = false
+	_seat_k = k
 
 func set_driving(on: bool) -> void:
 	if on == driving:
@@ -2806,16 +2839,25 @@ func set_driving(on: bool) -> void:
 	level.hud.set_driving(on)
 	crouched = false
 	sliding = false
+	var t = level.truck if level.truck and is_instance_valid(level.truck) else null
 	if on:
-		level.hud.show_center("YOU'RE DRIVING\nW gas   S brake / reverse   A / D steer   (let go and she coasts to a stop)\nMouse looks around   %s switches chase / roof view   E hands the wheel back" % _key_name("camera_toggle"), 5.0)
+		level.hud.show_center("YOU'RE DRIVING\nW gas   S brake / reverse   A / D steer   SPACE handbrake (drift!)\nMouse looks around   %s: cockpit / chase / bonnet view   E hands the wheel back" % _key_name("camera_toggle"), 6.0)
 		drive_view = 0
-		if level.truck and is_instance_valid(level.truck):
-			rotation.y = level.truck.global_rotation.y # start looking down the road
-			head.rotation.x = -0.18
+		if t:
+			rotation.y = t.global_rotation.y # start looking down the road
+			head.rotation.x = -0.08
+			_last_ride_yaw = t.global_rotation.y
+			add_collision_exception_with(t)
 	else:
 		camera.position = Vector3.ZERO
-		if level.truck and is_instance_valid(level.truck):
-			global_position = level.truck.bed_point()
+		if t:
+			t.cockpit.visible = false
+			remove_collision_exception_with(t)
+			if t.vehicle == "carrier":
+				global_position = t.bed_point()
+			else: # out of the driver's seat into a passenger seat (if there's one)
+				global_position = t.global_transform * Vector3(-t.WIDTH * 0.5 - 0.8, 0.2, 0.0)
+				t.request_seat.rpc_id(1)
 			velocity = Vector3.ZERO
 
 
@@ -2827,24 +2869,43 @@ func _drive_physics(_delta: float) -> void:
 		return
 	velocity = Vector3.ZERO
 	move_speed = 0.0
+	crouched = t.vehicle != "carrier" # sat low in a car
 	global_position = t.driver_seat()
+	_follow_ride_yaw(t)
 	var v := Vector2.ZERO
+	var hb := false
 	if _can_act():
 		v = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+		hb = Input.is_action_pressed("jump")
+		if Game.cmd.has("autodrive"): # dev: weave down the road, flicking the handbrake
+			var at := Time.get_ticks_msec() * 0.001
+			v = Vector2(sin(at * 0.9) * 0.9, -1.0)
+			hb = fmod(at, 6.0) < 0.6
+			if fmod(at, 3.0) < 0.05:
+				print("[autodrive] dist %.0f lat %.1f speed %.1f yaw_off %.2f slip %.1f hp %.0f seats %s gear %d" % [t.dist, t.lat, t.speed, t.yaw_off, t.slip, t.hp, str(t.seat_peers), Vehicles.gear_at(t.veh, t.speed, 1.0)])
 		if Input.is_action_just_pressed("interact"):
 			level.request_interact.rpc_id(1, "TruckWheel")
 		if Input.is_action_just_pressed("camera_toggle"):
-			drive_view = 1 - drive_view
-	t.drive_input.rpc_id(1, v)
+			drive_view = (drive_view + 1) % 3
+	t.drive_input.rpc_id(1, v, hb)
 	t.local_steer = v.x
 	_drive_camera(t)
 	_sync_out()
 
 
-## The driver's camera: you can't see out of the armoured cab, so it's a
-## chase camera behind the rig (the mouse swings it around), or a low view
-## off the cab roof over the nose.
-var drive_view := 0 # 0 = chase, 1 = roof
+## In a moving ride your view turns with it (you look relative to the car).
+var _last_ride_yaw := 0.0
+
+func _follow_ride_yaw(t) -> void:
+	var y: float = t.global_rotation.y
+	rotation.y += wrapf(y - _last_ride_yaw, -PI, PI)
+	_last_ride_yaw = y
+
+
+## The driver's camera: 0 = the cockpit (your eyes in the driver's seat,
+## dashboard, wheel and gear lever in front of you), 1 = a chase camera
+## behind the ride (the mouse swings it round), 2 = low over the bonnet.
+var drive_view := 0
 
 func _key_name(action: String) -> String:
 	for e in InputMap.action_get_events(action):
@@ -2856,8 +2917,12 @@ func _drive_camera(t) -> void:
 	view_model.visible = false
 	var look := -head.global_transform.basis.z
 	var pos: Vector3
-	if drive_view == 1:
-		pos = t.global_transform * Vector3(-0.3, 3.3, -1.7)
+	t.cockpit.visible = drive_view == 0
+	if drive_view == 0:
+		camera.global_position = t.eye_point()
+		return
+	if drive_view == 2:
+		pos = t.global_transform * (Vector3(0.0, 3.3, -1.7) if t.vehicle == "carrier" else Vector3(0.0, float(t.veh.get("body_h", 0.9)) + 0.65, -t.LENGTH * 0.5 + 0.6))
 	else:
 		var focus: Vector3 = t.global_position + Vector3.UP * 2.4
 		pos = focus - look * 11.0 + Vector3.UP * 1.4
