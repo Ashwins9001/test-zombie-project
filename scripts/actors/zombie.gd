@@ -909,7 +909,7 @@ func _sync_out() -> void:
 
 
 func _valid_target() -> bool:
-	return target != null and is_instance_valid(target) and not target.dead and not level.is_safe(target.global_position)
+	return target != null and is_instance_valid(target) and not target.dead and not level.is_safe(target.global_position) and not target.get("ice_climbing")
 
 
 func _tick_idle(delta: float) -> float:

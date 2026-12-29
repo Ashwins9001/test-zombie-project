@@ -72,6 +72,9 @@ var _was_floor := true
 var _fall_speed := 0.0
 const FALL_SAFE := 10.5 # m/s at landing before fall damage starts
 var land_dip := 0.0 # camera dip on landing
+var _cam_bob_phase := 0.0 # first-person stride bob (see the camera block in _physics_process)
+var _cam_bob_amp := 0.0
+var _cam_lean := 0.0
 # Gunplay: recoil climbs over a burst and mostly recovers when you let go.
 var _burst := 0
 var _burst_t := 0.0
@@ -360,6 +363,8 @@ func _setup_local() -> void:
 		get_tree().create_timer(1.5).timeout.connect(_build_barricade)
 	if Game.cmd.has("weapon"): # dev flag: start holding this weapon
 		take_weapon(String(Game.cmd["weapon"]))
+	if Game.cmd.has("climbtest") and is_local: # dev: climb the Ascent's ice face start to finish
+		_dev_climb_test.call_deferred()
 	if Game.cmd.has("meleetest") and is_local: # dev: each new melee weapon on a pack of infected, then a Rocket Charge
 		_dev_melee_test.call_deferred()
 	if Game.cmd.has("abilitytest"): # dev: fire each class power in turn
@@ -1142,6 +1147,22 @@ func _local_physics(delta: float) -> void:
 	var roll := 0.0
 	if sliding:
 		roll = 0.07
+	# Stride: in first person the camera rises and dips with your steps (a
+	# hint of sway and roll too) and leans into strafes, so moving has weight.
+	# Small, eased in and out, damped while aiming; "Camera bob" turns it off.
+	var fp_free := _tp_amount <= 0.0 and not driving and not piloting and not ice_climbing and scripted_stance < 0 and not dead
+	var striding := fp_free and is_on_floor() and move_speed > 0.6 and not sliding and not downed
+	var bob_want := clampf(move_speed / 7.0, 0.0, 1.35) * (1.0 - ads * 0.85) if (striding and Game.settings.get("camera_bob", true)) else 0.0
+	_cam_bob_amp = lerpf(_cam_bob_amp, bob_want, minf(delta * 7.0, 1.0))
+	if striding:
+		_cam_bob_phase = fmod(_cam_bob_phase + delta * move_speed * 1.45, TAU * 2.0)
+	if fp_free:
+		var s1 := sin(_cam_bob_phase)
+		camera.position = Vector3(s1 * 0.011, -absf(s1) * 0.026 + 0.013, 0.0) * _cam_bob_amp
+		var lateral := velocity.dot(global_transform.basis.x)
+		var lean_want := -clampf(lateral / 7.0, -1.0, 1.0) * 0.014 * (1.0 - ads * 0.7) if Game.settings.get("camera_bob", true) else 0.0
+		_cam_lean = lerpf(_cam_lean, lean_want, minf(delta * 6.0, 1.0))
+		roll += _cam_lean + s1 * 0.0035 * _cam_bob_amp
 	camera.rotation.z = lerpf(camera.rotation.z, roll, minf(delta * 8.0, 1.0))
 	# Shake: a smooth sway (no per-frame random jitter), small and capped.
 	var sk := minf(shake, 2.0) * 0.012
@@ -2095,6 +2116,42 @@ func _tick_ability(delta: float) -> void:
 		_cloak_t -= delta
 		if _cloak_t <= 0.0:
 			break_cloak()
+
+
+func _dev_climb_test() -> void:
+	await get_tree().create_timer(4.0).timeout
+	if not level.info.has("summit"):
+		print("[climbtest] no summit")
+		return
+	var sxf: Transform3D = level.info["summit"]["xf"]
+	for k in 6: # some infected right at the foot
+		level.spawn_zombie("husk", sxf * Vector3(randf_range(-4, 4), 0.3, randf_range(4, 9)), true)
+	global_position = sxf * Vector3(0, 0.3, 1.5)
+	await get_tree().create_timer(1.5).timeout
+	start_ice_climb()
+	await get_tree().create_timer(1.5).timeout
+	print("[climbtest] climbing=%s ready=%s headlamp=%s pos=%s" % [ice_climbing, _climb_ready, _headlamp != null, _climb_pos])
+	var hunters := 0
+	var lunged := false
+	for i in 80:
+		if not ice_climbing:
+			break
+		if _climb_slip <= 0.0 and _ice_mantle_t < 0.0:
+			_axe_strike(Vector2(0, -1))
+		if not lunged and _climb_pos.y > 5.0:
+			stamina = 100.0
+			var y0 := _climb_pos.y
+			_climb_lunge()
+			lunged = true
+			await get_tree().create_timer(0.8).timeout
+			print("[climbtest] lunge %.1f -> %.1f" % [y0, _climb_pos.y])
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if not z.is_dead() and z.target == self:
+				hunters += 1
+		await get_tree().create_timer(0.4).timeout
+	await get_tree().create_timer(1.5).timeout
+	var lp := sxf.affine_inverse() * global_position
+	print("[climbtest] done climbing=%s local=%s on_top=%s hunter_ticks=%d paused=%s" % [ice_climbing, lp.snapped(Vector3.ONE * 0.1), lp.y > level.info["summit"]["h"] - 0.5, hunters, level.director.paused])
 
 
 func _dev_melee_test() -> void:
@@ -3278,6 +3335,14 @@ func start_ice_climb() -> void:
 	_climb_swing = 0.0
 	_climb_gust = 3.0
 	view_model.visible = false # both hands are on the axes: the gun's slung
+	_ice_mantle_t = -1.0
+	_headlamp = SpotLight3D.new() # a headlamp: a warm cone on the ice ahead
+	_headlamp.light_color = Color(1.0, 0.93, 0.8)
+	_headlamp.light_energy = 3.0
+	_headlamp.spot_range = 9.0
+	_headlamp.spot_angle = 28.0
+	_headlamp.shadow_enabled = false
+	camera.add_child(_headlamp)
 	if tp_gun and is_instance_valid(tp_gun):
 		tp_gun.visible = false
 	crouched = false
@@ -3305,8 +3370,7 @@ func start_ice_climb() -> void:
 		tw.tween_interval(0.15)
 	tw.tween_callback(func():
 		_climb_ready = true
-		level.hud.show_line("MARIGOLD", "Axes out - climb! They're coming up the ice behind you, don't stop!"))
-	level.request_climbers.rpc_id(1, peer_id)
+		level.hud.show_line("MARIGOLD", "Axes out. Nothing's following you up that ice - take it steady. SPACE to lunge for a higher hold when you've got the breath."))
 
 
 ## The axes in the body's hands (what your squad sees, and you in third
@@ -3368,6 +3432,10 @@ func _make_axe() -> Node3D:
 
 func _end_ice_climb(top: bool) -> void:
 	ice_climbing = false
+	_ice_mantle_t = -1.0
+	if _headlamp and is_instance_valid(_headlamp):
+		_headlamp.queue_free()
+	_headlamp = null
 	view_model.visible = not _tp_shown
 	if tp_gun and is_instance_valid(tp_gun):
 		tp_gun.visible = _tp_shown or not is_local
@@ -3375,10 +3443,109 @@ func _end_ice_climb(top: bool) -> void:
 		if is_instance_valid(a):
 			a.queue_free()
 	_axes.clear()
-	if top: # mantle over the lip onto the plateau
+	if top: # (the mantle has already carried you over the lip)
 		global_position = _climb_xf * Vector3(_climb_pos.x, _climb_h + 0.15, -1.8)
 		Sfx.play_ui("land", 0.0)
 		shake = maxf(shake, 0.4)
+		if level.hud:
+			level.hud.show_center("SUMMIT", 1.6)
+
+
+const CLIMB_OFF := 0.95 # how far off the face you hang (the icefall bulges ~0.9 m)
+var _headlamp: SpotLight3D = null
+var _ice_mantle_t := -1.0 # >= 0: hauling over the lip
+var _ice_mantle_from := Vector3.ZERO
+
+## SPACE on the ice: a lunge. Both axes fly up and bite high, and you haul a
+## big move at once; costs a good chunk of stamina.
+func _climb_lunge() -> void:
+	if stamina < 22.0 or _climb_pos.y >= _climb_h - 2.5:
+		if level.hud and stamina < 22.0:
+			level.hud.show_center("TOO WINDED TO LUNGE", 0.8)
+		return
+	_spend_stamina(22.0)
+	_climb_pull += 1.6
+	_climb_swing = -0.25 # a beat before the next ordinary strike
+	camera.fov += 7.0
+	shake = maxf(shake, 0.7)
+	land_dip = maxf(land_dip, 0.18)
+	Sfx.play_ui("melee", -2.0, 0.1)
+	Sfx.play_ui("cloth", -4.0, 0.2)
+	for i in _axes.size():
+		var a: Node3D = _axes[i]
+		if not is_instance_valid(a):
+			continue
+		var sd := -1.0 if i == 0 else 1.0
+		var tw := create_tween()
+		tw.tween_property(a, "position", Vector3(sd * 0.25, 0.3, -0.6), 0.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(a, "rotation:x", -0.9, 0.1)
+		tw.tween_property(a, "position", Vector3(sd * 0.28, -0.22, -0.45), 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(a, "rotation:x", 0.25, 0.35)
+		_bite_mark(_climb_xf * Vector3(_climb_pos.x + sd * 0.35, _climb_pos.y + 2.8, CLIMB_OFF - 0.35))
+	Fx.burst(level.fx_root, _climb_xf * Vector3(_climb_pos.x, _climb_pos.y + 2.8, CLIMB_OFF - 0.3), Color(0.8, 0.92, 1.0), 30)
+
+
+## A glowing scar where an axe bit: a little star of cold light that fades.
+func _bite_mark(at: Vector3) -> void:
+	var m := MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = Vector2(0.22, 0.22)
+	m.mesh = q
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.albedo_color = Color(0.5, 0.85, 1.0, 0.9)
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(1, Color(1, 1, 1, 0))
+	var gt := GradientTexture2D.new()
+	gt.gradient = g
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(0.5, 0.0)
+	mat.albedo_texture = gt
+	m.material_override = mat
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	level.fx_root.add_child(m)
+	m.global_position = at
+	var tw := m.create_tween()
+	tw.tween_property(mat, "albedo_color:a", 0.0, 5.0).set_delay(1.0)
+	tw.tween_callback(m.queue_free)
+
+
+## Over the lip: hook both axes on the top, haul up in an arc and roll onto
+## the plateau (0.8 s), instead of popping up there.
+func _start_mantle() -> void:
+	if _ice_mantle_t >= 0.0:
+		return
+	_ice_mantle_t = 0.0
+	_ice_mantle_from = global_position
+	Sfx.play_ui("melee", -3.0)
+	Sfx.play_ui("cloth", -3.0, 0.1)
+	shake = maxf(shake, 0.5)
+
+
+func _tick_mantle(delta: float) -> void:
+	_ice_mantle_t += delta / 0.8
+	var k := clampf(_ice_mantle_t, 0.0, 1.0)
+	var top := _climb_xf * Vector3(_climb_pos.x, _climb_h + 0.15, -1.8)
+	var lip := _climb_xf * Vector3(_climb_pos.x, _climb_h + 0.6, 0.3)
+	# up to the lip first, then forward over it
+	var p := _ice_mantle_from.lerp(lip, minf(k / 0.55, 1.0))
+	if k > 0.55:
+		p = lip.lerp(top, (k - 0.55) / 0.45)
+	global_position = p
+	head.rotation.x = lerpf(head.rotation.x, -0.15 if k > 0.55 else 0.25, minf(1.0, delta * 8.0))
+	camera.rotation.z = sin(k * PI) * 0.08
+	for a in _axes:
+		if is_instance_valid(a):
+			(a as Node3D).position.y = lerpf((a as Node3D).position.y, -0.6, minf(1.0, delta * 6.0))
+	if k >= 1.0:
+		camera.rotation.z = 0.0
+		_end_ice_climb(true)
+	_sync_out()
 
 
 var _climb_pull := 0.0 # metres still to haul up from the last axe strike
@@ -3396,12 +3563,17 @@ func _climb_physics(delta: float) -> void:
 	if downed or dead:
 		_end_ice_climb(false)
 		return
+	if _ice_mantle_t >= 0.0:
+		_tick_mantle(delta)
+		return
 	var v := Vector2.ZERO
 	if _can_act() and _climb_ready:
 		v = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 		if Input.is_action_just_pressed("jump") and _climb_pos.y < 1.5: # step back off near the bottom
 			_end_ice_climb(false)
 			return
+		if Input.is_action_just_pressed("jump") and _climb_slip <= 0.0:
+			_climb_lunge()
 	var fast := Input.is_action_pressed("sprint") and stamina > 5.0 and v.y < -0.1
 	if fast:
 		stamina = maxf(0.0, stamina - 16.0 * delta)
@@ -3432,18 +3604,18 @@ func _climb_physics(delta: float) -> void:
 	_climb_gust -= delta
 	if _climb_gust <= 0.0:
 		_climb_gust = randf_range(3.5, 7.0)
-		var above := _climb_xf * Vector3(_climb_pos.x + randf_range(-1.0, 1.0), _climb_pos.y + 4.0, 0.9)
+		var above := _climb_xf * Vector3(_climb_pos.x + randf_range(-1.0, 1.0), _climb_pos.y + 4.0, CLIMB_OFF + 0.3)
 		Fx.burst(level.fx_root, above, Color(0.92, 0.96, 1.0), 40)
 		Fx.burst(level.fx_root, above + Vector3.DOWN * 2.0, Color(0.92, 0.96, 1.0), 30)
 		Sfx.play_ui("cloth", -6.0, 0.2) # the gust tugging at your jacket
 		shake = maxf(shake, 0.25)
-	global_position = _climb_xf * Vector3(_climb_pos.x, _climb_pos.y, 0.62)
+	global_position = _climb_xf * Vector3(_climb_pos.x, _climb_pos.y, CLIMB_OFF)
 	var face := _climb_xf.basis.z # stay square to the ice (look up and down freely)
 	rotation.y = lerp_angle(rotation.y, atan2(face.x, face.z), minf(1.0, delta * 10.0))
 	# A lean into whichever axe holds you.
 	camera.rotation.z = lerpf(camera.rotation.z, (0.05 if _climb_left else -0.05) * (1.0 if _climb_pull > 0.0 else 0.4), minf(1.0, delta * 6.0))
 	if _climb_pos.y >= _climb_h - 1.3:
-		_end_ice_climb(true)
+		_start_mantle()
 	_sync_out()
 
 
@@ -3458,11 +3630,14 @@ func _axe_strike(v: Vector2) -> void:
 		tw.parallel().tween_property(a, "rotation:x", -0.7, 0.07)
 		tw.tween_property(a, "position", Vector3(side * 0.28, -0.25, -0.42), 0.26).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		tw.parallel().tween_property(a, "rotation:x", 0.3, 0.26)
-	var bite := _climb_xf * Vector3(_climb_pos.x + side * 0.3, _climb_pos.y + 2.1, 0.3)
+	var bite := _climb_xf * Vector3(_climb_pos.x + side * 0.3, _climb_pos.y + 2.1, CLIMB_OFF - 0.35)
 	Fx.burst(level.fx_root, bite, Color(0.8, 0.92, 1.0), 12)
-	Fx.burst(level.fx_root, _climb_xf * Vector3(_climb_pos.x - side * 0.15, _climb_pos.y + 0.1, 0.3), Color(0.85, 0.93, 1.0), 6) # crampon kick
+	Fx.burst(level.fx_root, _climb_xf * Vector3(_climb_pos.x - side * 0.15, _climb_pos.y + 0.1, CLIMB_OFF - 0.35), Color(0.85, 0.93, 1.0), 6) # crampon kick
+	_bite_mark(bite)
 	Sfx.play_ui("melee", -8.0, 0.15)
 	shake = maxf(shake, 0.18)
+	camera.fov += 1.5 # a kick on every strike
+	head.rotation.x += 0.012
 	# Brittle ice: now and then the placement shears (never near the bottom
 	# or the lip, and not twice in a row).
 	if v.y < -0.1 and _climb_pos.y > 3.0 and _climb_pos.y < _climb_h - 4.0 and _climb_strikes > 6 and randf() < 0.07:

@@ -518,11 +518,11 @@ func set_timer(seconds: float) -> void:
 	_timer_left = seconds
 
 
-func show_intro(ch: Dictionary) -> void:
+func show_intro(ch: Dictionary, title_only: bool = false) -> void:
 	intro.get_node("Box/Sub").text = ch["subtitle"].to_upper()
 	intro.get_node("Box/Title").text = ch["title"].to_upper()
-	var text: String = ch.get("intro", "")
-	if text == "":
+	var text: String = "" if title_only else String(ch.get("intro", ""))
+	if text == "" and not title_only:
 		var lines := []
 		for l in ch.get("cutscene", []):
 			lines.append(l[1])

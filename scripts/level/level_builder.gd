@@ -3585,8 +3585,8 @@ func _summit_climb() -> void:
 	Props.box(root, Vector3(0, CH + 0.06, -22.0), Vector3(90.0, 0.12, 44.0), _snow_mat, false)
 	for x in [-34.0, -24.0, -14.0, -7.0, 7.0, 14.0, 24.0, 34.0]: # crags breaking up the face, clear of the ladders
 		_crag(Vector3(x + rng.randf_range(-1.5, 1.5), -2.0, -1.5), CH * rng.randf_range(1.05, 1.5), rng.randf_range(3.5, 6.0), 0.0)
-	# A sheet of blue water-ice down the middle of the face: the climbing line.
-	Props.box(root, Vector3(0, CH * 0.5 - 0.5, 0.1), Vector3(9.0, CH + 1.0, 0.25), Mat.flat(Color(0.55, 0.75, 0.95), 0.08, 0.0), false)
+	# The climbing line: a frozen waterfall poured down the middle of the face.
+	_icefall(CH)
 	var climb := _interactable("IceClimb", Vector3(0, 1.2, 1.2), "ice_climb", "Draw your ice axes and climb", 0.0, true)
 	climb.radius = 4.5
 	for k in 4: # work lights bolted to the face
@@ -3607,6 +3607,178 @@ func _summit_climb() -> void:
 	root = top
 	_cave(0.0)
 	root = prev
+
+
+## The summit icefall: a frozen waterfall, not a flat sheet. Bulging columns
+## of translucent glacier-blue ice (lit from behind so they glow), frozen
+## ripples across them, a fringe of icicles hanging off the lip, cauliflower
+## ice at the foot, a fixed rope with anchors up the line, and cold mist
+## rolling off it. None of it collides; the cliff box behind is the wall.
+func _icefall(CH: float) -> void:
+	var ice := StandardMaterial3D.new()
+	ice.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ice.albedo_color = Color(0.55, 0.8, 1.0, 0.78)
+	ice.roughness = 0.1
+	ice.metallic_specular = 1.0
+	ice.rim_enabled = true
+	ice.rim = 0.7
+	ice.rim_tint = 0.7
+	ice.emission_enabled = true
+	ice.emission = Color(0.12, 0.35, 0.6)
+	ice.emission_energy_multiplier = 0.6
+	ice.backlight_enabled = true
+	ice.backlight = Color(0.3, 0.6, 0.9)
+	var nt := NoiseTexture2D.new()
+	nt.width = 256
+	nt.height = 256
+	nt.as_normal_map = true
+	nt.bump_strength = 8.0
+	var fn := FastNoiseLite.new()
+	fn.frequency = 0.03
+	fn.fractal_octaves = 5
+	nt.noise = fn
+	nt.seamless = true
+	ice.normal_enabled = true
+	ice.normal_texture = nt
+	ice.uv1_scale = Vector3(1, 4, 1)
+	var deep := ice.duplicate() as StandardMaterial3D # the old blue ice in the hollows
+	deep.albedo_color = Color(0.22, 0.48, 0.8, 0.9)
+	deep.emission = Color(0.05, 0.2, 0.45)
+	# The backing sheet: dark blue ice glazed over the rock.
+	var sheet := MeshInstance3D.new()
+	var sbm := BoxMesh.new()
+	sbm.size = Vector3(9.5, CH + 1.0, 0.3)
+	sheet.mesh = sbm
+	sheet.material_override = deep
+	sheet.position = Vector3(0, CH * 0.5 - 0.5, 0.05)
+	root.add_child(sheet)
+	# Columns: where the water ran thickest, fat pillars that bulge and pinch.
+	for k in 9:
+		var x := -4.0 + k + rng.randf_range(-0.3, 0.3)
+		var y := 0.0
+		while y < CH:
+			var hseg := rng.randf_range(1.6, 3.2)
+			var col := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			var r := rng.randf_range(0.35, 0.7) * (1.0 - absf(x) * 0.06)
+			cm.top_radius = r * rng.randf_range(0.7, 1.1)
+			cm.bottom_radius = r * rng.randf_range(0.9, 1.3)
+			cm.height = hseg
+			cm.radial_segments = 7
+			cm.rings = 2
+			col.mesh = cm
+			col.material_override = ice
+			col.position = Vector3(x, y + hseg * 0.5, 0.2 + r * 0.45)
+			col.scale = Vector3(1.0, 1.0, 0.55)
+			col.rotation = Vector3(rng.randf_range(-0.06, 0.06), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))
+			col.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(col)
+			y += hseg * 0.85
+	# Frozen ripples: low ridges across the flow, where it froze in pulses.
+	for k in 14:
+		var rip := MeshInstance3D.new()
+		var cap := CapsuleMesh.new()
+		cap.radius = rng.randf_range(0.12, 0.22)
+		cap.height = rng.randf_range(2.0, 4.5)
+		cap.radial_segments = 8
+		rip.mesh = cap
+		rip.material_override = ice
+		rip.rotation.z = PI * 0.5 + rng.randf_range(-0.2, 0.2)
+		rip.position = Vector3(rng.randf_range(-3.0, 3.0), rng.randf_range(1.0, CH - 1.0), 0.55)
+		rip.scale = Vector3(1.0, 1.0, 0.6)
+		rip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(rip)
+	# The icicle fringe hanging off the lip, and a few long daggers.
+	for k in 40:
+		var ic := MeshInstance3D.new()
+		var icm := CylinderMesh.new()
+		var long := rng.randf() < 0.15
+		icm.top_radius = rng.randf_range(0.06, 0.16) * (1.6 if long else 1.0)
+		icm.bottom_radius = 0.0
+		icm.height = rng.randf_range(2.5, 4.5) if long else rng.randf_range(0.4, 1.6)
+		icm.radial_segments = 5
+		icm.rings = 1
+		ic.mesh = icm
+		ic.material_override = ice
+		ic.position = Vector3(rng.randf_range(-6.5, 6.5), CH - icm.height * 0.5 + 0.1, rng.randf_range(0.3, 1.1))
+		ic.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(ic)
+	# Cauliflower ice and spray-frozen boulders at the foot.
+	for k in 10:
+		var b := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = rng.randf_range(0.4, 0.9)
+		sm.height = sm.radius * 1.4
+		sm.radial_segments = 8
+		sm.rings = 4
+		b.mesh = sm
+		b.material_override = ice
+		b.position = Vector3(rng.randf_range(-4.5, 4.5), 0.1, rng.randf_range(0.6, 1.8))
+		b.scale = Vector3(1.0, 0.7, 0.8)
+		root.add_child(b)
+	# A fixed rope up the line (left of centre), on anchors every 3 m.
+	var rope := Mat.flat(Color(0.95, 0.3, 0.05), 0.6, 0.0)
+	var steel := Mat.flat(Color(0.7, 0.72, 0.76), 0.3, 0.9)
+	var y2 := 1.0
+	var px := -2.2
+	while y2 < CH - 0.5:
+		var nx := px + rng.randf_range(-0.4, 0.4)
+		var a0 := Vector3(px, y2, 0.75)
+		var a1 := Vector3(nx, minf(y2 + 3.0, CH), 0.75)
+		var seg := MeshInstance3D.new()
+		var scm := CylinderMesh.new()
+		scm.top_radius = 0.015
+		scm.bottom_radius = 0.015
+		scm.height = a0.distance_to(a1)
+		scm.radial_segments = 5
+		seg.mesh = scm
+		seg.material_override = rope
+		seg.position = (a0 + a1) * 0.5
+		seg.rotation.z = -atan2(a1.x - a0.x, a1.y - a0.y)
+		root.add_child(seg)
+		var screw := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.025
+		tm.outer_radius = 0.045
+		screw.mesh = tm
+		screw.material_override = steel
+		screw.position = a0 + Vector3(0, 0, -0.05)
+		screw.rotation.x = PI * 0.5
+		root.add_child(screw)
+		px = nx
+		y2 += 3.0
+	# Cold light inside the ice, so the columns glow from within.
+	for k in 3:
+		var gl := OmniLight3D.new()
+		gl.light_color = Color(0.35, 0.7, 1.0)
+		gl.light_energy = 1.4
+		gl.omni_range = 8.0
+		gl.position = Vector3(rng.randf_range(-2.5, 2.5), 3.0 + k * 5.0, -0.2)
+		root.add_child(gl)
+	# Mist rolling off the foot of the fall.
+	var mist := CPUParticles3D.new()
+	mist.amount = 40
+	mist.lifetime = 6.0
+	mist.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	mist.emission_box_extents = Vector3(5.0, 0.3, 1.0)
+	mist.direction = Vector3(0, 0.3, 1)
+	mist.spread = 30.0
+	mist.initial_velocity_min = 0.2
+	mist.initial_velocity_max = 0.6
+	mist.gravity = Vector3.ZERO
+	mist.scale_amount_min = 2.0
+	mist.scale_amount_max = 4.0
+	var mq := QuadMesh.new()
+	mq.size = Vector2(1, 1)
+	var mm := StandardMaterial3D.new()
+	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mm.albedo_color = Color(0.85, 0.92, 1.0, 0.08)
+	mq.material = mm
+	mist.mesh = mq
+	mist.position = Vector3(0, 0.4, 1.4)
+	root.add_child(mist)
 
 
 func _cave(F: float = INF) -> void:

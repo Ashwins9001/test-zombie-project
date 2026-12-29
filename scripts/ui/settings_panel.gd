@@ -81,6 +81,7 @@ func _build() -> void:
 
 	_header("CONTROLS & AUDIO")
 	_slider("Mouse sensitivity", "mouse_sensitivity", 0.2, 3.0, 0.05, "%.2f")
+	_check("Camera bob and lean (turn off if movement makes you queasy)", "camera_bob")
 	_slider("Volume", "volume", 0.0, 1.0, 0.05, "%d%%", 100.0)
 
 	_box.add_child(UI.label("(There is no motion blur in this game, so nothing to turn off there.)", 14, Color(0.55, 0.55, 0.52)))

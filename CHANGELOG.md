@@ -3,6 +3,23 @@
 Versions follow MAJOR.MINOR.PATCH. Each exported build also gets a build
 number (see `version.json` and `tools/stamp_build.py`).
 
+## 3.0.1
+
+- The Ascent ice climb:
+  - The climb is now a breather: no infected follow you up, those nearby lose interest, and no new ones spawn while anyone is on the ice.
+  - The face is now a frozen waterfall: translucent blue columns glowing from within, frozen ripples, icicles at the lip, cauliflower ice at the foot, a fixed rope on ice screws, and mist.
+  - SPACE lunges for a high hold (costs stamina).
+  - Axe strikes leave glowing scars and kick the camera, and a headlamp lights the ice.
+  - At the top you haul yourself over the lip instead of popping onto the plateau.
+- Intro: no more flash of the spawn view and HUD between the prologue and the dropship, or at the pod hatch. After the pod scene, the chapter card shows just the title.
+- The Run:
+  - The roadside wrecks are rebuilt with cut wheel arches and tyres flush with the flanks, so all four wheels show from the road, the truck bed and the cab (before, the tyres hid inside the body). Vehicle models no longer get import LODs, which thinned the tyres at range.
+  - Rook's carrier has a real cab: a raked two-pane windscreen, side and rear windows, pillars, mirrors, seats and a dash shelf. The cockpit view looks out over the road instead of at a wall, and Rook is seen at the wheel through the glass.
+- Kestrel EVA: the hatch cutscenes are gone (the camera opened the hatch onto a wall). Suiting up flows straight into the airlock: a short black with the chamber pressure counting down, then you're on the hull in first person as your helmet visor boots up. Coming back is the same in reverse.
+- Graphics: SMAA instead of FXAA (sharper rails, wires and signs), soft contact-hardening sun and moon shadows with blended cascades that fade out instead of stopping on a line, a longer shadow range at night, finer ambient occlusion and a wider, softer bloom.
+- Feel: in first person the camera now rises and dips with your stride and leans into strafes, damped while aiming. Settings > Camera bob and lean turns it off.
+- Dev: screenshot helpers skip quietly in headless runs. The smoke-test checklist lives in `docs/SMOKE_TEST_FEEDBACK.md`.
+
 ## 3.0.0
 
 - Red Silence (Mars):

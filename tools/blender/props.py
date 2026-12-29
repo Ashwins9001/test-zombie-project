@@ -1,4 +1,4 @@
-"""World props -> assets/models/{palms,rocks,wrecks,bloom,lifeguard}.glb
+"""World props -> assets/models/{palms,rocks,bloom,lifeguard}.glb (wrecks: wrecks.py)
 
 Each file holds a few variants as top-level objects named <Kind>_<n>, origin
 on the ground at the base, facing -Z in Godot. level_builder.gd / props.gd
@@ -220,7 +220,9 @@ def build_lifeguard():
     return col
 
 
-for build, name in ((build_palms, "palms.glb"), (build_rocks, "rocks.glb"), (build_wrecks, "wrecks.glb"),
+# wrecks.glb now comes from tools/blender/wrecks.py (cut wheel arches, tyres
+# that show); build_wrecks above is the old version, kept for reference only.
+for build, name in ((build_palms, "palms.glb"), (build_rocks, "rocks.glb"),
         (build_bloom, "bloom.glb"), (build_lifeguard, "lifeguard.glb")):
     c = build()
     for ob in list(c.objects):
@@ -230,7 +232,7 @@ for build, name in ((build_palms, "palms.glb"), (build_rocks, "rocks.glb"), (bui
         export_glb(c, name)
 # Show them side by side for a look.
 x = -12.0
-for cname in ("Palms", "Rocks", "Wrecks", "Bloom", "Lifeguard"):
+for cname in ("Palms", "Rocks", "Bloom", "Lifeguard"):
     c = bpy.data.collections[cname]
     c.hide_viewport = False
     lc = bpy.context.view_layer.layer_collection.children.get(cname)

@@ -114,6 +114,27 @@ static func glass() -> StandardMaterial3D:
 	return m
 
 
+## Vehicle glass you can see through: a dark tint, a sharp reflection on
+## top (fresnel-ish via low roughness + specular), drawn from both sides so
+## the driver sees it from inside the cab.
+static func vehicle_glass() -> StandardMaterial3D:
+	if _cache.has("vglass"):
+		return _cache["vglass"]
+	var m := StandardMaterial3D.new()
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = Color(0.1, 0.14, 0.17, 0.22)
+	m.metallic = 0.0
+	m.metallic_specular = 0.9
+	m.roughness = 0.04
+	m.rim_enabled = true # a brighter edge at grazing angles, like real glass
+	m.rim = 0.4
+	m.rim_tint = 0.2
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_cache["vglass"] = m
+	return m
+
+
 ## A glass curtain wall for downtown towers: a generated texture of tinted
 ## panes (each slightly different, like real reflective glass) framed by dark
 ## steel mullions, one pane per 3.2 m x 3.6 m, mapped in world space like

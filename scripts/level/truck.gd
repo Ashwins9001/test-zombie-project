@@ -75,7 +75,7 @@ const ROOK_RAMP := Vector3(0.0, 0.0, 5.6)
 const GUN_RATE := 0.3
 const GUN_RANGE := 38.0
 const GUN_DAMAGE := 38.0
-const ROOK_SEAT := Vector3(-0.55, 0.35, -2.7)
+const ROOK_SEAT := Vector3(-0.55, 1.06, -2.55) # seated in the cab, eye at the driver's eye (seen through the windscreen)
 const ROOK_BAY := Vector3(0.0, BED_HEIGHT + 0.02, 2.6)
 var _gun: MeshInstance3D
 var _gun_t := 0.0
@@ -287,6 +287,12 @@ func _build_carrier() -> void:
 		var body := MeshInstance3D.new()
 		body.mesh = model["Carrier_Body"]
 		body.name = "Body"
+		# The cab is hollow with real windows: see-through glass, so the
+		# cockpit view looks out over the road instead of at a wall.
+		for i in body.mesh.get_surface_count():
+			var m := body.mesh.surface_get_material(i)
+			if m and m.resource_name == "Glass":
+				body.set_surface_override_material(i, Mat.vehicle_glass())
 		_visual.add_child(body)
 		for z in [-2.4, 0.2, 2.4]:
 			for side in [-1.0, 1.0]:
@@ -693,7 +699,7 @@ func _tick_gunner(delta: float) -> void:
 		if _rook.position != rook_seat:
 			_rook.position = rook_seat
 			_rook.rotation = Vector3.ZERO
-			_rook.pose = Humanoid.Pose.CROUCH if vehicle == "carrier" else Humanoid.Pose.SIT
+			_rook.pose = Humanoid.Pose.SIT
 			_rook.animate(0.0, 0.0)
 		return
 	if _rook.position != rook_bay:

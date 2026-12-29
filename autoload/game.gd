@@ -37,7 +37,7 @@ var settings := {"mouse_sensitivity": 1.0, "volume": 0.8, "fullscreen": false, "
 	"fov": 95.0, "vsync": true, "render_scale": 1.0, "preset": 2,
 	"shadows": true, "volumetric_fog": true, "reflections": true, "ssao": true, "bloom": true,
 	"film_fx": true, "msaa": false, "aniso": true, "brightness": 1.0, "ssil": true, "auto_perf": true,
-	"ink": true, "lofi": true, "smog": true, "difficulty": 1, "binds": {}, "armor": {"set": "ranger", "paint": 0, "trim": 0, "visor": 1}}
+	"ink": true, "lofi": true, "smog": true, "camera_bob": true, "difficulty": 1, "binds": {}, "armor": {"set": "ranger", "paint": 0, "trim": 0, "visor": 1}}
 
 ## Graphics presets: [shadows, volumetric_fog, reflections, ssao, bloom, film_fx, msaa, aniso, render_scale]
 const PRESETS := [
@@ -343,10 +343,17 @@ func apply_settings() -> void:
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if scale < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
 	vp.scaling_3d_scale = scale
 	vp.msaa_3d = Viewport.MSAA_2X if settings["msaa"] else Viewport.MSAA_DISABLED
-	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if not settings["msaa"] else Viewport.SCREEN_SPACE_AA_DISABLED
+	# SMAA: much sharper than FXAA on thin things (rails, wires, sign text, the
+	# far skyline) at nearly the same cost.
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA if not settings["msaa"] else Viewport.SCREEN_SPACE_AA_DISABLED
 	vp.anisotropic_filtering_level = Viewport.ANISOTROPY_8X if settings["aniso"] else Viewport.ANISOTROPY_DISABLED
 	# Shadow resolution follows the shadow toggle.
 	RenderingServer.directional_shadow_atlas_set_size(4096 if settings["shadows"] else 1024, true)
+	# Soft, contact-hardening shadow edges (sharp at the foot of a wall, soft
+	# further out) instead of hard aliased ones.
+	var soft := RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM if settings["shadows"] else RenderingServer.SHADOW_QUALITY_SOFT_LOW
+	RenderingServer.directional_soft_shadow_filter_set_quality(soft)
+	RenderingServer.positional_soft_shadow_filter_set_quality(soft)
 	graphics_changed.emit()
 
 
