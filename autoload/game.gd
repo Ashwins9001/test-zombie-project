@@ -51,6 +51,7 @@ const PRESETS := [
 var cmd := {}
 
 var _snapshot := {} # money/loadout at chapter start, restored if the team wipes
+var checkpoint := "" # a mid-chapter checkpoint reached this chapter (e.g. "cave"); a wipe restarts there
 
 
 func _ready() -> void:
@@ -134,6 +135,7 @@ func _begin_campaign(from_chapter: int, diff: int = 1) -> void:
 func _load_chapter(index: int) -> void:
 	chapter_index = index
 	_snapshot = {"money": money, "loadout": loadout.duplicate(true)}
+	checkpoint = ""
 	get_tree().change_scene_to_file(LEVEL_SCENE)
 
 

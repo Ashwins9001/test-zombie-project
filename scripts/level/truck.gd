@@ -59,6 +59,15 @@ var _input := Vector2.ZERO
 var _input_age := 0.0
 var _chase_t := 4.0
 var _rook: Humanoid
+## Before the run Rook waits outside the cab until someone talks to him; the
+## truck doesn't move until then. Then he walks to his door (or round to the
+## ramp if a player takes the wheel).
+var briefed := false
+var _rook_out := true
+var _brief_seen := false
+const ROOK_OUTSIDE := Vector3(-2.4, 0.0, -0.6)
+const ROOK_DOOR := Vector3(-1.75, 0.0, -2.6)
+const ROOK_RAMP := Vector3(0.0, 0.0, 5.6)
 ## When a player drives, Rook climbs into the troop bay and shoots: he turns
 ## to the nearest infected and (on the host) hits it every GUN_RATE seconds.
 const GUN_RATE := 0.3
@@ -92,7 +101,7 @@ func setup(lvl, route_path: Array, cfg: Dictionary, length: float) -> void:
 	drivable = cfg.get("drivable", false)
 	chase = cfg.get("chase", false)
 	lat_limit = maxf(2.0, float(lvl.builder.half_width) - 3.5)
-	NetUtil.add_synchronizer(self, ["net_dist", "hp", "state", "driver_peer", "lat"], 0.05)
+	NetUtil.add_synchronizer(self, ["net_dist", "hp", "state", "driver_peer", "lat", "briefed"], 0.05)
 
 
 func _ready() -> void:
@@ -167,8 +176,8 @@ func _build() -> void:
 		"armor": Mat.surface("rusty_metal_02", 0.8, Color(0.55, 0.5, 0.35), 0.45, 0.65),
 		"visor": Mat.emissive(Color(1.0, 0.6, 0.2), 3.0)})
 	rook.is_zombie = false
-	rook.position = Vector3(-0.55, 0.35, -2.7)
-	rook.pose = Humanoid.Pose.CROUCH # seated
+	rook.position = ROOK_OUTSIDE
+	rook.rotation.y = PI * 0.5 # facing out from the door side
 	add_child(rook)
 	rook.animate(0.0, 0.0)
 	_rook = rook
@@ -231,12 +240,21 @@ func _build() -> void:
 	it.radius = 3.5
 	it.position = Vector3(0, 1.0, 3.6)
 	add_child(it)
+	var talk := Interactable.new()
+	talk.name = "RookTalk"
+	talk.configure("rook_talk", "Talk to Rook", 0.0, false)
+	talk.radius = 3.2
+	talk.position = ROOK_OUTSIDE + Vector3.UP * 1.0
+	add_child(talk)
+	if level:
+		level.info["interactables"]["RookTalk"] = talk
 	if drivable:
 		var wheel := Interactable.new()
 		wheel.name = "TruckWheel"
 		wheel.configure("truck_wheel", "Drive the truck (Rook takes the gun)", 0.0, false)
 		wheel.radius = 3.4
 		wheel.position = Vector3(-1.6, 1.2, -2.6) # at the driver's door
+		wheel.enabled = false # after the briefing
 		add_child(wheel)
 		if level:
 			level.info["interactables"]["TruckWheel"] = wheel
@@ -331,6 +349,8 @@ func _physics_process(delta: float) -> void:
 	else:
 		dist = lerpf(dist, net_dist, minf(delta * 8.0, 1.0))
 	_place(false)
+	if briefed and not _brief_seen: # late joiners get it through the synchronizer
+		set_briefed()
 	if _rook:
 		_tick_gunner(delta)
 	if delta > 0.0:
@@ -349,6 +369,28 @@ func _physics_process(delta: float) -> void:
 ## Rook: at the wheel when nobody else drives; otherwise standing in the bay
 ## with his rifle, turning to the nearest infected and shooting it.
 func _tick_gunner(delta: float) -> void:
+	if _rook_out:
+		_gun.visible = false
+		_rook.pose = Humanoid.Pose.NORMAL
+		if not briefed: # waiting by the cab, turning to whoever's closest
+			var p = _nearest_player(12.0)
+			if p:
+				var d := to_local(p.global_position) - _rook.position
+				_rook.rotation.y = lerp_angle(_rook.rotation.y, atan2(-d.x, -d.z), minf(delta * 4.0, 1.0))
+			_rook.animate(delta, 0.0)
+			return
+		# Briefed: walk to the door, or round the back to the ramp.
+		var target := ROOK_DOOR if driver_peer == 0 else ROOK_RAMP
+		var to := target - _rook.position
+		to.y = 0.0
+		if to.length() > 0.15:
+			var step := minf(to.length(), 3.0 * delta)
+			_rook.position += to.normalized() * step
+			_rook.rotation.y = lerp_angle(_rook.rotation.y, atan2(-to.x, -to.z), minf(delta * 10.0, 1.0))
+			_rook.animate(delta, 3.0)
+			return
+		_rook_out = false
+		_rook.position = Vector3(99, 0, 0) # forces the seat / bay placement below
 	var gunner := driver_peer != 0 and state != State.DESTROYED
 	_gun.visible = gunner
 	if not gunner:
@@ -385,6 +427,34 @@ func _tick_gunner(delta: float) -> void:
 	_gunner_shot.rpc(hit)
 
 
+func _nearest_player(max_d: float):
+	var best = null
+	var bd := max_d
+	if level == null:
+		return null
+	var at: Vector3 = global_transform * _rook.position
+	for p in level.get_players():
+		var dd: float = p.global_position.distance_to(at)
+		if dd < bd:
+			bd = dd
+			best = p
+	return best
+
+
+## Everyone (synced): Rook has said his piece; the wheel unlocks.
+func set_briefed() -> void:
+	briefed = true
+	_brief_seen = true
+	if level:
+		var w = level.info["interactables"].get("TruckWheel")
+		if w and is_instance_valid(w):
+			w.enabled = driver_peer == 0 or driver_peer == multiplayer.get_unique_id()
+		var t = level.info["interactables"].get("RookTalk")
+		if t and is_instance_valid(t):
+			t.enabled = false
+			t.visible = false
+
+
 func _nearest_infected(max_d: float):
 	var best = null
 	var bd := max_d
@@ -411,7 +481,7 @@ func _server_drive(delta: float) -> void:
 	if state == State.DESTROYED or state == State.ARRIVED:
 		speed = 0.0
 		return
-	if level.cinematic:
+	if level.cinematic or not briefed or _rook_out:
 		speed = 0.0
 		net_dist = dist
 		return
@@ -428,9 +498,15 @@ func _server_drive(delta: float) -> void:
 	if driver_peer != 0:
 		if _input_age > 0.5:
 			_input = Vector2.ZERO
-		# W floors it, S brakes, nothing = cruise. A/D steer across the road.
-		want = 15.5 if _input.y < -0.2 else (0.0 if _input.y > 0.2 else max_speed * 0.8)
-		lat = clampf(lat + _input.x * delta * minf(speed, 9.0) * 0.9, -lat_limit, lat_limit)
+		# All yours: W gas, S brake then reverse, nothing = coast to a stop.
+		# A/D steer across the road (only while rolling).
+		if _input.y < -0.2:
+			want = 15.5 * minf(-_input.y, 1.0)
+		elif _input.y > 0.2:
+			want = -4.0 if speed <= 0.3 else 0.0
+		else:
+			want = 0.0
+		lat = clampf(lat + _input.x * delta * minf(absf(speed), 9.0) * 0.9, -lat_limit, lat_limit)
 	else:
 		lat = move_toward(lat, 0.0, delta * 1.5)
 	var new_state := State.DRIVING
@@ -447,8 +523,11 @@ func _server_drive(delta: float) -> void:
 		var old := state
 		state = new_state
 		level.on_truck_state(old, state)
-	speed = move_toward(speed, want, delta * (3.0 if want > speed else 6.0))
-	dist += speed * delta
+	var accel := 3.0 if want > speed else 6.0
+	if driver_peer != 0 and _input.y > -0.2 and _input.y < 0.2:
+		accel = 1.6 # coasting: off the gas, she rolls to a stop
+	speed = move_toward(speed, want, delta * accel)
+	dist = maxf(dist + speed * delta, 2.0)
 	net_dist = dist
 	if dist >= end_dist:
 		state = State.ARRIVED
@@ -554,7 +633,7 @@ func _place(snap: bool) -> void:
 	var b := Basis(Vector3.UP, _yaw)
 	var steer := 0.0
 	if driver_peer != 0:
-		steer = -_input.x * 0.12
+		steer = -_input.x * 0.18 * clampf(absf(speed) / 4.0, 0.0, 1.0) * (-1.0 if speed < -0.1 else 1.0)
 	pos += b.x * lat
 	global_transform = Transform3D(Basis(Vector3.UP, _yaw + steer), Vector3(pos.x, 0.0, pos.z))
 

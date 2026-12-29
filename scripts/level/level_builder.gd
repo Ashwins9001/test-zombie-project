@@ -78,6 +78,9 @@ func build(parent: Node3D, ch: Dictionary) -> Dictionary:
 		# the pier): everything west of coast_x is water.
 		var path: Array = info["path"]
 		info["coast_x"] = (path[path.size() - 1] as Vector3).x
+	elif chapter.get("coast_start", false):
+		# The first street runs along the beach: the sea is west of its sand.
+		info["coast_x"] = (info["path"][0] as Vector3).x - (KERB + 5.0 + 30.0)
 	_ground()
 	_place_blockades()
 	_place_wrecks()
@@ -106,6 +109,8 @@ func build(parent: Node3D, ch: Dictionary) -> Dictionary:
 		_lifter()
 	else:
 		_end_room()
+	if info.has("coast_x") and chapter.get("pier", false) and not finale:
+		_beach_pier()
 	if info.has("coast_x"):
 		_ocean()
 	_place_recorders()
@@ -412,8 +417,8 @@ func _facade_mat() -> Material:
 		"glass": # downtown curtain-wall towers
 			var tints := [Color(0.45, 0.6, 0.72), Color(0.55, 0.5, 0.42), Color(0.4, 0.62, 0.6), Color(0.6, 0.64, 0.68)]
 			return Mat.curtain_wall(tints[rng.randi() % tints.size()])
-		"station": # glossy white starship panels
-			return Mat.flat(Color(0.93, 0.94, 0.96), 0.18, 0.05)
+		"station": # satin grey starship panels (pure white glared)
+			return Mat.flat(Color(0.62, 0.64, 0.68), 0.32, 0.1)
 		"mars": # rust-red basalt cliffs
 			return Mat.surface("sand_01", 6.0, Color(0.6, 0.32, 0.2).darkened(rng.randf() * 0.2))
 		"mountain": # frost-dark granite
@@ -473,7 +478,7 @@ func _building(side: float, z_start: float, w: float) -> void:
 		info["roof_points"].append(_g(Vector3(side * (KERB - 0.4), h + 0.2, cz)))
 	# High ground: about half the low and mid-rise blocks have a steel ladder
 	# up the front at one end, so you can take the roof and shoot down.
-	if h < 16.0 and w > 7.0 and rng.randf() < 0.5:
+	if h < float(chapter.get("ladder_max_h", 16.0 if not chapter.has("ladder_chance") else 22.0)) and w > 7.0 and rng.randf() < float(chapter.get("ladder_chance", 0.5)):
 		var lz := z_start - 1.0 if rng.randf() < 0.5 else z_start - w + 1.0
 		_ladder(root, Vector3(side * (KERB - 0.06), 0.0, lz), h, -side * PI * 0.5)
 		var marker := OmniLight3D.new() # a dim amber lamp over it so it can be found
@@ -659,6 +664,57 @@ func _beach(side: float, length: float, z_start: float) -> void:
 		z -= 18.0
 
 
+## Pier Six: a plank pier from the beach out over the water, with rails you
+## can't fall over, lamps, a moored hydrofoil wreck and an ammo crate at the end.
+func _beach_pier() -> void:
+	var cx: float = info["coast_x"]
+	var p0: Vector3 = info["path"][0]
+	var z := p0.z - 34.0
+	info["pier_z"] = z
+	var planks := Mat.surface("weathered_planks", 2.0, Color(0.6, 0.52, 0.42), 0.9)
+	var post := Mat.surface("weathered_planks", 1.0, Color(0.4, 0.34, 0.28))
+	var L := 46.0
+	var x0 := cx + 4.0 # starts on the sand
+	var x1 := cx - L + 4.0
+	var mid := (x0 + x1) * 0.5
+	Props.box(base, Vector3(mid, 0.9, z), Vector3(L, 0.2, 4.4), planks, true)
+	var ramp := Props.box(base, Vector3(x0 + 2.4, 0.45, z), Vector3(5.2, 0.15, 4.4), planks, true)
+	ramp.rotation.z = -atan2(0.9, 5.0)
+	for sd in [-1.0, 1.0]:
+		Props.box(base, Vector3(mid, 1.55, z + sd * 2.15), Vector3(L, 0.08, 0.08), post, false)
+		var g := Props.box(base, Vector3(mid, 1.6, z + sd * 2.2), Vector3(L, 1.4, 0.1), null, true)
+		for gc in g.get_children():
+			if gc is MeshInstance3D:
+				gc.visible = false
+		var x := x0
+		while x > x1:
+			Props.box(base, Vector3(x, 0.2, z + sd * 2.1), Vector3(0.25, 2.6, 0.25), post, false)
+			x -= 4.0
+	var endg := Props.box(base, Vector3(x1 - 0.1, 1.6, z), Vector3(0.1, 1.4, 4.4), null, true)
+	for gc in endg.get_children():
+		if gc is MeshInstance3D:
+			gc.visible = false
+	for k in 4:
+		var lx := x0 - 6.0 - k * 11.0
+		Props.cylinder(base, Vector3(lx, 2.3, z + 2.0), 0.05, 2.8, post)
+		var lamp := OmniLight3D.new()
+		lamp.light_color = Color(1.0, 0.75, 0.45)
+		lamp.light_energy = 1.4
+		lamp.omni_range = 8.0
+		lamp.position = Vector3(lx, 3.6, z + 1.6)
+		base.add_child(lamp)
+		Props.box(base, Vector3(lx, 3.65, z + 1.8), Vector3(0.3, 0.2, 0.3), Mat.emissive(Color(1.0, 0.75, 0.45), 3.0), false)
+	var hull := Props.box(base, Vector3(x1 + 6.0, 0.2, z - 5.5), Vector3(14.0, 2.2, 3.6), Mat.flat(Color(0.85, 0.86, 0.88), 0.4, 0.3), false)
+	hull.rotation = Vector3(0.12, 0.1, 0.08) # a hydrofoil, half sunk
+	Props.box(base, Vector3(x1 + 8.0, 1.7, z - 5.4), Vector3(5.0, 1.4, 2.6), Mat.flat(Color(0.2, 0.3, 0.45), 0.2, 0.5), false).rotation = hull.rotation
+	_sign("PIER SIX", Vector3(x0 - 1.0, 3.2, z), PI * 0.5, Color(1.0, 0.6, 0.25))
+	var am := _interactable("PierAmmo", Vector3(x1 + 2.0, 1.0, z), "ammo", "Refill ammo", 0.0, true)
+	am.get_parent().remove_child(am)
+	base.add_child(am)
+	am.position = Vector3(x1 + 2.0, 1.0, z)
+	Props.item_visual(am, "ammo")
+
+
 ## A low concrete sea wall closing a junction's side that faces the sand.
 func _sea_wall(d: Vector3) -> void:
 	var hw := width * 0.5
@@ -702,6 +758,9 @@ func _ocean() -> void:
 	# The wall runs the whole shore except a gap for the pier (finale chapters).
 	var gap_z: float = (info["path"][info["path"].size() - 1] as Vector3).z
 	var gap := 16.0 if finale else 0.0
+	if info.has("pier_z"):
+		gap_z = float(info["pier_z"])
+		gap = 2.4
 	var z_lo := b.position.z
 	var z_hi := b.end.z
 	for span in [[z_lo, gap_z - gap], [gap_z + gap, z_hi]]:
@@ -1641,6 +1700,12 @@ func _flight(start: Vector3, dir: Vector3, rise: float, run: float, w: float, ma
 	for sz in [-1.0, 1.0]:
 		var r := Props.box(pivot, Vector3(run * 0.5, rise * 0.5 + 0.95, sz * (w * 0.5 - 0.05)), Vector3(slope, 0.06, 0.06), rail, false)
 		r.rotation.z = atan2(rise, run)
+		# Invisible guard under the handrail: you can't step off the side of a flight.
+		var g := Props.box(pivot, Vector3(run * 0.5, rise * 0.5 + 0.55, sz * (w * 0.5 - 0.03)), Vector3(slope, 1.0, 0.06), null, true)
+		g.rotation.z = atan2(rise, run)
+		for gc in g.get_children():
+			if gc is MeshInstance3D:
+				gc.visible = false
 
 
 ## A clear flight of office stairs: 16 solid steps (a smooth ramp underneath
@@ -1667,6 +1732,11 @@ func _office_stairs(start: Vector3, dir: float, h: float, run: float = 7.6) -> v
 	for side in [-1.0, 1.0]:
 		var r := Props.box(root, Vector3(start.x + dir * run * 0.5, start.y + h * 0.5 + 0.95, start.z + side * (w * 0.5 - 0.05)), Vector3(slope, 0.06, 0.06), rail, false)
 		r.rotation.z = atan2(h, run) * dir
+		var g := Props.box(root, Vector3(start.x + dir * run * 0.5, start.y + h * 0.5 + 0.55, start.z + side * (w * 0.5 - 0.03)), Vector3(slope, 1.0, 0.06), null, true)
+		g.rotation.z = atan2(h, run) * dir
+		for gc in g.get_children():
+			if gc is MeshInstance3D:
+				gc.visible = false
 	_sign("STAIRS  UP", start + Vector3(-dir * 0.6, 2.4, 0), PI * 0.5 * dir, Color(0.3, 1.0, 0.5))
 	var l := OmniLight3D.new()
 	l.light_color = Color(1.0, 0.85, 0.6)
@@ -2631,7 +2701,7 @@ func _station_light(pos: Vector3) -> void:
 	var l := OmniLight3D.new()
 	var emergency := rng.randf() < 0.22
 	l.light_color = Color(1.0, 0.18, 0.12) if emergency else Color(0.85, 0.92, 1.0)
-	l.light_energy = 2.6 if emergency else 2.0
+	l.light_energy = 2.2 if emergency else 1.35
 	l.omni_range = 13.0
 	l.shadow_enabled = false
 	l.position = pos + Vector3(0, -0.6, 0)
@@ -2780,6 +2850,15 @@ func _mountain_mats() -> void:
 		_bark_mat = Mat.flat(Color(0.15, 0.1, 0.07), 0.95, 0.0)
 
 
+var _cliff_mat: Material
+
+## Granite for the sculpted cliffs: a rock texture, dark and a little blue.
+func _cliff_rock() -> Material:
+	if _cliff_mat == null:
+		_cliff_mat = Mat.surface("concrete_wall_008", 6.0, Color(0.36, 0.38, 0.43), 0.9)
+	return _cliff_mat
+
+
 func _mountain_plot(side: float, z_start: float, w: float) -> void:
 	_mountain_mats()
 	var cz := z_start - w * 0.5
@@ -2796,14 +2875,29 @@ func _mountain_plot(side: float, z_start: float, w: float) -> void:
 	body.add_child(cs)
 	body.position = Vector3(x0 + side * 4.0, h * 0.5, cz)
 	root.add_child(body)
-	# The look: overlapping faceted crags of different heights, leaning out,
-	# each with a snow cap, so the ridge line is jagged, never flat.
-	var n := maxi(2, int(w / 4.5))
-	for k in n:
-		var z := z_start - (k + 0.5) * w / n + rng.randf_range(-1.0, 1.0)
-		var ch := h * rng.randf_range(0.55, 1.25)
-		var r := rng.randf_range(3.5, 6.5)
-		_crag(Vector3(x0 + side * (r * 0.75 + rng.randf_range(0.0, 2.5)), 0, z), ch, r, side)
+	# The look: a sculpted granite cliff (tools/blender/cliffs.py) with strata,
+	# overhangs and snow on every ledge, leaning back from the trail. A second,
+	# taller one further back breaks up the ridge line.
+	var cliff_mesh := Props.model_mesh("cliffs.glb", "Cliff_%d" % rng.randi_range(0, 3))
+	if cliff_mesh:
+		for layer in 2:
+			var mi := MeshInstance3D.new()
+			mi.mesh = cliff_mesh if layer == 0 else Props.model_mesh("cliffs.glb", "Cliff_%d" % rng.randi_range(0, 3))
+			for si in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(si)
+				mi.set_surface_override_material(si, _snow_mat if sm and sm.resource_name == "CliffSnow" else _cliff_rock())
+			var k := rng.randf_range(0.8, 1.15) * (1.0 if layer == 0 else 1.5)
+			mi.scale = Vector3((w + 3.0) / 15.0, k * maxf(h, 14.0) / 26.0, k)
+			mi.position = Vector3(x0 + side * (0.3 + layer * 9.0), -0.3, cz + rng.randf_range(-1.0, 1.0))
+			mi.rotation.y = side * PI * 0.5 + rng.randf_range(-0.08, 0.08)
+			root.add_child(mi)
+	else:
+		var n := maxi(2, int(w / 4.5))
+		for k in n:
+			var z := z_start - (k + 0.5) * w / n + rng.randf_range(-1.0, 1.0)
+			var ch := h * rng.randf_range(0.55, 1.25)
+			var r := rng.randf_range(3.5, 6.5)
+			_crag(Vector3(x0 + side * (r * 0.75 + rng.randf_range(0.0, 2.5)), 0, z), ch, r, side)
 	for k in 2: # low boulders at the foot
 		var b := MeshInstance3D.new()
 		var bm := SphereMesh.new()
@@ -2941,6 +3035,12 @@ func _crevasse(node: Node3D, cz: float, gap: float) -> void:
 		for e in [1.0, -1.0]:
 			Props.cylinder(node, Vector3(x2, 0.55, cz + e * (span * 0.5 + 0.4)), 0.035, 1.1, _bark_mat)
 		Props.cylinder(node, Vector3(x2, 1.0, cz), 0.012, span + 0.8, rope, Vector3(PI / 2.0, 0, 0))
+		# The rope rails are solid: chest-high invisible walls along the bridge,
+		# so a stumble doesn't drop you in.
+		var guard := Props.box(node, Vector3(x2, 0.7, cz), Vector3(0.1, 1.5, span + 0.8), null, true)
+		for ch in guard.get_children():
+			if ch is MeshInstance3D:
+				ch.visible = false
 	var l := OmniLight3D.new() # a faint blue glow from the depths
 	l.light_color = Color(0.3, 0.6, 1.0)
 	l.light_energy = 1.2
@@ -2948,7 +3048,7 @@ func _crevasse(node: Node3D, cz: float, gap: float) -> void:
 	l.position = Vector3(0, -6.0, cz)
 	node.add_child(l)
 	info["crevasse"] = {"y": (node.transform * Vector3(0, 0, cz)).y, "respawn": node.transform * Vector3(0, 0.4, cz + gap + 2.5),
-		"center": node.transform * Vector3(0, 0, cz), "gap": gap}
+		"center": node.transform * Vector3(0, 0, cz), "gap": gap, "xf": node.transform, "cz": cz}
 
 
 ## A rock step across the trail: a 3.5 m sheer face with two fixed ladders.
@@ -3297,7 +3397,12 @@ func _cave(F: float = INF) -> void:
 	var cz := F - 8.0
 	Props.box(root, Vector3(-7.5, 3.0, cz), Vector3(1.0, 6.0, 13.0), rock, true)
 	Props.box(root, Vector3(7.5, 3.0, cz), Vector3(1.0, 6.0, 13.0), rock, true)
-	Props.box(root, Vector3(0, 3.0, cz - 6.5), Vector3(16.0, 6.0, 1.0), rock, true)
+	if chapter.get("deep_cave", false): # a passage on the right of the back wall leads deeper into the mountain
+		Props.box(root, Vector3(-1.75, 3.0, cz - 6.5), Vector3(12.5, 6.0, 1.0), rock, true)
+		Props.box(root, Vector3(7.5, 3.0, cz - 6.5), Vector3(1.0, 6.0, 1.0), rock, true)
+		Props.box(root, Vector3(5.75, 4.6, cz - 6.5), Vector3(2.5, 2.8, 1.0), rock, true)
+	else:
+		Props.box(root, Vector3(0, 3.0, cz - 6.5), Vector3(16.0, 6.0, 1.0), rock, true)
 	Props.box(root, Vector3(0, 5.9, cz), Vector3(16.0, 0.8, 13.0), rock, true)
 	Props.box(root, Vector3(0, 0.01, cz), Vector3(14.0, 0.04, 12.0), Mat.surface("concrete_wall_008", 3.0, Color(0.22, 0.23, 0.25)), false)
 	# Glowing crystals and icicles.
@@ -3377,13 +3482,24 @@ func _cave(F: float = INF) -> void:
 		sl.omni_range = 1.5
 		sl.position = Vector3(0, 0.3, 0)
 		it.add_child(sl)
-	# The beacon and the end zone: the whole chamber.
+	# The beacon and the end zone: the whole chamber (or, with the deep
+	# cave, the control room at the bottom of it).
 	info["end_zone"] = _root_xf() * AABB(Vector3(-7.0, -1.0, cz - 6.0), Vector3(14.0, 5.0, 12.0))
 	var bp := Vector3(-3.0, 0, cz - 2.0)
+	if chapter.get("deep_cave", false):
+		# The cache chamber is the checkpoint: a wipe after the ice is down
+		# restarts the team here.
+		var cps: Array = []
+		for k in 4:
+			cps.append(_root_xf() * Vector3(-2.0 + k * 1.3, 0.2, cz + 3.5))
+		info["checkpoint_spawns"] = cps
+		bp = _deep_cave(cz, rock)
 	Props.cylinder(root, bp + Vector3(0, 0.6, 0), 0.08, 1.2, steel)
 	var head_mat := Mat.emissive(Color(1.0, 0.15, 0.08), 0.2).duplicate() as StandardMaterial3D
 	var head := Props.box(root, bp + Vector3(0, 1.3, 0), Vector3(0.35, 0.3, 0.35), head_mat, false)
-	var it2 := _interactable("Beacon", bp + Vector3(0, 1.0, 0), "beacon", "Light the beacon (everyone must be in the cave)", 1.5)
+	var it2 := _interactable("Beacon", bp + Vector3(0, 1.0, 0), "beacon", "Light the beacon (everyone must be in the cave)" if not chapter.get("deep_cave", false) else "Light the beacon (everyone in the control room)", 1.5)
+	if chapter.get("deep_cave", false):
+		it2.enabled = false # after the intel is downloaded
 	var light := OmniLight3D.new()
 	light.light_color = Color(1.0, 0.2, 0.1)
 	light.light_energy = 0.0
@@ -3391,6 +3507,178 @@ func _cave(F: float = INF) -> void:
 	light.position = bp + Vector3(0, 1.6, 0)
 	root.add_child(light)
 	info["beacon"] = {"node": it2, "head": head, "mat": head_mat, "light": light}
+
+
+## The deep cave behind the cache (The Ascent): a 25 m passage, a great
+## dark cavern of rock columns and crystal where blind Listeners wander, a
+## second passage, and the survey team's control room: the intel terminal and
+## the beacon. Coordinates are in the summit-top frame (cz = the cache
+## chamber's centre). Returns the beacon's position.
+func _deep_cave(cz: float, rock: Material) -> Vector3:
+	var dark_rock := Mat.surface("concrete_wall_008", 4.0, Color(0.16, 0.17, 0.2))
+	var floor_mat := Mat.surface("concrete_wall_008", 3.0, Color(0.13, 0.13, 0.15), 0.85)
+	var crystal := Mat.emissive(Color(0.3, 0.85, 1.0), 2.5)
+	var steel := Mat.surface("rusty_metal_02", 1.0, Color(0.42, 0.44, 0.47), 0.7, 0.7)
+	var z0 := cz - 7.0 # the back wall of the chamber
+	# Passage A: from the chamber's back-right doorway straight in.
+	var ax := 5.75
+	var a1 := z0 - 25.0
+	_cave_hall(Vector3(ax, 0, (z0 + a1) * 0.5), Vector3(3.2, 3.4, z0 - a1), dark_rock, floor_mat)
+	# The cavern: 24 x 28 m, 9 m high.
+	var c0 := a1
+	var c1 := a1 - 28.0
+	var cxm := 2.0
+	var cw := 24.0
+	var ch := 9.0
+	var ccz := (c0 + c1) * 0.5
+	Props.box(root, Vector3(cxm, -0.25, ccz), Vector3(cw + 2.0, 0.5, c0 - c1 + 2.0), floor_mat, true)
+	Props.box(root, Vector3(cxm, ch + 0.5, ccz), Vector3(cw + 2.0, 1.0, c0 - c1 + 2.0), dark_rock, true)
+	Props.box(root, Vector3(cxm - cw * 0.5 - 0.5, ch * 0.5, ccz), Vector3(1.0, ch, c0 - c1 + 2.0), dark_rock, true)
+	Props.box(root, Vector3(cxm + cw * 0.5 + 0.5, ch * 0.5, ccz), Vector3(1.0, ch, c0 - c1 + 2.0), dark_rock, true)
+	var bx := -5.0 # passage B leaves the far wall here
+	_wall_with_gap(c0 + 0.5, cxm - cw * 0.5 - 1.0, cxm + cw * 0.5 + 1.0, ax, 3.2, 3.4, ch, dark_rock)
+	_wall_with_gap(c1 - 0.5, cxm - cw * 0.5 - 1.0, cxm + cw * 0.5 + 1.0, bx, 3.2, 3.4, ch, dark_rock)
+	# Rock columns (cover to creep between), stalactites, crystals, a black pool.
+	var columns := [Vector3(-4.0, 0, c0 - 6.0), Vector3(6.5, 0, c0 - 9.0), Vector3(-1.0, 0, c0 - 14.0), Vector3(9.5, 0, c0 - 17.0),
+		Vector3(-7.0, 0, c0 - 19.0), Vector3(3.0, 0, c0 - 22.0), Vector3(11.0, 0, c0 - 4.0)]
+	for cp in columns:
+		var col := Props.box(root, cp + Vector3(0, ch * 0.5, 0), Vector3(1.6, ch, 1.6), rock, true, rng.randf() * TAU)
+		col.scale = Vector3(rng.randf_range(0.8, 1.4), 1.0, rng.randf_range(0.8, 1.4))
+		for k in 3:
+			var g := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.0 if k == 0 else 1.1
+			cm.bottom_radius = 1.3 if k == 0 else 0.0
+			cm.height = rng.randf_range(1.5, 3.0)
+			cm.radial_segments = 6
+			g.mesh = cm
+			g.material_override = rock
+			g.position = cp + Vector3(rng.randf_range(-0.3, 0.3), cm.height * 0.5 if k == 0 else ch - cm.height * 0.5, rng.randf_range(-0.3, 0.3))
+			root.add_child(g)
+	for i in 22: # stalactites
+		var st := MeshInstance3D.new()
+		var sm := CylinderMesh.new()
+		sm.top_radius = rng.randf_range(0.15, 0.45)
+		sm.bottom_radius = 0.0
+		sm.height = rng.randf_range(0.8, 3.0)
+		sm.radial_segments = 5
+		st.mesh = sm
+		st.material_override = dark_rock
+		st.position = Vector3(cxm + rng.randf_range(-cw * 0.45, cw * 0.45), ch - sm.height * 0.5, rng.randf_range(c1 + 1.0, c0 - 1.0))
+		root.add_child(st)
+	for i in 26:
+		var cr := Props.box(root, Vector3(cxm + rng.randf_range(-cw * 0.47, cw * 0.47), rng.randf_range(0.2, 0.5), rng.randf_range(c1 + 1.0, c0 - 1.0)),
+			Vector3(0.16, rng.randf_range(0.4, 1.2), 0.16), crystal, false)
+		cr.rotation = Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.5, 0.5))
+	var pool := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(7.0, 5.0)
+	pool.mesh = pm
+	pool.material_override = Mat.flat(Color(0.01, 0.02, 0.03), 0.02, 0.3)
+	pool.position = Vector3(cxm + 6.0, 0.03, c0 - 12.0)
+	root.add_child(pool)
+	for lp in [Vector3(cxm - 6.0, 1.2, c0 - 8.0), Vector3(cxm + 7.0, 1.0, c0 - 12.0), Vector3(cxm, 1.2, c0 - 20.0), Vector3(cxm - 8.0, 1.0, c1 + 3.0)]:
+		var l := OmniLight3D.new() # faint crystal glow: you'll want your flashlight
+		l.light_color = Color(0.35, 0.8, 1.0)
+		l.light_energy = 0.9
+		l.omni_range = 7.5
+		l.position = lp
+		root.add_child(l)
+	# Where the Listeners wander.
+	var homes: Array = []
+	for hp in [Vector3(cxm - 5.0, 0.1, c0 - 9.0), Vector3(cxm + 5.0, 0.1, c0 - 6.0), Vector3(cxm + 2.0, 0.1, c0 - 16.0),
+			Vector3(cxm - 7.0, 0.1, c0 - 23.0), Vector3(cxm + 8.0, 0.1, c0 - 22.0), Vector3(cxm - 2.0, 0.1, c0 - 25.0)]:
+		homes.append(_root_xf() * hp)
+	info["listener_homes"] = homes
+	info["deep_cave_entry"] = _root_xf() * Vector3(ax, 0.5, c0)
+	_sign("SURVEY TUNNEL K-2  -  CONTROL ROOM >", Vector3(ax - 1.55, 2.4, z0 - 3.0), PI * 0.5, Color(1.0, 0.6, 0.2))
+	# Passage B to the control room.
+	var b1 := c1 - 16.0
+	_cave_hall(Vector3(bx, 0, (c1 + b1) * 0.5), Vector3(3.2, 3.4, c1 - b1), dark_rock, floor_mat)
+	# The control room: steel-panelled, 14 x 12 m.
+	var r0 := b1
+	var r1 := b1 - 12.0
+	var rcx := -5.0
+	var rw := 14.0
+	var rh := 4.5
+	var rcz := (r0 + r1) * 0.5
+	var panel := Mat.surface("concrete_wall_008", 2.0, Color(0.32, 0.34, 0.37), 0.6, 0.3)
+	Props.box(root, Vector3(rcx, -0.25, rcz), Vector3(rw + 2.0, 0.5, r0 - r1 + 2.0), Mat.surface("corrugated_iron_02", 1.5, Color(0.3, 0.31, 0.33), 0.7, 0.6), true)
+	Props.box(root, Vector3(rcx, rh + 0.25, rcz), Vector3(rw + 2.0, 0.5, r0 - r1 + 2.0), panel, true)
+	Props.box(root, Vector3(rcx - rw * 0.5 - 0.5, rh * 0.5, rcz), Vector3(1.0, rh, r0 - r1 + 2.0), panel, true)
+	Props.box(root, Vector3(rcx + rw * 0.5 + 0.5, rh * 0.5, rcz), Vector3(1.0, rh, r0 - r1 + 2.0), panel, true)
+	Props.box(root, Vector3(rcx, rh * 0.5, r1 - 0.5), Vector3(rw + 2.0, rh, 1.0), panel, true)
+	_wall_with_gap(r0 + 0.5, rcx - rw * 0.5 - 1.0, rcx + rw * 0.5 + 1.0, bx, 3.2, 3.4, rh, panel)
+	# Consoles along the back wall, a map table, dead screens and one live one.
+	for k in 4:
+		var x := rcx - 4.5 + k * 3.0
+		Props.box(root, Vector3(x, 0.5, r1 + 0.8), Vector3(2.4, 1.0, 0.9), steel, true)
+		Props.box(root, Vector3(x, 1.6, r1 + 0.35), Vector3(2.0, 1.0, 0.08), Mat.emissive(Color(0.2, 0.6, 0.9), 0.6 if k != 1 else 2.0), false)
+	Props.box(root, Vector3(rcx, 0.45, rcz + 1.0), Vector3(3.2, 0.9, 1.8), steel, true)
+	Props.box(root, Vector3(rcx, 0.92, rcz + 1.0), Vector3(3.0, 0.04, 1.6), Mat.emissive(Color(0.25, 0.9, 0.6), 1.2), false)
+	_sign("SAINT VEYRA  -  SURVEY CONTROL", Vector3(rcx, 3.6, r1 + 0.05), 0.0, Color(0.4, 0.9, 1.0))
+	var intel := _interactable("Intel", Vector3(rcx - 1.5, 1.2, r1 + 1.5), "intel", "Download the survey team's intel (hold E)", 4.0)
+	intel.radius = 2.4
+	info["intel"] = intel
+	for lx in [rcx - 4.0, rcx + 4.0]:
+		var rl := OmniLight3D.new()
+		rl.light_color = Color(0.85, 0.92, 1.0)
+		rl.light_energy = 1.6
+		rl.omni_range = 9.0
+		rl.position = Vector3(lx, rh - 0.5, rcz)
+		rl.add_to_group("flicker")
+		root.add_child(rl)
+		Props.box(root, Vector3(lx, rh - 0.05, rcz), Vector3(1.6, 0.06, 0.3), Mat.emissive(Color(0.85, 0.92, 1.0), 3.0), false)
+	info["end_zone"] = _root_xf() * AABB(Vector3(rcx - rw * 0.5 + 0.3, -1.0, r1 + 0.3), Vector3(rw - 0.6, 5.0, r0 - r1 - 0.6))
+	# Indoors (no snow, thin fog): the cache chamber and everything past it.
+	info["indoor_zones"] = [_root_xf() * AABB(Vector3(-13.0, -1.0, r1 - 1.0), Vector3(30.0, 11.0, cz + 5.0 - (r1 - 1.0)))]
+	# Keep all of it inside the play area (out-of-bounds checks).
+	var b: AABB = info["bounds"]
+	for corner in [Vector3(cxm - cw, -3.0, c1 - 20.0), Vector3(cxm + cw, 14.0, c1 - 20.0), Vector3(rcx - rw, -3.0, r1 - 10.0), Vector3(rcx + rw, 14.0, r1 - 10.0)]:
+		b = b.expand(_root_xf() * corner)
+	info["bounds"] = b
+	# From outside: the mountain closes over all of it.
+	var cm_mesh := Props.model_mesh("cliffs.glb", "Cliff_3")
+	if cm_mesh:
+		for spec in [[Vector3(4.0, -1.0, a1 + 6.0), Vector3(2.4, 1.0, 3.2)], [Vector3(-2.0, -1.0, c1 - 4.0), Vector3(2.4, 1.1, 2.6)]]:
+			var mi := MeshInstance3D.new()
+			mi.mesh = cm_mesh
+			mi.position = spec[0]
+			mi.scale = spec[1]
+			for si in mi.mesh.get_surface_count():
+				var sm2 := mi.mesh.surface_get_material(si)
+				mi.set_surface_override_material(si, _snow_mat if sm2 and sm2.resource_name == "CliffSnow" else _cliff_rock())
+			root.add_child(mi)
+	return Vector3(rcx + 3.5, 0, rcz - 2.0)
+
+
+## A rock passage along -z: floor, two walls and a low ceiling.
+func _cave_hall(center: Vector3, size: Vector3, wall: Material, floor_mat: Material) -> void:
+	var w := size.x
+	var h := size.y
+	var l := size.z
+	Props.box(root, center + Vector3(0, -0.25, 0), Vector3(w + 2.0, 0.5, l + 0.2), floor_mat, true)
+	Props.box(root, center + Vector3(0, h + 0.4, 0), Vector3(w + 2.0, 0.8, l + 0.2), wall, true)
+	for sd in [-1.0, 1.0]:
+		Props.box(root, center + Vector3(sd * (w * 0.5 + 0.5), h * 0.5, 0), Vector3(1.0, h, l + 0.2), wall, true)
+	for k in int(l / 6.0): # dim work lamps strung along it
+		var l2 := OmniLight3D.new()
+		l2.light_color = Color(1.0, 0.7, 0.4)
+		l2.light_energy = 0.7
+		l2.omni_range = 5.0
+		l2.position = center + Vector3(w * 0.5 - 0.3, h - 0.4, l * 0.5 - 3.0 - k * 6.0)
+		root.add_child(l2)
+		Props.box(root, l2.position + Vector3(0.1, 0.15, 0), Vector3(0.15, 0.12, 0.15), Mat.emissive(Color(1.0, 0.7, 0.4), 2.5), false)
+
+
+## A wall across -z at z, from x_lo to x_hi, height h, with a gap gw wide and
+## gh tall centred on x = gx.
+func _wall_with_gap(z: float, x_lo: float, x_hi: float, gx: float, gw: float, gh: float, h: float, mat: Material) -> void:
+	var g0 := gx - gw * 0.5
+	var g1 := gx + gw * 0.5
+	Props.box(root, Vector3((x_lo + g0) * 0.5, h * 0.5, z), Vector3(g0 - x_lo, h, 1.0), mat, true)
+	Props.box(root, Vector3((g1 + x_hi) * 0.5, h * 0.5, z), Vector3(x_hi - g1, h, 1.0), mat, true)
+	Props.box(root, Vector3(gx, (gh + h) * 0.5, z), Vector3(gw, h - gh, 1.0), mat, true)
 
 
 func _mars_plot(side: float, z_start: float, w: float) -> void:

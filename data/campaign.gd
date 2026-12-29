@@ -59,11 +59,17 @@ const CHAPTERS := [
 		],
 		"objective": "Reach the Halvorsen field office at the end of Kestrel Avenue",
 		"seed": 1301,
+		# The pod comes down on the Pier Six beachfront; you fight inland
+		# through downtown to the office.
 		"route": [
+			{"len": 80.0, "turn": "right", "side": "", "style": "beach", "sea": -1.0},
 			{"len": 60.0, "turn": "left", "side": ""},
 			{"len": 55.0, "turn": "right", "side": "special", "special": "furnace"},
 			{"len": 70.0},
 		],
+		"coast_start": true, # the sea is west of the first (beach) street
+		"pier": true, # Pier Six juts out from the beach
+		"ladder_chance": 0.85, # more ladders up the low blocks
 		# Crash site: ash falling from the burning dropship, cold blue moonlight
 		# against orange fires.
 		"weather": "ash",
@@ -86,14 +92,16 @@ const CHAPTERS := [
 		"lamp_spacing": 20.0,
 		"rack": ["chainsword", "smg", "shotgun", "sniper", "rifle", "torch", "helion", "rocket", "akimbo_smg", "akimbo_revolver"],
 		"events": [
+			{"type": "line", "at": 40.0, "speaker": "MARIGOLD", "text": "That's Pier Six on your left. I couldn't hold it - they came up out of the surf. Get off the beach and head inland, downtown."},
+			{"type": "swarm", "at": 62.0, "count": 12, "drops": 0, "speaker": "COMMAND", "text": "Movement on the sand! They're coming up off the beach - keep moving!"},
 			{"type": "line", "at": 12.0, "speaker": "RADIO", "text": "Colony shelters are marked with a red beacon. Get your squad inside and light it so we can track you."},
-			{"type": "scare", "at": 70.0, "kind": "lights"},
-			{"type": "recorder", "at": 85.0, "speaker": "PILOT", "text": "Flight recorder, dropship Ashfall. Something hit us on approach - not a missile. It was alive. Whoever finds this: the infected are drawn to light. Keep yours low."},
-			{"type": "line", "at": 95.0, "speaker": "GRAFFITI", "text": "\"THE GLOWING ONES SPIT. DON'T STAND STILL. DON'T GO DOWN THE DRAINS.\""},
-			{"type": "scare", "at": 118.0, "kind": "window"},
-			{"type": "boss", "at": 150.0, "boss": "shrieker", "blockade": 200.0,
+			{"type": "scare", "at": 168.0, "kind": "lights"},
+			{"type": "recorder", "at": 183.0, "speaker": "PILOT", "text": "Flight recorder, dropship Ashfall. Something hit us on approach - not a missile. It was alive. Whoever finds this: the infected are drawn to light. Keep yours low."},
+			{"type": "line", "at": 193.0, "speaker": "GRAFFITI", "text": "\"THE GLOWING ONES SPIT. DON'T STAND STILL. DON'T GO DOWN THE DRAINS.\""},
+			{"type": "scare", "at": 216.0, "kind": "window"},
+			{"type": "boss", "at": 248.0, "boss": "shrieker", "blockade": 298.0,
 				"after": "Fight up through the Halvorsen office and light the beacon on the top floor"},
-			{"type": "line", "at": 210.0, "speaker": "COMMAND", "text": "Good kill. Sensors show the side streets are blocked, but security left armoury crates behind. Worth the detour."},
+			{"type": "line", "at": 308.0, "speaker": "COMMAND", "text": "Good kill. Sensors show the side streets are blocked, but security left armoury crates behind. Worth the detour."},
 		],
 	},
 	{
@@ -142,6 +150,7 @@ const CHAPTERS := [
 		"lamp_spacing": 30.0,
 		"rack": ["rifle", "auto_shotgun", "sniper"],
 		"cave_rack": ["lance", "helion", "breaker", "furnace", "chainsword"],
+		"deep_cave": true, # past the cache: Listener cavern and the survey control room (intel + beacon)
 		"events": [
 			{"type": "line", "at": 25.0, "speaker": "MARIGOLD", "text": "Follow the red flares. The survey team marked the trail before the storm took them."},
 			{"type": "recorder", "at": 45.0, "speaker": "SURVEY LOG", "text": "Survey team K, day six. Storm's closing in. We've sealed the cache in the summit cave and frozen the door shut. If you're reading this, break the ice."},
@@ -279,22 +288,24 @@ const CHAPTERS := [
 		"space": true,
 		"gravity": 0.22, # micro-gravity: long floating jumps, hold SPACE to thrust upward
 		"ground": "concrete_wall_008",
-		"ground_tint": Color(0.92, 0.93, 0.95),
+		"ground_tint": Color(0.42, 0.45, 0.5), # dim gunmetal deck (white glossy was blinding)
 		"ground_gloss": true,
 		"backdrop": ["space", "galaxy", "debris", "aircraft", "ring"],
 		"specials": {"wisp": 3, "phaser": 2, "stalker": 2, "screamer": 1, "hexer": 2, "skitter": 2, "shellback": 1},
 		"floaters": 0.45, # share of the infected drifting weightless
 		"zombie_kit": "astro", # the crew, still in their suits
 		"daylight": false,
-		"ambient_color": Color(0.5, 0.55, 0.62),
+		"ambient_color": Color(0.3, 0.34, 0.4),
+		"ambient_mult": 0.75,
+		"exposure_mult": 0.78,
 		"moon_color": Color(1.0, 0.97, 0.9),
-		"moon_energy": 1.0,
+		"moon_energy": 0.6,
 		"rain": false,
 		"fog_color": Color(0.35, 0.4, 0.48),
 		"fog_density": 0.004,
 		"cars": 0,
 		"burning": 0,
-		"lamp_spacing": 12.0,
+		"lamp_spacing": 16.0,
 		"rack": ["rifle", "akimbo_smg", "auto_shotgun", "helion", "chainsword", "akimbo_revolver"],
 		"events": [
 			{"type": "line", "at": 10.0, "speaker": "VESPER", "text": "Gravity's off in the core. Push off the walls, hold space for your suit thrusters, and watch the ceiling. They float too."},

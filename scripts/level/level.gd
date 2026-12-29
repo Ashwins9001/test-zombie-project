@@ -133,6 +133,8 @@ var _lurk_t := 0.0
 
 func _ready() -> void:
 	name = "Level"
+	if Game.cmd.has("checkpoint"): # dev/test: --checkpoint=cave starts from that checkpoint
+		Game.checkpoint = String(Game.cmd["checkpoint"])
 	if not Game.in_campaign:
 		# Running level.tscn directly from the editor (F6): start a solo test
 		# session. --chapter=N on the command line picks the chapter.
@@ -179,11 +181,14 @@ func _ready() -> void:
 		truck = TruckScript.new()
 		truck.setup(self, path, chapter["truck"], info["length"])
 		add_child(truck)
-		if truck.drivable: # tell everyone they can drive (Rook takes the gun)
-			get_tree().create_timer(14.0).timeout.connect(func():
-				if truck and truck.driver_peer == 0 and not _finished:
-					hud.show_line("ROOK", "Want to drive? Come to my door and press E. I'll get in the back and shoot.")
-					hud.show_center("DRIVE THE TRUCK: press E at the driver's door\nRook takes the gun", 5.0))
+		# Rook waits by the cab: talk to him before the run starts.
+		get_tree().create_timer(1.5).timeout.connect(func():
+			if truck and not truck.briefed and not _finished:
+				hud.set_objective("Talk to Rook by the truck (press E)"))
+		if Game.cmd.has("autoshelter") or Game.cmd.has("autobrief"): # dev/test: talk to him automatically
+			get_tree().create_timer(3.0).timeout.connect(func():
+				if multiplayer.is_server() and truck and not truck.briefed:
+					request_interact("RookTalk"))
 	player_spawner = NetUtil.add_spawner(self, "PlayerSpawner", players_root, _spawn_player)
 	zombie_spawner = NetUtil.add_spawner(self, "ZombieSpawner", zombies_root, _spawn_zombie)
 
@@ -225,6 +230,9 @@ func _ready() -> void:
 		_intro_when_loaded()
 	if Game.cmd.has("eva_test"): # dev: --eva_test=DIR runs the Kestrel EVA and warp, saving screenshots
 		_dev_eva.call_deferred(String(Game.cmd["eva_test"]))
+	_add_cover()
+	if Game.cmd.has("burst"): # dev flag: --burst=DIR saves a frame every 0.25 s for the first 10 s
+		_dev_burst.call_deferred(String(Game.cmd["burst"]))
 	if Game.cmd.has("shot"): # dev flag: --shot=C:/path.png [--shot_delay=S] saves a screenshot, --shot_tp uses third person
 		get_tree().create_timer(float(Game.cmd.get("shot_delay", 12.0))).timeout.connect(_dev_screenshot)
 
@@ -239,9 +247,19 @@ func _ready() -> void:
 		add_child(director)
 		_bake_navigation()
 		_ready_peers[1] = true
+		if Game.checkpoint == "cave" and info.has("listener_homes"): # restarting from the cave checkpoint
+			for i in (chapter["events"] as Array).size():
+				_events_done[i] = true
+			get_tree().create_timer(3.0).timeout.connect(_spawn_listeners)
 		multiplayer.peer_disconnected.connect(_on_peer_left)
 	else:
 		_client_ready.rpc_id(1)
+	if Game.checkpoint == "cave" and info.has("listener_homes"):
+		var seal = info.get("ice_seal")
+		if seal and is_instance_valid(seal):
+			seal.queue_free()
+		_interact_done("IceSealUse")
+		get_tree().create_timer(2.0).timeout.connect(func(): hud.set_objective("Go deeper: find the survey team's control room"))
 
 
 ## Cache everything a fight needs while the level loads, so the first horde
@@ -282,10 +300,24 @@ func _warmup() -> void:
 	print("[Level] warmed up enemy assets in %d ms" % (Time.get_ticks_msec() - t))
 
 
+func _dev_burst(dir: String) -> void:
+	for k in 40:
+		await get_tree().create_timer(0.25, true).timeout
+		get_viewport().get_texture().get_image().save_png(dir + "/b%02d.png" % k)
+
+
 func _dev_screenshot() -> void:
 	# --shot_at=D: first move the local player D metres along the route
 	# (facing along it; --shot_turn=R adds R radians of yaw), wait a moment
 	# for the view to settle, then take the shot.
+	if Game.cmd.has("shot_xyz") and not has_meta("shot_moved") and local_player: # --shot_xyz=x,y,z,yaw
+		set_meta("shot_moved", true)
+		var v := String(Game.cmd["shot_xyz"]).split_floats(",")
+		local_player.global_position = Vector3(v[0], v[1], v[2])
+		local_player.rotation.y = v[3] if v.size() > 3 else 0.0
+		local_player.flashlight_on = true
+		get_tree().create_timer(1.5).timeout.connect(_dev_screenshot)
+		return
 	if Game.cmd.has("shot_at") and not has_meta("shot_moved") and local_player:
 		set_meta("shot_moved", true)
 		var d := float(Game.cmd["shot_at"])
@@ -648,6 +680,28 @@ func _tick_thermal(delta: float) -> void:
 	env.fog_density = _fog_base * (1.0 - 0.7 * _thermal_k)
 	if _smog:
 		(_smog.material as ShaderMaterial).set_shader_parameter("density", float(chapter.get("smog", 0.0)) * (1.0 - 0.85 * _thermal_k))
+
+
+## Inside a cave or other closed space (info["indoor_zones"]): the weather
+## stops and the outdoor fog thins out.
+var _indoor_k := 0.0
+
+func _tick_indoor(delta: float) -> void:
+	if not info.has("indoor_zones") or local_player == null or not is_instance_valid(local_player):
+		return
+	var inside := false
+	for z in info["indoor_zones"]:
+		if (z as AABB).has_point(local_player.global_position):
+			inside = true
+			break
+	var want := 1.0 if inside else 0.0
+	if absf(_indoor_k - want) < 0.001:
+		return
+	_indoor_k = move_toward(_indoor_k, want, delta * 1.5)
+	if weather:
+		weather.visible = _indoor_k < 0.5
+	env.fog_density = _fog_base * (1.0 - 0.7 * _thermal_k) * (1.0 - 0.85 * _indoor_k)
+	env.volumetric_fog_density = _vfog_base * (1.0 - 0.8 * _thermal_k) * (1.0 - 0.8 * _indoor_k)
 
 
 func _apply_thermal_all() -> void:
@@ -1134,6 +1188,7 @@ func _pvp_when_loaded() -> void:
 		waited += get_process_delta_time()
 	await get_tree().create_timer(0.3).timeout
 	cinematic = false
+	_lift_cover()
 	hud.show_center("FREE-FOR-ALL\nFirst to %d kills" % PvPData.SCORE_LIMIT, 3.0)
 
 
@@ -1148,6 +1203,34 @@ func _intro_when_loaded() -> void:
 	await get_tree().create_timer(0.4).timeout
 	cinematic = false
 	_play_intro()
+	_lift_cover()
+
+
+## A black screen over the first moments of a level (the world loading, the
+## player's view before the intro starts), lifted once the intro is running.
+var _cover: CanvasLayer
+
+func _add_cover() -> void:
+	_cover = CanvasLayer.new()
+	_cover.layer = 7 # over the HUD, under the cutscene letterbox and text
+	var r := ColorRect.new()
+	r.color = Color.BLACK
+	r.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cover.add_child(r)
+	add_child(_cover)
+	get_tree().create_timer(40.0).timeout.connect(_lift_cover) # never stuck
+
+
+func _lift_cover() -> void:
+	if _cover == null or not is_instance_valid(_cover):
+		return
+	var c := _cover
+	_cover = null
+	var tw := create_tween()
+	tw.tween_interval(0.15)
+	tw.tween_property(c.get_child(0), "modulate:a", 0.0, 0.45)
+	tw.tween_callback(c.queue_free)
 
 
 ## The chapter's opening fly-through (once per chapter; restarts skip it).
@@ -1777,7 +1860,11 @@ func _try_spawn_players(force: bool = false) -> void:
 		if not _ready_peers.has(id):
 			continue
 		var pos: Vector3 = spawns[i % spawns.size()]
-		if start_at >= 0.0:
+		if Game.checkpoint == "cave" and info.has("checkpoint_spawns"):
+			var cps: Array = info["checkpoint_spawns"]
+			pos = cps[i % cps.size()]
+			yaw = PI
+		elif start_at >= 0.0:
 			var d := Builder.dir_at(path, start_at)
 			pos = Builder.point_at(path, start_at) + Vector3(-d.z, 0, d.x) * (i - 1.5) + Vector3.UP * 0.2
 			yaw = atan2(-d.x, -d.z)
@@ -1824,6 +1911,18 @@ func _try_spawn_players(force: bool = false) -> void:
 			var p0: Node3D = pl[0]
 			for k in 3:
 				spawn_zombie("husk", p0.global_position + Vector3(2.0 * cos(k * 2.1), 0.2, 2.0 * sin(k * 2.1)), true))
+	if Game.cmd.has("icetest") and info.has("ice_seal"): # dev/test: break the ice seal, then report the Listeners
+		get_tree().create_timer(5.0).timeout.connect(func():
+			for p in get_players():
+				p.global_position = info["interactables"]["IceSealUse"].global_position + Vector3(0, 0.2, 1.5)
+			request_interact("IceSealUse")
+			get_tree().create_timer(6.0).timeout.connect(func():
+				var n := 0
+				for z in get_tree().get_nodes_in_group("zombies"):
+					if z.zombie_type == "listener":
+						n += 1
+						print("[Test] listener at %s state %d" % [z.global_position.round(), z.state])
+				print("[Test] listeners %d checkpoint '%s'" % [n, Game.checkpoint])))
 	if Game.cmd.has("testhorde"): # dev/test flag: send a horde right away
 		get_tree().create_timer(6.0).timeout.connect(func(): director.start_horde(15))
 	if Game.cmd.has("endtest"): # dev/test flag: into the end zone, light the beacon, fight the final stand
@@ -1831,6 +1930,8 @@ func _try_spawn_players(force: bool = false) -> void:
 			var ez: AABB = info["end_zone"]
 			for p in get_players():
 				p.global_position = ez.get_center() + Vector3(0, -ez.size.y * 0.5 + 1.2, 0)
+			if info.has("intel"):
+				request_interact("Intel")
 			get_tree().create_timer(1.0).timeout.connect(func(): request_interact("Beacon")))
 	if Game.cmd.has("wondertest") and info.has("wonder_case"): # dev/test flag: stand at the wonder case, report the prompt, open it
 		get_tree().create_timer(4.0).timeout.connect(func():
@@ -2588,7 +2689,16 @@ func _physics_process(delta: float) -> void:
 	_tick_end_conditions(delta)
 
 
+var _deep_hint := false
+
 func _tick_events(delta: float) -> void:
+	if not _deep_hint and info.has("deep_cave_entry"):
+		var e: Vector3 = info["deep_cave_entry"]
+		for p in get_players():
+			if not p.dead and p.global_position.distance_to(e) < 7.0:
+				_deep_hint = true
+				_radio.rpc("MARIGOLD", "Stop. Hear that clicking? Those things are blind - they hunt by sound. Walk, don't run, and don't fire unless you have to.")
+				break
 	var front := front_progress()
 	var events: Array = chapter["events"]
 	for i in events.size():
@@ -3350,6 +3460,10 @@ func waypoint() -> Dictionary:
 			HeliScript.State.ARRIVED:
 				if not stair_door_open:
 					return {"pos": info["stair_door_pos"], "label": "STAIRWELL DOOR", "color": amber}
+	var intel = info.get("intel")
+	if intel != null and is_instance_valid(intel) and intel.enabled and not is_instance_valid(info.get("ice_seal")):
+		if me.global_position.distance_to(intel.global_position) < 120.0: # the ice is down: on to the control room
+			return {"pos": intel.global_position + Vector3.UP * 0.6, "label": "SURVEY CONTROL ROOM", "color": Color(0.4, 0.9, 1.0)}
 	var b: Dictionary = info.get("beacon", {})
 	if not b.is_empty() and b["node"].enabled:
 		var bp: Vector3 = b["node"].global_position
@@ -3359,6 +3473,10 @@ func waypoint() -> Dictionary:
 	var dn = info["interactables"].get("Door")
 	if not door_open and dn != null and is_instance_valid(dn) and dn.enabled and not chapter.get("pod_intro", false):
 		return {"pos": dn.global_position + Vector3.UP * 0.6, "label": "LOWER THE RAMP" if chapter.get("warp_intro", false) else "OPEN THE DOOR", "color": green}
+	if truck and not truck.briefed:
+		var rt = info["interactables"].get("RookTalk")
+		if rt != null and is_instance_valid(rt) and rt.enabled:
+			return {"pos": rt.global_position + Vector3.UP * 1.3, "label": "TALK TO ROOK", "color": green}
 	if truck and truck.state != TruckScript.State.ARRIVED and truck.state != TruckScript.State.DESTROYED and not truck.is_aboard(me) and truck.driver_peer != me.peer_id:
 		return {"pos": truck.global_position + Vector3.UP * 3.0, "label": "GET ON THE WAR RIG" if chapter.get("truck", {}).get("chase", false) else "GET ON THE TRUCK", "color": green}
 	var wc = info["interactables"].get("WonderCase")
@@ -3880,8 +3998,22 @@ func request_interact(node_name: String) -> void:
 			_interact_done.rpc(node_name)
 			_break_ice.rpc()
 			director.start_horde(8 + 2 * alive_player_count())
+			if info.has("listener_homes"):
+				_spawn_listeners()
+				_set_checkpoint.rpc("cave")
+		"intel":
+			_interact_done.rpc(node_name)
+			_intel_downloaded.rpc()
+		"rook_talk":
+			if truck == null or truck.briefed:
+				return
+			_interact_done.rpc(node_name)
+			_rook_briefing.rpc(sender)
+			get_tree().create_timer(9.5 if not Game.cmd.has("autoshelter") else 1.0).timeout.connect(func():
+				if truck and not truck.briefed:
+					_rook_briefed.rpc())
 		"truck_wheel":
-			if truck == null:
+			if truck == null or not truck.briefed:
 				return
 			if truck.driver_peer == 0:
 				truck.driver_peer = sender
@@ -3982,6 +4114,33 @@ func _grant_item(item: String) -> void:
 	hud.show_center("Picked up " + Catalog.item_name(item), 1.5)
 
 
+## Everyone: Rook's pre-run briefing, spoken to whoever talked to him.
+@rpc("authority", "call_local", "reliable")
+func _rook_briefing(_talker: int) -> void:
+	var chase: bool = chapter.get("truck", {}).get("chase", false)
+	hud.show_line("ROOK", "There you are. Name's Rook. This rig is the only thing with wheels between here and the survey station.")
+	get_tree().create_timer(3.6).timeout.connect(func():
+		hud.show_line("ROOK", "Engine noise brings them running across the Flats. Once we roll, we don't stop for anything." if chase else "Once we roll, we don't stop for anything."))
+	get_tree().create_timer(7.0).timeout.connect(func():
+		if truck and truck.drivable:
+			hud.show_line("ROOK", "Your call. Take the wheel at my door and I'll man the gun, or climb in the back and I'll drive.")
+		else:
+			hud.show_line("ROOK", "Climb in the back and keep them off us. I'll drive."))
+
+
+## Everyone: the briefing's done; the wheel unlocks and Rook heads for his seat.
+@rpc("authority", "call_local", "reliable")
+func _rook_briefed() -> void:
+	if truck == null:
+		return
+	truck.set_briefed()
+	if truck.drivable:
+		hud.set_objective("Drive the truck (E at the driver's door), or climb in the back and Rook drives")
+		hud.show_center("DRIVE: press E at the driver's door - Rook takes the gun\nRIDE: climb in the back - Rook drives", 6.0)
+	else:
+		hud.set_objective(chapter["objective"])
+
+
 @rpc("authority", "call_local", "reliable")
 func _driver_changed(peer: int) -> void:
 	if truck == null:
@@ -3991,13 +4150,13 @@ func _driver_changed(peer: int) -> void:
 	var me := multiplayer.get_unique_id()
 	if wheel:
 		wheel.prompt = "Hand the wheel back to Rook" if peer == me else "Drive the truck (Rook takes the gun)"
-		wheel.enabled = peer == 0 or peer == me
+		wheel.enabled = truck.briefed and (peer == 0 or peer == me)
 	if local_player and is_instance_valid(local_player):
 		local_player.set_driving(peer == me)
 	if peer == 0:
 		hud.show_line("ROOK", "My rig again. Get in the back and shoot!")
 	elif peer == me:
-		hud.show_line("ROOK", "She's all yours. W to floor it, S to brake, A and D to weave. I've got the gun.")
+		hud.show_line("ROOK", "She's all yours. W for gas, S to brake. Let go and she rolls to a stop. I've got the gun.")
 	else:
 		hud.show_line("ROOK", "%s's driving. Lord help us." % Net.players.get(peer, {}).get("name", "Someone") if Net.players.get(peer) is Dictionary else "Someone else is driving.")
 
@@ -4260,7 +4419,44 @@ func _break_ice() -> void:
 		Fx.burst(fx_root, seal.global_position, Color(0.7, 0.9, 1.0), 140)
 		Sfx.play_3d("glass", seal.global_position, 8.0, 0.0, 60.0)
 		seal.queue_free()
-	hud.show_line("MARIGOLD", "Ice is down - and every Bloomed on the mountain heard that. Get inside and light the beacon!")
+	if info.has("listener_homes"):
+		hud.show_line("MARIGOLD", "Ice is down - and every Bloomed on the mountain heard that. Grab what you can and go deeper. The survey team's control room is at the bottom.")
+		hud.set_objective("Go deeper: find the survey team's control room")
+	else:
+		hud.show_line("MARIGOLD", "Ice is down - and every Bloomed on the mountain heard that. Get inside and light the beacon!")
+
+
+## Host: the blind Listeners wandering the deep cavern (The Ascent).
+func _spawn_listeners() -> void:
+	var homes: Array = info["listener_homes"]
+	var n := mini(homes.size() + 2, 5 + alive_player_count())
+	for i in n:
+		var h: Vector3 = homes[i % homes.size()] + Vector3(randf_range(-1.5, 1.5), 0.0, randf_range(-1.5, 1.5))
+		spawn_zombie("listener", h, false, {"home": h})
+
+
+## Everyone: a checkpoint. A wipe from here on restarts the team at it, with
+## the guns they have now.
+@rpc("authority", "call_local", "reliable")
+func _set_checkpoint(cp: String) -> void:
+	if Game.checkpoint == cp:
+		return
+	Game.checkpoint = cp
+	Game._snapshot["loadout"] = Game.loadout.duplicate(true)
+	Game._snapshot["money"] = Game.money
+	hud.show_center("CHECKPOINT", 2.5)
+
+
+## Everyone: the survey team's intel is ours; the beacon can be lit.
+@rpc("authority", "call_local", "reliable")
+func _intel_downloaded() -> void:
+	var b: Dictionary = info.get("beacon", {})
+	if b.has("node") and is_instance_valid(b["node"]):
+		b["node"].enabled = true
+	Sfx.play_ui("pickup")
+	hud.show_center("INTEL DOWNLOADED", 3.0)
+	hud.show_line("SURVEY LOG", "Core samples from the Tharsis dig match the Bloom. The Saint Veyra brought it home from Mars. Whatever's down here is the same thing.")
+	hud.set_objective("Light the beacon in the control room")
 
 
 @rpc("authority", "call_local", "reliable")
@@ -4900,6 +5096,7 @@ func _process(delta: float) -> void:
 	_tick_station(delta)
 	_process_eva()
 	_tick_thermal(delta)
+	_tick_indoor(delta)
 	_tick_creep(delta)
 	_tick_survivors(delta)
 	if Game.cmd.has("debug"):

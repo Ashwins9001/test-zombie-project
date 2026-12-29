@@ -341,7 +341,7 @@ void fragment() {
 	dv.add_child(drive_route)
 	drive_info = UI.label("", 15, Color(0.9, 0.9, 0.9))
 	dv.add_child(drive_info)
-	dv.add_child(UI.label("W gas   S brake   A / D steer   E hand back the wheel", 14, Color(0.75, 0.8, 0.85)))
+	dv.add_child(UI.label("W gas   S brake/reverse   A / D steer   T camera   E hand back", 14, Color(0.75, 0.8, 0.85)))
 	drive_panel.visible = false
 
 	# Arcade kill combo, right of the crosshair.

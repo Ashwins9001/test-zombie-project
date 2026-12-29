@@ -248,6 +248,10 @@ const ENEMIES := {
 	# chest and head. Shots from the front barely scratch it: flank it.
 	"shellback": {"name": "Shellback", "hp": 380.0, "walk": 1.2, "run": 4.2, "damage": 16.0, "attack_rate": 1.5, "scale": 1.2, "reward": 80,
 		"front_armor": 0.35},
+	# Listener (The Ascent's deep cave): eyeless, hunts by sound. Walk past it and
+	# it never knows you're there; run, shoot an unsuppressed gun or brush past it
+	# and it charges. Hits hard.
+	"listener": {"name": "Listener", "hp": 260.0, "walk": 1.0, "run": 7.6, "damage": 28.0, "attack_rate": 1.1, "scale": 1.1, "reward": 80, "blind": true},
 	"screamer": {"name": "Screamer", "hp": 70.0, "walk": 1.0, "run": 7.0, "damage": 6.0, "attack_rate": 0.7, "scale": 0.95, "reward": 40},
 	# Bosses
 	"shrieker": {"name": "The Shrieker", "hp": 2400.0, "walk": 2.0, "run": 6.2, "damage": 14.0, "attack_rate": 1.2, "scale": 1.5, "reward": 300,

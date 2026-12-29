@@ -69,6 +69,7 @@ var _mantle_from := Vector3.ZERO
 var _mantle_to := Vector3.ZERO
 var _was_floor := true
 var _fall_speed := 0.0
+const FALL_SAFE := 10.5 # m/s at landing before fall damage starts
 var land_dip := 0.0 # camera dip on landing
 # Gunplay: recoil climbs over a burst and mostly recovers when you let go.
 var _burst := 0
@@ -783,6 +784,13 @@ func _local_physics(delta: float) -> void:
 			land_dip = clampf(_fall_speed / 14.0, 0.0, 1.0) * 0.12
 			if _fall_speed > 6.0:
 				Sfx.play_ui("footstep", -12.0, 0.1)
+			# Fall damage: a hard landing from more than ~5.5 m hurts; 20 m+ puts you down.
+			if _fall_speed > FALL_SAFE and not diving and _ability_tp == false:
+				var fd := (_fall_speed - FALL_SAFE) * 9.0
+				land_dip = 0.3
+				shake = maxf(shake, 2.0)
+				Sfx.play_ui("hurt", -2.0)
+				_take_damage(fd)
 			_fall_speed = 0.0
 		_was_floor = is_on_floor()
 	land_dip = move_toward(land_dip, 0.0, delta * 0.6)
@@ -2261,7 +2269,13 @@ func _mantle_tick(delta: float) -> void:
 
 @rpc("any_peer", "call_local", "reliable")
 func receive_damage(amount: float) -> void:
-	if Net.sender_id() != 1 or dead or (level and level.cinematic) or Game.cmd.has("god"): # --god: dev flag, take no damage
+	if Net.sender_id() != 1:
+		return
+	_take_damage(amount)
+
+
+func _take_damage(amount: float) -> void:
+	if dead or (level and level.cinematic) or Game.cmd.has("god"): # --god: dev flag, take no damage
 		return
 	if downed:
 		health -= amount
@@ -2352,6 +2366,12 @@ func is_out_of_bounds() -> bool:
 	var p := global_position
 	if p.y < b.position.y - 6.0:
 		return true # fell under the world
+	if level.info.has("crevasse"): # down in the crevasse: no climbing out of that
+		var cv: Dictionary = level.info["crevasse"]
+		if cv.has("xf"):
+			var lp: Vector3 = (cv["xf"] as Transform3D).affine_inverse() * p
+			if lp.y < -2.5 and absf(lp.z - float(cv["cz"])) < float(cv["gap"]) + 0.6:
+				return true
 	return p.x < b.position.x or p.x > b.end.x or p.z < b.position.z or p.z > b.end.z
 
 
@@ -2731,10 +2751,16 @@ func set_driving(on: bool) -> void:
 	crouched = false
 	sliding = false
 	if on:
-		level.hud.show_center("YOU'RE DRIVING\nW floor it   S brake   A / D weave across the road\nE hand the wheel back to Rook", 4.0)
-	elif level.truck and is_instance_valid(level.truck):
-		global_position = level.truck.bed_point()
-		velocity = Vector3.ZERO
+		level.hud.show_center("YOU'RE DRIVING\nW gas   S brake / reverse   A / D steer   (let go and she coasts to a stop)\nMouse looks around   %s switches chase / roof view   E hands the wheel back" % _key_name("camera_toggle"), 5.0)
+		drive_view = 0
+		if level.truck and is_instance_valid(level.truck):
+			rotation.y = level.truck.global_rotation.y # start looking down the road
+			head.rotation.x = -0.18
+	else:
+		camera.position = Vector3.ZERO
+		if level.truck and is_instance_valid(level.truck):
+			global_position = level.truck.bed_point()
+			velocity = Vector3.ZERO
 
 
 ## Each physics frame at the wheel: sit in the cab, send WASD to the host.
@@ -2751,9 +2777,40 @@ func _drive_physics(_delta: float) -> void:
 		v = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 		if Input.is_action_just_pressed("interact"):
 			level.request_interact.rpc_id(1, "TruckWheel")
+		if Input.is_action_just_pressed("camera_toggle"):
+			drive_view = 1 - drive_view
 	t.drive_input.rpc_id(1, v)
 	t.local_steer = v.x
+	_drive_camera(t)
 	_sync_out()
+
+
+## The driver's camera: you can't see out of the armoured cab, so it's a
+## chase camera behind the rig (the mouse swings it around), or a low view
+## off the cab roof over the nose.
+var drive_view := 0 # 0 = chase, 1 = roof
+
+func _key_name(action: String) -> String:
+	for e in InputMap.action_get_events(action):
+		if e is InputEventKey:
+			return OS.get_keycode_string(e.physical_keycode if e.physical_keycode != 0 else e.keycode)
+	return action
+
+func _drive_camera(t) -> void:
+	view_model.visible = false
+	var look := -head.global_transform.basis.z
+	var pos: Vector3
+	if drive_view == 1:
+		pos = t.global_transform * Vector3(-0.3, 3.3, -1.7)
+	else:
+		var focus: Vector3 = t.global_position + Vector3.UP * 2.4
+		pos = focus - look * 11.0 + Vector3.UP * 1.4
+		var q := PhysicsRayQueryParameters3D.create(focus, pos, LAYER_WORLD, [get_rid(), t.get_rid()])
+		var hit := get_world_3d().direct_space_state.intersect_ray(q)
+		if not hit.is_empty(): # a wall behind: pull in
+			pos = focus.lerp(hit["position"], 0.88)
+		pos.y = maxf(pos.y, t.global_position.y + 1.2)
+	camera.global_position = pos
 
 
 ## The Ascent's summit: an ice-axe climb up a 16 m frozen face. You holster

@@ -21,6 +21,7 @@ const Fx = preload("res://scripts/fx/fx.gd")
 const Mat = preload("res://scripts/fx/materials.gd")
 const NetUtil = preload("res://scripts/net/net_util.gd")
 const CrowdLod = preload("res://scripts/level/crowd_lod.gd")
+const Props = preload("res://scripts/level/props.gd")
 
 const GRAVITY := 18.0
 const LAYER_WORLD := 1
@@ -110,6 +111,9 @@ var _status_fx: Node3D
 var _float_base := 0.0
 var _float_phase := 0.0
 var _vis_pos := Vector3.ZERO # last drawn position (spots a phaser's blink)
+var blind := false # Listener: no sight, only hearing
+var _home := Vector3.ZERO # where a Listener wanders
+var _listen_t := 0.0 # seconds left on the last thing it heard
 var lod_far := false # far from the camera: drawn by the level's CrowdLOD MultiMesh instead
 var _lod_t := 0.0
 
@@ -130,6 +134,8 @@ func setup(data: Dictionary, lvl) -> void:
 	is_boss = stats.get("boss", false)
 	flying = zombie_type == "wisp"
 	_fast = data.get("fast", false)
+	blind = bool(stats.get("blind", false))
+	_home = data.get("home", position)
 	_space_drift = data.get("space_drift", false)
 	if _space_drift:
 		_float_base = position.y - 2.5
@@ -328,6 +334,15 @@ func _build_body() -> void:
 			cfg["long_sleeves"] = false
 			cfg.erase("hair")
 			growths = 9
+		"listener": # pale, eyeless, long-armed; the head is the Blender fan-skull
+			cfg["skin"] = Mat.organic(Color(0.5, 0.5, 0.52), 0.25, 0.5, 0.45, 0.35, 540)
+			cfg["shirt"] = cfg["skin"]
+			cfg["pants"] = Mat.organic(Color(0.14, 0.12, 0.12), 0.6, 0.8, 0.95, 0.0, 541)
+			cfg["eyes"] = Mat.flat(Color(0.4, 0.4, 0.42), 0.6) # skin grown over them
+			cfg["long_sleeves"] = false
+			cfg["bulk"] = 0.85
+			cfg.erase("hair")
+			growths = 2
 		"matriarch":
 			cfg["bulk"] = 1.3
 			cfg["belly"] = true
@@ -460,6 +475,14 @@ func _build_body() -> void:
 			sp2.position = Vector3(0, 0.1 + k2 * 0.08, -0.13)
 			sp2.rotation.x = -0.9
 			hb.spine.add_child(sp2)
+	if zombie_type == "listener": # the fan-skull from tools/blender/listener.py
+		var lh := Props.model_mesh("listener_head.glb", "Listener_Head")
+		if lh:
+			var hm := MeshInstance3D.new()
+			hm.mesh = lh
+			hm.scale = Vector3.ONE * 1.1
+			hm.position = Vector3(0, -0.04, 0)
+			hb.head.add_child(hm)
 	if zombie_type == "hexer": # burning sigils hover over both hands
 		for side in [-1.0, 1.0]:
 			var orb := MeshInstance3D.new()
@@ -764,7 +787,7 @@ func _server_tick(delta: float) -> void:
 		retarget_t = 0.0 # lost a cloaked Wraith: look for someone else
 	if retarget_t <= 0.0:
 		retarget_t = 0.8
-		if state != State.LUNGE and state != State.CHARGE:
+		if state != State.LUNGE and state != State.CHARGE and not blind:
 			target = level.nearest_target(global_position) # nobody standing in a safe zone
 
 	var speed := 0.0
@@ -772,9 +795,11 @@ func _server_tick(delta: float) -> void:
 		State.DORMANT:
 			_tick_dormant()
 		State.IDLE:
-			speed = _tick_idle(delta)
+			speed = _tick_listen(delta) if blind else _tick_idle(delta)
 		State.CHASE:
-			speed = _tick_chase(delta)
+			if blind:
+				_listen_chase(delta)
+			speed = _tick_chase(delta) if state == State.CHASE else 0.0
 		State.STAGGER:
 			stagger_t -= delta
 			velocity.x = knockback.x
@@ -844,6 +869,81 @@ func _tick_idle(delta: float) -> float:
 			if d < close or (d < sight and level.has_line_of_sight(global_position + Vector3.UP * 1.6, target.global_position + Vector3.UP * 1.4)):
 				aggro()
 	return spd
+
+
+## Listener, idle: shuffles around its patch of cave, head cocked, and
+## listens. Anyone running (or sliding) within 16 m, walking within 2.5 m,
+## or touching distance whatever they do, gets charged.
+func _tick_listen(delta: float) -> float:
+	wander_t -= delta
+	if wander_t <= 0.0:
+		wander_t = randf_range(2.5, 6.0)
+		var to_home := _home - global_position
+		to_home.y = 0.0
+		if to_home.length() > 7.0:
+			wander_dir = to_home.normalized()
+		else:
+			wander_dir = Vector3.ZERO if randf() < 0.4 else Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized()
+	var spd: float = float(stats["walk"]) if wander_dir != Vector3.ZERO else 0.0
+	velocity.x = wander_dir.x * spd + knockback.x
+	velocity.z = wander_dir.z * spd + knockback.z
+	if wander_dir != Vector3.ZERO:
+		_face(global_position + wander_dir, delta, 2.0)
+	sense_t -= delta
+	if sense_t <= 0.0:
+		sense_t = 0.25
+		var heard = _hear_player()
+		if heard:
+			target = heard
+			_listen_t = 5.0
+			state = State.CHASE
+			growl_t = 0.0
+			level.play_sound_at.rpc("scream", global_position, 2.0)
+	return spd
+
+
+## Listener, hunting: keeps going for whoever it heard while they keep making
+## noise; 5 s of quiet (and not right on top of them) and it loses them.
+func _listen_chase(delta: float) -> void:
+	_listen_t -= delta
+	if _valid_target():
+		var d := global_position.distance_to(target.global_position)
+		if d < noise_radius(target) or d < 2.2:
+			_listen_t = 5.0
+	if _listen_t <= 0.0 or not _valid_target():
+		state = State.IDLE
+		target = null
+		wander_t = 0.0
+
+
+func _hear_player():
+	var best = null
+	var bd := INF
+	for p in level.get_players():
+		if p.dead:
+			continue
+		var d: float = global_position.distance_to(p.global_position)
+		if (d < 2.0 or d < noise_radius(p)) and d < bd:
+			bd = d
+			best = p
+	return best
+
+
+## How far away a player can be heard: crouch-walking is nearly silent,
+## walking carries a couple of metres, sprinting or sliding a long way.
+static func noise_radius(p) -> float:
+	if p.dead:
+		return 0.0
+	var ms: float = p.move_speed
+	if p.sliding:
+		return 12.0
+	if ms > 6.2:
+		return 16.0
+	if p.crouched:
+		return 1.2 if ms > 0.3 else 0.0
+	if ms > 0.5:
+		return 2.5
+	return 0.0
 
 
 ## Screamer lying in wait.
@@ -1584,6 +1684,10 @@ static func _lob(from: Vector3, to: Vector3, horiz_speed: float, g: float) -> Ve
 # ---------------------------------------------------------------- reacting
 
 func aggro(attacker = null) -> void:
+	if blind:
+		_listen_t = 6.0
+		if attacker == null:
+			attacker = level.nearest_target(global_position)
 	if state == State.DORMANT:
 		_wake_screamer()
 	if state == State.IDLE:
@@ -1594,6 +1698,20 @@ func aggro(attacker = null) -> void:
 
 ## Host: a gunshot was heard at pos.
 func hear_noise(pos: Vector3, radius: float) -> void:
+	if blind: # gunfire carries further for something that lives by its ears
+		if global_position.distance_to(pos) < radius * 1.4:
+			var best = null
+			var bd := INF
+			for p in level.get_players():
+				if not p.dead and p.global_position.distance_to(pos) < bd:
+					bd = p.global_position.distance_to(pos)
+					best = p
+			if best:
+				target = best
+				_listen_t = 6.0
+				if state == State.IDLE:
+					state = State.CHASE
+		return
 	if state == State.IDLE and global_position.distance_to(pos) < radius:
 		aggro()
 
