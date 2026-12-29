@@ -105,8 +105,11 @@ A pub-shooter mode: everyone for themselves, first to **30 kills** or the most k
 The game uses [GodotSteam](https://godotsteam.com/) 4.24 (GDExtension, MIT, in `addons/godotsteam/`) with Steam's free test App ID **480** ("Spacewar"). Any Steam account can use it, with no store page and no fee. Friends see you as "Playing Spacewar".
 
 1. Everyone starts **Steam** first, then the game.
-2. The host clicks **HOST ON STEAM**, then **INVITE STEAM FRIENDS** (or friends right-click the host in their Steam friends list → **Join Game**).
-3. Accepting the invite opens the game straight into the lobby; traffic goes through Steam's relay, so nobody forwards ports. The host then starts the campaign or a free-for-all.
+2. The host clicks **HOST ON STEAM** (or **HOST PVP ON STEAM** in the PvP lobby).
+3. Invite: **INVITE STEAM FRIENDS** opens an in-game list of your Steam friends (people already playing listed first) with an **INVITE** button each (`Steam.inviteUserToLobby`). A friend with the game open gets a **JOIN** pop-up (the `lobby_invite` callback). Or click **COPY LOBBY CODE** and send the code: friends paste it into the JOIN box on the main menu, which accepts an IP or a lobby code.
+4. Traffic goes through Steam's relay, so nobody forwards ports. The host then starts the campaign or a free-for-all.
+
+The Steam overlay (Shift+Tab) only attaches to games started from the Steam library, so the game doesn't depend on it: it tries the overlay's invite dialog and always shows its own list as well.
 
 **Your Steam login:** the game never sees or stores a password or token. GodotSteam asks the Steam client that's already running on your PC who is signed in, which is why you're "logged in" automatically. Start with `--nosteam` to play without it.
 

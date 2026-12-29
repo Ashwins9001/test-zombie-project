@@ -40,6 +40,7 @@ var lobby_id := 0 # the Steam lobby we're in (0 = none)
 
 signal steam_lobby_ready(lobby: int) # host: the lobby is open, friends can be invited
 signal steam_joining(lobby: int) # a Steam join started (invite, overlay or launch)
+signal steam_invited(from_name: String, lobby: int) # a friend sent us an in-game invite
 
 
 func _ready() -> void:
@@ -64,6 +65,7 @@ func _connect_steam() -> void:
 	st.connect("lobby_created", _on_lobby_created)
 	st.connect("lobby_joined", _on_lobby_joined)
 	st.connect("join_requested", _on_join_requested)
+	st.connect("lobby_invite", _on_lobby_invite)
 
 
 ## Host over Steam: open a friends-only lobby. The game peer is created once
@@ -151,10 +153,59 @@ func _on_join_requested(target_lobby: int, _friend: int) -> void:
 	steam_join(target_lobby)
 
 
-## Open the Steam overlay's invite dialog for our lobby.
-func steam_invite() -> void:
-	if steam_available() and lobby_id != 0:
-		Platform.steam.activateGameOverlayInviteDialog(lobby_id)
+## Open the Steam overlay's invite dialog for our lobby. The overlay only
+## exists when the game was started from the Steam library, so this returns
+## false otherwise and the menu shows its own friend list instead.
+func steam_invite() -> bool:
+	if not steam_available() or lobby_id == 0:
+		return false
+	if not bool(Platform.steam.isOverlayEnabled()):
+		return false
+	Platform.steam.activateGameOverlayInviteDialog(lobby_id)
+	return true
+
+
+## Our Steam friends, online ones first: [{id, name, online, in_game}].
+## in_game = they're running Dark Matter (App 480) right now.
+func steam_friends() -> Array:
+	var out := []
+	if not steam_available():
+		return out
+	var st = Platform.steam
+	var n := int(st.getFriendCount(4)) # 4 = FRIEND_FLAG_IMMEDIATE (regular friends)
+	for i in n:
+		var fid := int(st.getFriendByIndex(i, 4))
+		var state := int(st.getFriendPersonaState(fid)) # 0 = offline
+		var played: Dictionary = st.getFriendGamePlayed(fid)
+		var in_game := int(played.get("id", 0)) == int(st.getAppID()) if not played.is_empty() else false
+		out.append({"id": fid, "name": String(st.getFriendPersonaName(fid)), "online": state != 0, "in_game": in_game})
+	out.sort_custom(func(a, b):
+		if a["in_game"] != b["in_game"]:
+			return a["in_game"]
+		if a["online"] != b["online"]:
+			return a["online"]
+		return String(a["name"]).nocasecmp_to(String(b["name"])) < 0)
+	return out
+
+
+## Send one friend an invite to our lobby (arrives in their Steam chat and,
+## if they have the game open, as a pop-up in the menu).
+func steam_invite_friend(friend_id: int) -> bool:
+	if not steam_available() or lobby_id == 0:
+		return false
+	return bool(Platform.steam.inviteUserToLobby(lobby_id, friend_id))
+
+
+func _on_lobby_invite(inviter: int, target_lobby: int, _game: int) -> void:
+	if lobby_id == target_lobby or get_node("/root/Game").in_campaign:
+		return
+	steam_invited.emit(String(Platform.steam.getFriendPersonaName(inviter)), target_lobby)
+
+
+## A Steam lobby code typed into the JOIN box (a 64-bit Steam ID, 17+ digits).
+static func is_lobby_code(text: String) -> bool:
+	var t := text.strip_edges()
+	return t.length() >= 15 and t.is_valid_int()
 
 
 func _leave_lobby() -> void:

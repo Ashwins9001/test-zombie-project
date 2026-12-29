@@ -47,10 +47,12 @@ func _ready() -> void:
 	Net.players_changed.connect(_refresh_lobby)
 	Net.connection_failed.connect(func(reason: String): _show_main(reason))
 	Net.connected_to_host.connect(func(): lobby_status.text = "Connected. Waiting for the host to start...")
-	Net.steam_lobby_ready.connect(func(_lobby: int):
-		lobby_status.text = "Steam lobby open. Invite friends below, or they can right-click you in their Steam friends list > Join Game."
+	Net.steam_lobby_ready.connect(func(lobby: int):
+		lobby_status.text = "Steam lobby open. Click INVITE STEAM FRIENDS, or send friends the lobby code below: they paste it into the JOIN box on the main menu.\nLOBBY CODE: %d" % lobby
 		invite_button.visible = true
+		code_button.visible = true
 		_refresh_lobby())
+	Net.steam_invited.connect(_show_invite_popup)
 	Net.steam_joining.connect(func(_lobby: int):
 		_apply_name()
 		main_panel.visible = false
@@ -127,6 +129,12 @@ func _ready() -> void:
 
 func _handle_command_line() -> void:
 	var cmd: Dictionary = Game.cmd
+	if cmd.has("friendtest"): # dev: check the in-game Steam friend list builds (prints counts only)
+		var fr := Net.steam_friends()
+		print("[Test] steam friends: %d, online: %d" % [fr.size(), fr.filter(func(f): return f["online"]).size()])
+		_open_friends_panel()
+		print("[Test] friend rows: %d" % _friends_list.get_child_count())
+		return
 	if cmd.has("heliplay") and not cmd.has("host") and not cmd.has("join"):
 		_on_heli_playtest()
 	elif cmd.has("pvp"): # dev: --pvp starts a solo free-for-all on the arena
@@ -704,7 +712,8 @@ void fragment() {
 	ip_edit.placeholder_text = "Host IP address"
 	ip_edit.custom_minimum_size = Vector2(160, 44)
 	join_row.add_child(ip_edit)
-	join_row.add_child(_rail_button("03", "JOIN", "Patch into a friend's channel: type their IP address first.", _on_join, 232))
+	ip_edit.placeholder_text = "Host IP or Steam lobby code"
+	join_row.add_child(_rail_button("03", "JOIN", "Type the host's IP address, or paste their Steam LOBBY CODE.", _on_join, 232))
 	main_panel.add_child(join_row)
 	var settings_panel := SettingsPanel.new()
 	settings_panel.visible = false
@@ -764,9 +773,15 @@ void fragment() {
 	start_button.visibility_changed.connect(func():
 		pvp_button.visible = start_button.visible
 		lobby_panel.move_child(pvp_button, start_button.get_index() + (0 if _pvp_lobby else 1)))
-	invite_button = _rail_button("+", "INVITE STEAM FRIENDS", "Opens the Steam overlay's invite list (Shift+Tab).", func(): Net.steam_invite())
+	invite_button = _rail_button("+", "INVITE STEAM FRIENDS", "Pick friends to invite: they get a Steam chat invite, and a pop-up if their game is open.", func():
+		_open_friends_panel())
 	invite_button.visible = false
 	lobby_panel.add_child(invite_button)
+	code_button = _rail_button("#", "COPY LOBBY CODE", "Copies the code: paste it to friends (Discord, Steam chat). They put it in the JOIN box.", func():
+		DisplayServer.clipboard_set(str(Net.lobby_id))
+		message.text = "Lobby code %d copied." % Net.lobby_id)
+	code_button.visible = false
+	lobby_panel.add_child(code_button)
 	lobby_panel.add_child(_rail_button("<", "LEAVE", "Close the channel.", func():
 		Net.leave()
 		_show_main("")))
@@ -1061,6 +1076,102 @@ func _on_host() -> void:
 const PvPData = preload("res://data/pvp.gd")
 
 
+# ---------------------------------------------------------------- Steam invites
+
+var code_button: Button
+var _friends_panel: PanelContainer
+var _friends_list: VBoxContainer
+var _invite_popup: PanelContainer
+
+
+func _panel_style(border: Color) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.015, 0.02, 0.045, 0.96)
+	sb.border_color = border
+	sb.set_border_width_all(1)
+	sb.set_content_margin_all(16)
+	return sb
+
+
+## Our own invite list (the Steam overlay only works when the game is started
+## from the Steam library; try it first, then show this either way).
+func _open_friends_panel() -> void:
+	Net.steam_invite()
+	if _friends_panel == null:
+		_friends_panel = PanelContainer.new()
+		_friends_panel.add_theme_stylebox_override("panel", _panel_style(Color(CYAN, 0.45)))
+		_friends_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+		ui.add_child(_friends_panel)
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 8)
+		_friends_panel.add_child(v)
+		v.add_child(UI.label("INVITE STEAM FRIENDS", 26, BONE))
+		v.add_child(UI.label("Friends playing Dark Matter are listed first. They need the game open to see the pop-up;\notherwise the invite waits in their Steam chat (they open the game first, then accept).", 14, Color(0.7, 0.75, 0.8)))
+		var scroll := ScrollContainer.new()
+		scroll.custom_minimum_size = Vector2(560, 380)
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		v.add_child(scroll)
+		_friends_list = VBoxContainer.new()
+		_friends_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(_friends_list)
+		var row := HBoxContainer.new()
+		row.add_child(UI.button("REFRESH", func(): _fill_friends(), 180))
+		row.add_child(UI.button("CLOSE", func(): _friends_panel.visible = false, 180))
+		v.add_child(row)
+	_fill_friends()
+	_friends_panel.visible = true
+
+
+func _fill_friends() -> void:
+	for c in _friends_list.get_children():
+		c.queue_free()
+	var friends := Net.steam_friends()
+	if friends.is_empty():
+		_friends_list.add_child(UI.label("No Steam friends found (is Steam running and signed in?).", 16, Color(0.8, 0.6, 0.5)))
+		return
+	for f in friends:
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 10)
+		var status := "PLAYING DARK MATTER" if f["in_game"] else ("online" if f["online"] else "offline")
+		var col := Color(0.4, 1.0, 0.6) if f["in_game"] else (BONE if f["online"] else Color(0.5, 0.5, 0.55))
+		var lab := UI.label("%s   [%s]" % [f["name"], status], 17, col)
+		lab.custom_minimum_size = Vector2(380, 36)
+		lab.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		h.add_child(lab)
+		var fid := int(f["id"])
+		var b := UI.button("INVITE", func(): pass, 130)
+		b.pressed.connect(func():
+			var ok := Net.steam_invite_friend(fid)
+			b.text = "SENT" if ok else "FAILED"
+			b.disabled = ok)
+		h.add_child(b)
+		_friends_list.add_child(h)
+
+
+## A friend invited us while the game is open: one click to join.
+func _show_invite_popup(from_name: String, lobby: int) -> void:
+	if _invite_popup:
+		_invite_popup.queue_free()
+	_invite_popup = PanelContainer.new()
+	_invite_popup.add_theme_stylebox_override("panel", _panel_style(Color(0.4, 1.0, 0.6, 0.7)))
+	_invite_popup.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_invite_popup.position.y += 40
+	ui.add_child(_invite_popup)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	_invite_popup.add_child(v)
+	v.add_child(UI.label("%s invited you to their lobby" % from_name, 22, BONE))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var popup := _invite_popup
+	row.add_child(UI.button("JOIN", func():
+		popup.queue_free()
+		Net.leave()
+		Net.steam_join(lobby), 160))
+	row.add_child(UI.button("IGNORE", func(): popup.queue_free(), 160))
+	v.add_child(row)
+
+
 # ---------------------------------------------------------------- PvP lobby
 
 var pvp_panel: VBoxContainer
@@ -1232,6 +1343,12 @@ func _on_steam_host() -> void:
 
 func _on_join() -> void:
 	_apply_name()
+	if Net.is_lobby_code(ip_edit.text): # a Steam lobby code, not an IP
+		if not Net.steam_available():
+			_show_main("That's a Steam lobby code: start Steam, then restart the game. " + Platform.steam_status)
+			return
+		Net.steam_join(int(ip_edit.text.strip_edges()))
+		return
 	var err := Net.join(ip_edit.text.strip_edges())
 	if err != OK:
 		_show_main("Could not start connecting.")
@@ -1259,6 +1376,10 @@ func _refresh_lobby() -> void:
 
 func _show_main(msg: String) -> void:
 	_go_setup(false)
+	if code_button:
+		code_button.visible = false
+	if _friends_panel:
+		_friends_panel.visible = false
 	_pvp_lobby = false
 	if pvp_panel:
 		pvp_panel.visible = false
