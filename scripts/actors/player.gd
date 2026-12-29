@@ -348,6 +348,14 @@ func _setup_local() -> void:
 		get_tree().create_timer(1.5).timeout.connect(_build_barricade)
 	if Game.cmd.has("weapon"): # dev flag: start holding this weapon
 		take_weapon(String(Game.cmd["weapon"]))
+	if Game.cmd.has("abilitytest"): # dev: fire each class power in turn
+		for k in 6:
+			get_tree().create_timer(4.0 + k * 3.0).timeout.connect(func():
+				spec = ["jetstriker", "wraith", "warden"][k % 3]
+				ability_cd = 0.0
+				ability_lock = 0.0
+				use_ability()
+				print("[abilitytest] ", spec))
 
 
 ## A weapon's stats with this survivor's Gunsmith attachments applied

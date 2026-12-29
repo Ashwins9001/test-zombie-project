@@ -32,6 +32,7 @@ const Campaign = preload("res://data/campaign.gd")
 const PvPData = preload("res://data/pvp.gd")
 const PvPMatch = preload("res://scripts/level/pvp_match.gd")
 const Fx = preload("res://scripts/fx/fx.gd")
+const IceBreak = preload("res://scripts/fx/ice_break.gd")
 const Props = preload("res://scripts/level/props.gd")
 const Mat = preload("res://scripts/fx/materials.gd")
 const TruckScript = preload("res://scripts/level/truck.gd")
@@ -2203,14 +2204,76 @@ func ability_fx(kind: String, pos: Vector3, dir: Vector3) -> void:
 		"dash":
 			Fx.burst(fx_root, pos + Vector3.UP * 0.2 - dir * 0.4, Color(1.0, 0.5, 0.1), 40)
 			Sfx.play_3d("rocket_fire", pos, -4.0, 0.1, 40.0)
-		"boost": # boot-rocket exhaust trail during the dash
+			# Launch: a ring of fire kicked off the ground and speed lines.
+			var crown := _fx_mesh("FX_Shock_Crown", Color(1.0, 0.5, 0.15), 0.9)
+			if crown:
+				crown.position = pos + Vector3.UP * 0.05
+				crown.scale = Vector3(0.4, 0.3, 0.4)
+				var ct := crown.create_tween().set_parallel(true)
+				ct.tween_property(crown, "scale", Vector3(3.2, 0.05, 3.2), 0.35).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+				ct.tween_property(crown.material_override, "albedo_color:a", 0.0, 0.35)
+				ct.chain().tween_callback(crown.queue_free)
+			for k in 8:
+				var st := _fx_mesh("FX_Streak", Color(1.0, 0.75, 0.4), 0.8)
+				if st == null:
+					break
+				var side := Vector3(-dir.z, 0, dir.x)
+				st.position = pos + Vector3.UP * randf_range(0.3, 1.7) + side * randf_range(-0.6, 0.6)
+				st.look_at(st.position - dir, Vector3.UP) # tails stream back along the dash
+				st.scale = Vector3(1, 1, randf_range(1.5, 3.0))
+				var stw := st.create_tween().set_parallel(true)
+				stw.tween_property(st, "scale:z", 0.1, 0.4)
+				stw.tween_property(st.material_override, "albedo_color:a", 0.0, 0.4)
+				stw.chain().tween_callback(st.queue_free)
+		"boost": # boot-rocket exhaust: two flame plumes from the heels
 			for side in [-0.15, 0.15]:
 				var off: Vector3 = Vector3(-dir.z, 0, dir.x) * float(side)
-				Fx.burst(fx_root, pos + off + Vector3.UP * 0.15 - dir * 0.3, Color(1.0, 0.55, 0.15), 5)
+				Fx.burst(fx_root, pos + off + Vector3.UP * 0.15 - dir * 0.3, Color(1.0, 0.55, 0.15), 3)
+				var pl := _fx_mesh("FX_Plume", Color(1.0, 0.55, 0.15), 0.85)
+				if pl:
+					pl.position = pos + off + Vector3.UP * 0.12
+					pl.look_at(pl.position + (Vector3.DOWN * 0.6 - dir).normalized(), Vector3.UP) # flame trails down and back
+					pl.scale = Vector3.ONE * randf_range(1.0, 1.4)
+					var pt := pl.create_tween().set_parallel(true)
+					pt.tween_property(pl, "scale", Vector3(0.6, 0.6, 1.6), 0.16)
+					pt.tween_property(pl.material_override, "albedo_color:a", 0.0, 0.16)
+					pt.chain().tween_callback(pl.queue_free)
 		"cloak":
 			Fx.burst(fx_root, pos + Vector3.UP * 1.0, Color(0.6, 0.5, 1.0), 30)
+			# Active camo: a lattice of hex panels sweeps up over the body,
+			# flares, then lets go and fades as you vanish.
+			var shell := _fx_mesh("FX_Hex_Shell", Color(0.65, 0.55, 1.0), 0.85)
+			if shell:
+				shell.position = pos
+				shell.scale = Vector3(1.0, 0.02, 1.0)
+				var sh := shell.create_tween()
+				sh.tween_property(shell, "scale", Vector3.ONE, 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+				sh.parallel().tween_property(shell, "rotation:y", 0.8, 0.9)
+				sh.tween_property(shell, "scale", Vector3(1.25, 1.05, 1.25), 0.55)
+				sh.parallel().tween_property(shell.material_override, "albedo_color:a", 0.0, 0.55)
+				sh.tween_callback(shell.queue_free)
+			var rip := _fx_mesh("FX_Rune_Ring", Color(0.6, 0.5, 1.0), 0.6)
+			if rip:
+				rip.position = pos + Vector3.UP * 0.04
+				rip.scale = Vector3.ONE * 0.3
+				var rt2 := rip.create_tween().set_parallel(true)
+				rt2.tween_property(rip, "scale", Vector3.ONE * 2.2, 0.5)
+				rt2.tween_property(rip.material_override, "albedo_color:a", 0.0, 0.5)
+				rt2.chain().tween_callback(rip.queue_free)
 		"charge": # crackling motes drawn into the Warden's chest
 			Fx.burst(fx_root, pos + Vector3.UP * 1.3, Color(0.4, 0.95, 1.0), 24)
+			# Glyph rings light up under the Warden's feet, spinning faster.
+			for k in 2:
+				var rr := _fx_mesh("FX_Rune_Ring", Color(0.35, 0.9, 1.0), 0.05)
+				if rr == null:
+					break
+				rr.position = pos + Vector3.UP * (0.04 + k * 0.02)
+				rr.scale = Vector3.ONE * (1.6 if k == 0 else 0.9)
+				var rw := rr.create_tween().set_parallel(true)
+				rw.tween_property(rr.material_override, "albedo_color:a", 0.9, 0.9)
+				rw.tween_property(rr, "rotation:y", (TAU if k == 0 else -TAU) * 1.2, 1.0).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+				rw.tween_property(rr, "scale", Vector3.ONE * (0.9 if k == 0 else 0.5), 1.0).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+				rw.chain().tween_callback(rr.queue_free)
 			var l := OmniLight3D.new()
 			l.light_color = Color(0.4, 0.9, 1.0)
 			l.light_energy = 0.5
@@ -2221,6 +2284,15 @@ func ability_fx(kind: String, pos: Vector3, dir: Vector3) -> void:
 			lt.tween_property(l, "light_energy", 6.0, 1.0)
 			lt.tween_callback(l.queue_free)
 		"repulse": # a sphere of lightning bursting out of the chest core
+			var cr := _fx_mesh("FX_Shock_Crown", Color(0.4, 0.95, 1.0), 1.0)
+			if cr:
+				cr.position = Vector3(pos.x, pos.y - 1.25, pos.z)
+				cr.scale = Vector3(0.6, 0.2, 0.6)
+				var crt := cr.create_tween()
+				crt.tween_property(cr, "scale", Vector3(5.0, 1.8, 5.0), 0.22).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+				crt.tween_property(cr, "scale", Vector3(7.5, 0.1, 7.5), 0.35)
+				crt.parallel().tween_property(cr.material_override, "albedo_color:a", 0.0, 0.35)
+				crt.tween_callback(cr.queue_free)
 			var sphere := MeshInstance3D.new()
 			var sm := SphereMesh.new()
 			sm.radius = 1.0
@@ -4456,14 +4528,59 @@ func request_climbers(_peer: int) -> void:
 func _break_ice() -> void:
 	var seal = info.get("ice_seal")
 	if seal and is_instance_valid(seal):
-		Fx.burst(fx_root, seal.global_position, Color(0.7, 0.9, 1.0), 140)
-		Sfx.play_3d("glass", seal.global_position, 8.0, 0.0, 60.0)
+		_tick_ice_seal()
+		if _ice_fx and is_instance_valid(_ice_fx):
+			_ice_fx.shatter()
+		else:
+			Fx.burst(fx_root, seal.global_position, Color(0.7, 0.9, 1.0), 140)
+			Sfx.play_3d("glass", seal.global_position, 8.0, 0.0, 60.0)
+		if local_player and is_instance_valid(local_player) and local_player.global_position.distance_to(seal.global_position) < 18.0:
+			local_player.shake = maxf(local_player.shake, 2.0)
 		seal.queue_free()
 	if info.has("listener_homes"):
 		hud.show_line("MARIGOLD", "Ice is down - and every Bloomed on the mountain heard that. Grab what you can and go deeper. The survey team's control room is at the bottom.")
 		hud.set_objective("Go deeper: find the survey team's control room")
 	else:
 		hud.show_line("MARIGOLD", "Ice is down - and every Bloomed on the mountain heard that. Get inside and light the beacon!")
+
+
+## The Ascent's ice seal: cracks spread over it while you hold E on it.
+var _ice_fx: Node3D = null
+
+func _tick_ice_seal() -> void:
+	var seal = info.get("ice_seal")
+	if seal == null or not is_instance_valid(seal) or seal.is_queued_for_deletion():
+		return
+	if _ice_fx == null:
+		_ice_fx = IceBreak.new()
+		seal.get_parent().add_child(_ice_fx)
+		_ice_fx.global_transform = seal.global_transform
+		_ice_fx.setup(Vector3(5.0, 4.5, 1.6))
+	var f := 0.0
+	var it = info["interactables"].get("IceSealUse")
+	if local_player and is_instance_valid(local_player) and it != null and local_player.interact_target == it:
+		f = float(local_player.interact_progress) / maxf(float(it.hold_time), 0.1)
+	_ice_fx.set_progress(f)
+
+
+## A Blender-made ability shape (assets/models/ability_fx.glb) under fx_root,
+## drawn as an additive glow of `color` (alpha a), ready to tween.
+func _fx_mesh(mesh_name: String, color: Color, a: float) -> MeshInstance3D:
+	var kit := Humanoid.kit("res://assets/models/ability_fx.glb")
+	if not kit.has(mesh_name):
+		return null
+	var mi := MeshInstance3D.new()
+	mi.mesh = kit[mesh_name]
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.albedo_color = Color(color.r, color.g, color.b, a)
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fx_root.add_child(mi)
+	return mi
 
 
 ## Host: the blind Listeners wandering the deep cavern (The Ascent).
@@ -5131,6 +5248,7 @@ func _shockwave_fx(pos: Vector3, radius: float) -> void:
 # ---------------------------------------------------------------- local presentation
 
 func _process(delta: float) -> void:
+	_tick_ice_seal()
 	_tick_glare()
 	_tick_lightning(delta)
 	_tick_station(delta)

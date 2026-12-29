@@ -142,6 +142,8 @@ The game opens on a title screen: the flickering DARK MATTER title split into cy
 
 **Animated skins** (marked ✦): guns and armour can wear moving, glowing finishes drawn by `shaders/animated_skin.gdshader`: circuit traces with light pulses running along them, flowing molten cracks, rising flames, drifting galaxy nebulae with twinkling stars, rippling aurora, a dark-matter vortex, crackling plasma arcs and a flickering hologram with scanlines. The pattern is projected in the object's own space, so it sticks to the gun or body as it moves. The armour versions are the ✦ entries in the Armory's camo list.
 
+**Gunsmith attachments:** each gun can take an optic (iron sights, red dot, holographic or its factory scope), a suppressor (the infected can't hear your shots), an extended magazine (+50%) and, on the rifles, an underbarrel grenade launcher (**N**, 3 rounds, refilled at ammo crates). The model changes to match.
+
 **Gunsmith:** 40+ camos for every gun, including the cave prototypes and the three wonder weapons (melee weapons keep their own finish). The list scrolls. Classics in several colourways: woodland, digital, tiger, hex, carbon, damascus, gold, rose gold, diamond, dark matter. Plus new finishes, some of which glow: neon circuit, molten / plasma lava, galaxy, nebula, dragon scale, chrome, black chrome, marble, aurora, hellfire and blue flame, splinter, zebra and candy stripe.
 
 ## Difficulty
@@ -238,7 +240,21 @@ Eight power-ups appear along every route, up to three per stretch: Endurance, Qu
 
 ## The Run: driving
 
-Rook's war rig can be driven. Walk to the driver's door and press **E** ("Drive the truck"). While you drive, a HUD shows your speed, where you are across the road and how far is left, and a steering wheel in the cab turns as you steer. Controls: **W** gas, **S** brake, **A/D** steer, **E** to hand the wheel back. Rook climbs into the troop bay and shoots the nearest infected while you drive. If you'd rather shoot, leave him the wheel and ride in the bay. Both work in solo play.
+Talk to Rook before the run to open **Rook's garage**:
+
+- the armoured carrier (a troop bay for everyone);
+- the Scorcher, a blown muscle car;
+- the Vireo GT sports coupe;
+- the Mule open jeep;
+- the Sandflea dune buggy.
+
+Browsing swaps the parked vehicle. To drive, press **E** at the driver's door.
+
+Controls: **W** gas, **S** brake / reverse, **A/D** steer, **SPACE** handbrake (kick the tail out and drift), **T** to cycle cockpit / chase / bonnet views, **E** to hand the wheel back.
+
+The cockpit view has a dashboard, a turning wheel and a gear lever. The instruments show a speedometer, a tachometer with redline, the gear, an H-pattern shift gate and a drift meter.
+
+In the cars, everyone else takes a passenger seat and can shoot (**SPACE** hops out). Rook rides shotgun and fires at the infected while you drive, or drives himself while you ride. Both work in solo play.
 
 ## Final stand, bounds and stims
 

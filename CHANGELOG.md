@@ -3,6 +3,30 @@
 Versions follow MAJOR.MINOR.PATCH. Each exported build also gets a build
 number (see `version.json` and `tools/stamp_build.py`).
 
+## 2.3.0
+
+- Guns:
+  - Proper iron sights for aiming down sights: a front post and rear aperture on the carbine, PDW, DMR and LMG; the AK-47 has its own post and notch.
+  - New AK-47: heavy 7.62 full auto with its own model and sound. Sold in shops, on weapon racks and as a PvP primary.
+  - The Longwatch is now a real anti-materiel rifle: bull barrel, muzzle brake, a big scope and bipod, harder hits, a deeper boom, heavy kick, slower to aim, and it slows you down.
+- Gunsmith attachments per gun, each shown on the model:
+  - Optic: iron sights / red dot / holographic / factory scope.
+  - Suppressor: quiet shots that the infected can't hear.
+  - Extended magazine: +50%.
+  - Underbarrel grenade launcher: N fires it, 3 rounds, refilled at ammo crates.
+- The Run:
+  - Rook's garage: pick the armoured carrier or one of four new rides: the Scorcher (blown muscle car), the Vireo GT (sports coupe), the Mule (open jeep) and the Sandflea (dune buggy).
+  - Cars have passenger seats you can shoot from. Rook rides shotgun when you drive.
+  - New handling: grip and slide, SPACE handbrake for drifts, power oversteer, body roll, tyre smoke and squeal, automatic gears with an engine note that follows the revs. Barriers and wrecks bounce you back and cost armour.
+  - First-person cockpit with a dashboard, a turning wheel and a gear lever. T cycles cockpit / chase / bonnet views.
+  - Driver instruments: speedometer, tachometer with redline, gear, H-pattern shift gate, wheel, handbrake lamp, drift meter.
+- The Ascent:
+  - The ice seal cracks visibly as you hold E, then shatters into tumbling shards with a cold mist.
+  - A deep cave with blind Listeners, a checkpoint at the entrance and the survey team's control room.
+  - New cliffs, stair guards, fall damage.
+- Class powers: new effects made in Blender. Rocket Boots get flame plumes and a launch ring, Cloak gets a hex-panel active-camo shell, and the Warden's Repulse gets glyph rings and a spiked shockwave.
+- Lights Out starts on a pier at the beach, with more ladders up the buildings. Kestrel Station is less glaring. No more stray shapes between cutscene loads.
+
 ## 2.2.0
 
 Third playtest round:
