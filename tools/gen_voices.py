@@ -43,6 +43,9 @@ VOICES = {
     "VESPER": ("Zira", "en-US", "+0%", "1.02"),
     "MAREN LOG": ("Zira", "en-US", "-18%", "0.9"),
     "SURVIVOR": ("Mark", "en-US", "+12%", "1.12"),
+    "SURVIVOR M": ("Mark", "en-US", "-4%", "1.08"),
+    "SURVIVOR F": ("Zira", "en-US", "+2%", "1.08"),
+    "PILOT": ("David", "en-US", "-8%", "1.2"),
 }
 BOSS_VOICE = ("Richard", "en-CA", "-20%", "0.85")
 SKIP = {"GRAFFITI"}
@@ -71,6 +74,11 @@ def from_campaign():
     for m in re.finditer(r'"speaker":\s*' + STR + r'\s*,\s*"text":\s*' + STR, src):
         lines.append((unescape(m.group(1)), unescape(m.group(2))))
     return lines
+
+
+def from_barks():
+    src = read("data/barks.gd")
+    return [(unescape(m.group(1)), unescape(m.group(2))) for m in re.finditer(r'\[\s*' + STR + r'\s*,\s*' + STR + r'\s*\]', src)]
 
 
 def from_catalog():
@@ -127,7 +135,7 @@ def main():
     dry = "--dry" in sys.argv
     bosses = {s for s, _ in from_catalog()}
     seen, jobs, keep = set(), [], set()
-    for speaker, text in from_campaign() + from_catalog() + from_scripts():
+    for speaker, text in from_campaign() + from_catalog() + from_scripts() + from_barks():
         if speaker in SKIP or speaker != speaker.upper() or (speaker, text) in seen or not text.strip():
             continue
         seen.add((speaker, text))

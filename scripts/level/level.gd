@@ -190,6 +190,8 @@ func _ready() -> void:
 		_add_rain()
 	if chapter.has("weather"):
 		_add_weather(String(chapter["weather"]))
+	if chapter.has("flood"):
+		_add_flood(float(chapter["flood"]))
 	objective = chapter["objective"]
 	hud.set_objective(objective)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -799,8 +801,42 @@ func _add_weather(kind: String) -> void:
 			pm.turbulence_enabled = true
 			pm.turbulence_noise_strength = 1.5
 			quad.size = Vector2(0.05, 0.05)
-			m.albedo_color = Color(0.4, 2.2, 1.7, 0.85)
+			m.albedo_color = chapter.get("weather_color", Color(0.4, 2.2, 1.7, 0.85))
 			m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		"ash": # grey flakes drifting down from the burning wreck
+			weather.amount = 2200
+			weather.lifetime = 8.0
+			pm.direction = Vector3(0.3, -1, 0.1)
+			pm.spread = 30.0
+			pm.initial_velocity_min = 0.4
+			pm.initial_velocity_max = 1.0
+			pm.gravity = Vector3(0.15, -0.35, 0)
+			pm.turbulence_enabled = true
+			pm.turbulence_noise_strength = 1.2
+			pm.emission_box_extents = Vector3(24, 8, 24)
+			quad.size = Vector2(0.04, 0.04)
+			var ga := Gradient.new()
+			ga.set_color(0, Color(0.55, 0.52, 0.5, 0.9))
+			ga.set_color(1, Color(1.8, 0.6, 0.15, 1.0)) # a few still glowing
+			ga.set_offset(1, 1.0)
+			ga.add_point(0.9, Color(0.4, 0.38, 0.37, 0.9))
+			var gta := GradientTexture1D.new()
+			gta.gradient = ga
+			pm.color_initial_ramp = gta
+		"dust": # an amber toxic dust storm blowing sideways
+			weather.amount = 3500
+			weather.lifetime = 2.5
+			pm.direction = Vector3(1, -0.05, 0.25)
+			pm.spread = 12.0
+			pm.initial_velocity_min = 7.0
+			pm.initial_velocity_max = 13.0
+			pm.gravity = Vector3(0, -0.2, 0)
+			pm.turbulence_enabled = true
+			pm.turbulence_noise_strength = 2.5
+			pm.emission_box_extents = Vector3(26, 5, 26)
+			quad.size = Vector2(0.18, 0.03)
+			m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+			m.albedo_color = Color(0.85, 0.62, 0.3, 0.35)
 		"embers":
 			weather.amount = 1400
 			weather.lifetime = 5.0
@@ -830,6 +866,20 @@ func _add_weather(kind: String) -> void:
 			quad.size = Vector2(0.014, 0.5)
 			m.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
 			m.albedo_color = Color(0.55, 0.9, 0.3, 0.3)
+		"blizzard":
+			weather.amount = 12000
+			weather.lifetime = 2.2
+			pm.direction = Vector3(1, -0.25, 0.3)
+			pm.spread = 15.0
+			pm.initial_velocity_min = 14.0
+			pm.initial_velocity_max = 22.0
+			pm.gravity = Vector3(0, -2.0, 0)
+			pm.turbulence_enabled = true
+			pm.turbulence_noise_strength = 3.0
+			pm.emission_box_extents = Vector3(28, 8, 28)
+			quad.size = Vector2(0.06, 0.045)
+			m.albedo_color = Color(0.95, 0.97, 1.0, 0.85)
+			add_child(Sfx.make_loop_player("wind", -6.0))
 		"snow":
 			weather.amount = 5000
 			weather.lifetime = 4.0
@@ -847,6 +897,48 @@ func _add_weather(kind: String) -> void:
 	quad.material = m
 	weather.draw_pass_1 = quad
 	add_child(weather)
+
+
+## Flood chapters: one sheet of dark water over the whole map, rippling under
+## the rain and reflecting the lights. The ground is still walkable under it.
+const FLOOD_SHADER := """shader_type spatial;
+render_mode cull_disabled;
+uniform vec4 tint : source_color = vec4(0.02, 0.05, 0.05, 0.82);
+float h(vec2 p) { return sin(p.x * 1.7 + TIME * 1.3) * 0.5 + sin(p.y * 2.3 - TIME * 1.1) * 0.5 + sin((p.x + p.y) * 4.1 + TIME * 2.7) * 0.25; }
+void fragment() {
+	vec3 wp = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec2 p = wp.xz;
+	float e = 0.05;
+	vec2 g = vec2(h(p + vec2(e, 0.0)) - h(p - vec2(e, 0.0)), h(p + vec2(0.0, e)) - h(p - vec2(0.0, e)));
+	// rain rings
+	vec2 c = floor(p * 1.5);
+	float t = fract(TIME * 0.9 + fract(sin(dot(c, vec2(12.9, 78.2))) * 43758.5));
+	float d = length(fract(p * 1.5) - 0.5);
+	float ring = smoothstep(0.04, 0.0, abs(d - t * 0.45)) * (1.0 - t);
+	vec3 n = normalize(vec3(-g.x * 0.12, 1.0, -g.y * 0.12) + vec3(ring * 0.3, 0.0, ring * 0.3));
+	NORMAL = (VIEW_MATRIX * vec4(n, 0.0)).xyz;
+	ALBEDO = tint.rgb;
+	ALPHA = tint.a;
+	METALLIC = 0.2;
+	ROUGHNESS = 0.03;
+	SPECULAR = 0.8;
+}
+"""
+
+func _add_flood(depth: float) -> void:
+	var b: AABB = info["bounds"]
+	var water := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(b.size.x + 120.0, b.size.z + 120.0)
+	water.mesh = plane
+	var sm := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = FLOOD_SHADER
+	sm.shader = sh
+	water.material_override = sm
+	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(water)
+	water.global_position = Vector3(b.get_center().x, depth, b.get_center().z)
 
 
 func _bake_navigation() -> void:
@@ -914,6 +1006,9 @@ func _on_nav_baked() -> void:
 
 ## The chapter's opening fly-through (once per chapter; restarts skip it).
 func _play_intro() -> void:
+	if chapter.get("pod_intro", false):
+		_play_pod_intro()
+		return
 	var seen: bool = Game.seen_cutscenes.has(Game.chapter_index)
 	if seen or Game.cmd.has("skipcutscene") or DisplayServer.get_name() == "headless":
 		hud.show_intro(chapter)
@@ -937,6 +1032,450 @@ func _play_intro() -> void:
 		shots[1] = {"from": tp + tdir * 9.0 + tside * 4.0 + Vector3.UP * 1.5, "to": tp + tdir * 6.0 + tside * 5.5 + Vector3.UP * 2.0,
 			"look": tp + Vector3.UP * 1.2, "look_to": tp - tdir * 2.0 + Vector3.UP * 1.0, "time": total * 0.45}
 	cutscene.play(shots, lines, chapter["subtitle"], chapter["title"], func(): hud.set_objective(objective))
+
+
+# ---------------------------------------------------------------- ODST pod intro
+## Chapter 1 opens in first person: strapped into a pod rack inside a burning
+## dropship over Harrow Bay, alarms, a hit, the pods drop. You fall through
+## the sky in your pod watching the ship plough into the skyline, slam into
+## the street, the hatch blows off and you step out into the level.
+const POD_SLIT_SHADER := """shader_type canvas_item;
+uniform float alt = 1.0;
+void fragment() {
+	vec2 p = (UV - vec2(0.5, 0.42)) * vec2(1.0, 1.6);
+	float slit = smoothstep(0.0, 0.03, 0.34 - abs(p.x) - max(0.0, abs(p.y) - 0.08) * 2.4);
+	float frame = 1.0 - slit;
+	float scan = step(0.996, fract(UV.y * 2.0 - TIME * 0.6)) * 0.08;
+	COLOR = vec4(mix(vec3(1.0, 0.2, 0.1) * scan, vec3(0.012, 0.01, 0.01), frame), max(frame * 0.98, scan));
+}
+"""
+
+var _pod: Node3D
+var _pod_exit := Vector3.ZERO
+
+func _cull_off(mi: MeshInstance3D) -> void:
+	if mi.mesh == null:
+		return
+	for i in mi.mesh.get_surface_count():
+		var m := mi.mesh.surface_get_material(i)
+		if m is BaseMaterial3D:
+			var c := (m as BaseMaterial3D).duplicate()
+			c.cull_mode = BaseMaterial3D.CULL_DISABLED
+			mi.set_surface_override_material(i, c)
+
+
+func _pod_part(k: Dictionary, part: String, parent: Node3D) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	if k.has(part):
+		mi.mesh = k[part]
+	parent.add_child(mi)
+	return mi
+
+
+func _ground_y(at: Vector3) -> float:
+	var q := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 30.0, at + Vector3.DOWN * 30.0)
+	q.collision_mask = LAYER_WORLD
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return (hit["position"] as Vector3).y if hit else 0.0
+
+
+## Builds the landed pod in the street outside the start room (every peer),
+## then plays the sequence (or, skipped, just puts everyone at the hatch).
+func _play_pod_intro() -> void:
+	var k := Humanoid.kit("res://assets/models/pod.glb")
+	var pinfo: Dictionary = info.get("pod", {})
+	if pinfo.is_empty():
+		hud.show_intro(chapter)
+		return
+	_pod = pinfo["node"]
+	var hatch: MeshInstance3D = pinfo["hatch"]
+	_pod_exit = pinfo["exit"]
+	var spot := _pod.global_position
+	var dir := -_pod.global_transform.basis.z
+	var side := Vector3(-dir.z, 0, dir.x)
+	var seen: bool = Game.seen_cutscenes.has(Game.chapter_index)
+	if seen or Game.cmd.has("skipcutscene") or DisplayServer.get_name() == "headless":
+		hatch.position = Vector3(0.9, -1.2, -1.6)
+		hatch.rotation = Vector3(-1.4, 0.3, 0.2)
+		get_tree().create_timer(1.0).timeout.connect(_pod_release)
+		hud.show_intro(chapter)
+		get_tree().create_timer(4.0).timeout.connect(_start_tutorial)
+		return
+	Game.seen_cutscenes[Game.chapter_index] = true
+	_pod_sequence(k, spot, dir, side, hatch)
+
+
+## Chapter 1 field tips: a small panel in the corner walks through the
+## controls, one card every few seconds (the first time only).
+const TIPS := [
+	["MOVE", "W A S D to move   ·   SHIFT sprint   ·   SPACE jump   ·   C / CTRL crouch"],
+	["ARM UP", "Your pod carries a weapon rack: look at a gun and press E to take it   ·   1 / 2 / 3 switch weapons"],
+	["FIGHT", "LMB fire   ·   RMB aim down sights   ·   R reload   ·   G melee   ·   Z / MMB shove them off you"],
+	["SLIDE", "Sprint, then press CROUCH to slide under attacks and through gaps"],
+	["SLIDE CANCEL", "Mid-slide: JUMP to slide-jump (keeps and boosts your speed) or tap CROUCH / SHIFT to stand up running"],
+	["SURVIVE", "H medkit   ·   Q pills   ·   X grenade   ·   F molotov   ·   B build a barricade from scrap"],
+	["SEE", "L flashlight   ·   Y infrared   ·   T third person   ·   V inspect your weapon"],
+]
+
+func _start_tutorial() -> void:
+	if Game.settings.get("tips_done", false) or DisplayServer.get_name() == "headless":
+		return
+	var layer := CanvasLayer.new()
+	layer.layer = 6
+	add_child(layer)
+	var panel := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.02, 0.03, 0.05, 0.82)
+	sb.border_color = Color(0.3, 0.9, 1.0, 0.8)
+	sb.border_width_left = 3
+	sb.content_margin_left = 16
+	sb.content_margin_right = 16
+	sb.content_margin_top = 10
+	sb.content_margin_bottom = 10
+	panel.add_theme_stylebox_override("panel", sb)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	panel.offset_left = -440
+	panel.offset_right = -24
+	panel.offset_top = -40
+	panel.offset_bottom = 60
+	layer.add_child(panel)
+	var box := VBoxContainer.new()
+	panel.add_child(box)
+	var head := Label.new()
+	head.add_theme_font_size_override("font_size", 15)
+	head.add_theme_color_override("font_color", Color(0.4, 0.95, 1.0))
+	box.add_child(head)
+	var body := Label.new()
+	body.add_theme_font_size_override("font_size", 17)
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.custom_minimum_size = Vector2(390, 0)
+	box.add_child(body)
+	panel.modulate.a = 0.0
+	var tw := create_tween()
+	for i in TIPS.size():
+		var tip: Array = TIPS[i]
+		tw.tween_callback(func():
+			head.text = "FIELD TIP  %d/%d  -  %s" % [i + 1, TIPS.size(), tip[0]]
+			body.text = tip[1]
+			Sfx.play_ui("ui_click", -8.0))
+		tw.tween_property(panel, "modulate:a", 1.0, 0.35)
+		tw.tween_interval(6.5)
+		tw.tween_property(panel, "modulate:a", 0.0, 0.35)
+	tw.tween_callback(func():
+		layer.queue_free()
+		Game.settings["tips_done"] = true
+		if Game.has_method("save_settings"):
+			Game.save_settings())
+
+
+## Host: everyone stands at the open hatch; the start-room door opens too.
+func _pod_release() -> void:
+	if not multiplayer.is_server():
+		return
+	var n := 0
+	for p in get_players():
+		var off := Vector3((n % 3 - 1) * 1.1, 0, (n / 3) * 1.1)
+		p.teleport_to.rpc_id(p.peer_id, _pod_exit + off)
+		n += 1
+	if not door_open:
+		_open_door.rpc()
+
+
+func _pod_sequence(k: Dictionary, spot: Vector3, dir: Vector3, side: Vector3, hatch: MeshInstance3D) -> void:
+	cinematic = true
+	var cam := Camera3D.new()
+	cam.far = 4000.0
+	cam.fov = 78.0
+	add_child(cam)
+	cam.current = true
+	# Overlay: letterbox, subtitles, black/white flashes, the pod slit, readout.
+	var layer := CanvasLayer.new()
+	layer.layer = 30
+	add_child(layer)
+	var slit := ColorRect.new()
+	slit.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	slit.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sm := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = POD_SLIT_SHADER
+	sm.shader = sh
+	slit.material = sm
+	slit.visible = false
+	layer.add_child(slit)
+	var flash := ColorRect.new()
+	flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	flash.color = Color(0, 0, 0, 1)
+	layer.add_child(flash)
+	var readout := Label.new()
+	readout.add_theme_font_size_override("font_size", 20)
+	readout.add_theme_color_override("font_color", Color(1.0, 0.3, 0.2))
+	readout.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	readout.offset_top = -190
+	readout.offset_left = -300
+	readout.offset_right = 300
+	readout.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	layer.add_child(readout)
+	var sub := Label.new()
+	sub.add_theme_font_size_override("font_size", 22)
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	sub.offset_top = -110
+	sub.offset_bottom = -30
+	sub.offset_left = -520
+	sub.offset_right = 520
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	layer.add_child(sub)
+	var lines: Array = chapter.get("cutscene", []).duplicate()
+	lines.append(chapter.get("pod_pilot", ["PILOT", "Pods away!"]))
+	var line_at := [0.4, 2.6, 4.2, 6.0] # the briefing is cut off by the hit
+
+	# --- the dropship bay, flying in over the city ---
+	var s0 := spot - dir * 260.0 + side * 30.0 + Vector3.UP * 170.0
+	var s1 := spot + dir * 40.0 + side * 10.0 + Vector3.UP * 120.0
+	var bay := Node3D.new()
+	add_child(bay)
+	var metal := Mat.flat(Color(0.09, 0.09, 0.1), 0.5, 0.7)
+	(metal as BaseMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
+	var panel := Mat.flat(Color(0.16, 0.16, 0.17), 0.4, 0.8)
+	(panel as BaseMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
+	var bay_boxes := [[Vector3(0, -0.1, 0), Vector3(3.2, 0.2, 7.0), metal], [Vector3(0, 2.5, 0), Vector3(3.2, 0.2, 7.0), metal],
+		[Vector3(-1.6, 1.2, 0), Vector3(0.1, 2.6, 7.0), panel], [Vector3(1.6, 1.2, 0), Vector3(0.1, 2.6, 7.0), panel],
+		[Vector3(0, 1.2, 3.5), Vector3(3.2, 2.6, 0.1), metal],
+		# front wall around a wide window
+		[Vector3(0, 0.25, -3.5), Vector3(3.2, 0.7, 0.1), metal], [Vector3(0, 2.25, -3.5), Vector3(3.2, 0.5, 0.1), metal],
+		[Vector3(-1.3, 1.25, -3.5), Vector3(0.6, 1.3, 0.1), metal], [Vector3(1.3, 1.25, -3.5), Vector3(0.6, 1.3, 0.1), metal]]
+	for b in bay_boxes:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = b[1]
+		mi.mesh = bm
+		mi.material_override = b[2]
+		mi.position = b[0]
+		bay.add_child(mi)
+	for z in [-1.8, 0.0, 1.8]: # pods racked along the walls
+		for x in [-1.2, 1.2]:
+			var rp := _pod_part(k, "Pod_Body", bay)
+			rp.position = Vector3(x, 0.0, z)
+			rp.scale = Vector3.ONE * 0.75
+			rp.rotation.y = -signf(x) * PI / 2.0
+	var alarm := OmniLight3D.new()
+	alarm.light_color = Color(1.0, 0.1, 0.05)
+	alarm.omni_range = 9.0
+	alarm.position = Vector3(0, 2.2, 0)
+	bay.add_child(alarm)
+	var fire_glow := OmniLight3D.new() # the burning engine outside the window
+	fire_glow.light_color = Color(1.0, 0.5, 0.15)
+	fire_glow.omni_range = 7.0
+	fire_glow.position = Vector3(1.4, 0.8, -4.5)
+	fire_glow.set_script(preload("res://scripts/fx/flicker.gd"))
+	bay.add_child(fire_glow)
+
+	# --- the dropship you see crash, once you are out ---
+	var ship := Node3D.new()
+	add_child(ship)
+	var ship_mi := _pod_part(k, "Dropship_0", ship)
+	ship.visible = false
+	var trail := GPUParticles3D.new()
+	var tpm := ParticleProcessMaterial.new()
+	tpm.direction = Vector3(0, 0.3, 1)
+	tpm.spread = 25.0
+	tpm.initial_velocity_min = 4.0
+	tpm.initial_velocity_max = 9.0
+	tpm.gravity = Vector3(0, 2.0, 0)
+	tpm.scale_min = 2.0
+	tpm.scale_max = 5.0
+	var tg := Gradient.new()
+	tg.set_color(0, Color(3.0, 1.2, 0.3, 1.0))
+	tg.set_color(1, Color(0.08, 0.07, 0.07, 0.0))
+	var tgt := GradientTexture1D.new()
+	tgt.gradient = tg
+	tpm.color_ramp = tgt
+	trail.process_material = tpm
+	trail.amount = 260
+	trail.lifetime = 3.0
+	trail.local_coords = false
+	trail.visibility_aabb = AABB(Vector3(-400, -400, -400), Vector3(800, 800, 800))
+	var tq := QuadMesh.new()
+	tq.size = Vector2(1.5, 1.5)
+	var tmat := StandardMaterial3D.new()
+	tmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	tmat.vertex_color_use_as_albedo = true
+	tq.material = tmat
+	trail.draw_pass_1 = tq
+	trail.position = Vector3(3.2, 0.3, 11.0)
+	ship.add_child(trail)
+	var crash_at := spot + dir * 330.0 - side * 60.0
+	crash_at.y = 0.0
+	var crash_light := OmniLight3D.new()
+	crash_light.light_color = Color(1.0, 0.5, 0.15)
+	crash_light.omni_range = 160.0
+	crash_light.light_energy = 0.0
+	crash_light.position = crash_at + Vector3.UP * 20.0
+	add_child(crash_light)
+
+	var alarm_snd := Sfx.make_loop_player("klaxon_loop", -9.0)
+	add_child(alarm_snd)
+	var rumble := Sfx.make_loop_player("rotor_loop", -10.0) # engines straining
+	rumble.pitch_scale = 0.55
+	add_child(rumble)
+	var wind := Sfx.make_loop_player("wind", -40.0)
+	add_child(wind)
+	Sfx.play_ui("radio", -6.0)
+	var T := 21.0
+	var t := 0.0
+	var line_i := -1
+	var events := {}
+	var skip := false
+	while t < T:
+		var dt := get_process_delta_time()
+		t += dt
+		if Net.players.size() <= 1 and (Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_ESCAPE)) and t > 0.5:
+			skip = true
+			break
+		# Subtitles.
+		var li := -1
+		for i in line_at.size():
+			if i < lines.size() and t >= float(line_at[i]) and t < 11.5:
+				li = i
+		if li != line_i:
+			line_i = li
+			sub.text = ("%s:  %s" % [lines[li][0], lines[li][1]]) if li >= 0 else ""
+			if li >= 0:
+				Sfx.play_ui("radio", -12.0)
+				Sfx.play_voice(String(lines[li][0]), String(lines[li][1])) # the voiceover, over the klaxon
+		if t < 8.8:
+			# ---- inside the dropship ----
+			flash.color.a = maxf(0.0, 1.0 - t * 1.2) if t < 2.0 else flash.color.a * (1.0 - dt * 4.0)
+			var f := t / 8.8
+			var sp := s0.lerp(s1, f)
+			bay.global_position = sp
+			bay.look_at(sp + (s1 - s0).normalized(), Vector3.UP)
+			var roll := sin(t * 1.3) * 0.08 + (0.0 if t < 5.0 else sin(t * 9.0) * 0.05 + (t - 5.0) * 0.06)
+			bay.rotate_object_local(Vector3.FORWARD, roll)
+			bay.rotate_object_local(Vector3.RIGHT, -0.12 - maxf(0.0, t - 5.0) * 0.04)
+			alarm.light_energy = 3.0 * (0.5 + 0.5 * sin(t * 9.0))
+			var shake := 0.01 + (0.05 if t > 5.0 else 0.0) + (0.1 * maxf(0.0, 1.0 - absf(t - 5.0) * 2.0))
+			cam.global_transform = bay.global_transform * Transform3D(Basis.from_euler(Vector3(-0.08 + randf_range(-shake, shake), randf_range(-shake, shake), 0)), Vector3(0, 1.45, 2.4))
+			if t > 5.0 and not events.has("hit"):
+				events["hit"] = true # sudden: a missile-sized blast tears through the port side
+				Sfx.play_ui("explosion", 8.0)
+				Sfx.play_ui("slam", 6.0)
+				get_tree().create_timer(0.15).timeout.connect(func(): Sfx.play_ui("explosion", 4.0))
+				get_tree().create_timer(0.4).timeout.connect(func(): Sfx.play_ui("glass", 2.0))
+				alarm_snd.volume_db = -4.0
+				alarm_snd.pitch_scale = 1.25
+				rumble.pitch_scale = 0.4
+				flash.color = Color(1.0, 0.6, 0.3, 0.95)
+				fire_glow.light_energy = 6.0
+				Fx.impact(self, bay.global_transform * Vector3(1.5, 1.6, -2.0), bay.global_transform.basis.x * -1.0)
+			if t > 7.6 and not events.has("drop"):
+				events["drop"] = true
+				Sfx.play_ui("slam", 4.0)
+				Sfx.play_ui("pump", 0.0)
+		elif t < 15.2:
+			# ---- the pod falls; the ship goes down in flames ----
+			if not events.has("pod"):
+				events["pod"] = true
+				bay.queue_free()
+				slit.visible = true
+				flash.color = Color(0, 0, 0, 1)
+				ship.visible = true
+				alarm_snd.volume_db = -18.0
+				rumble.volume_db = -30.0
+			flash.color.a = flash.color.a * (1.0 - dt * 5.0)
+			var u := (t - 8.8) / 6.4
+			var e := u * u * (3.0 - 2.0 * u) * 0.75 + u * 0.25
+			var top := s1 + Vector3.DOWN * 4.0
+			var pod_pos := top.lerp(spot + Vector3.UP * 1.6, e)
+			wind.volume_db = lerpf(-30.0, -4.0, minf(u * 2.0, 1.0))
+			# The ship: on past you, nose down, into the skyline.
+			var su := clampf((t - 8.8) / 4.2, 0.0, 1.0)
+			var ship_pos := (s1 + dir * 30.0).lerp(crash_at + Vector3.UP * 6.0, su * su)
+			if su < 1.0:
+				ship.global_position = ship_pos
+				ship.look_at(ship_pos + (crash_at - s1).normalized(), Vector3.UP)
+				ship.rotate_object_local(Vector3.FORWARD, su * 1.2)
+			elif not events.has("crash"):
+				events["crash"] = true
+				ship_mi.visible = false
+				trail.emitting = false
+				Fx.explosion(self, crash_at + Vector3.UP * 3.0)
+				Sfx.play_ui("explosion", 6.0)
+				get_tree().create_timer(0.8).timeout.connect(func(): Sfx.play_ui("thunder", 2.0))
+				crash_light.light_energy = 40.0
+				flash.color = Color(1.0, 0.7, 0.4, 0.5)
+			if events.has("crash"):
+				crash_light.light_energy = lerpf(crash_light.light_energy, 9.0 + randf() * 3.0, dt * 2.0)
+			var look := ship.global_position if su < 1.0 else crash_at + Vector3.UP * 10.0
+			look = look.lerp(spot, clampf((t - 13.2) / 1.6, 0.0, 1.0))
+			var shake2 := 0.004 + 0.02 * u
+			cam.global_position = pod_pos + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * shake2 * 4.0
+			cam.look_at(look, Vector3.UP)
+			sm.set_shader_parameter("alt", 1.0 - e)
+			readout.text = "DROP POD 04   ALT %04d M   %s" % [int(maxf(0.0, pod_pos.y - spot.y)), "BRACE" if u > 0.8 else "DESCENT"]
+		else:
+			# ---- impact, the hatch blows, out you go ----
+			if not events.has("impact"):
+				events["impact"] = true
+				Sfx.play_ui("slam", 6.0)
+				Sfx.play_ui("explosion", -2.0)
+				flash.color = Color(0, 0, 0, 1)
+				slit.visible = false
+				wind.volume_db = -80.0
+				readout.text = "IMPACT   -   POD INTEGRITY 31%"
+				sub.text = ""
+			var inside := _pod.global_transform * Vector3(0, 1.55, 0.15)
+			var out := _pod_exit + Vector3.UP * 1.6
+			if t < 16.6:
+				flash.color.a = 1.0 if t < 15.9 else maxf(0.0, 1.0 - (t - 15.9) * 1.2)
+				cam.global_position = inside
+				cam.look_at(_pod.global_transform * Vector3(0, 1.4, -2.0), Vector3.UP)
+				if t > 16.0 and not events.has("breath"):
+					events["breath"] = true
+					Sfx.play_ui("breath", -4.0)
+			else:
+				if not events.has("hatch"):
+					events["hatch"] = true
+					readout.text = ""
+					Sfx.play_ui("explosion", 0.0)
+					Sfx.play_ui("slam", 2.0)
+					flash.color = Color(1, 1, 1, 0.6)
+					var ht := create_tween()
+					ht.tween_property(hatch, "position", Vector3(0.9, -1.2, -1.6), 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+					ht.parallel().tween_property(hatch, "rotation", Vector3(-1.4, 0.3, 0.2), 0.5)
+					Fx.impact(self, _pod.global_transform * Vector3(0, 1.3, -1.0), dir)
+				flash.color.a = flash.color.a * (1.0 - dt * 4.0)
+				var w := clampf((t - 17.6) / 2.4, 0.0, 1.0)
+				w = w * w * (3.0 - 2.0 * w)
+				cam.global_position = inside.lerp(out, w) + Vector3(0, sin(w * PI * 2.0) * 0.03, 0)
+				var look2 := (_pod.global_transform * Vector3(0, 1.4, -4.0)).lerp(out + dir * 6.0 + side * sin(t * 0.8) * 1.5, w)
+				cam.look_at(look2, Vector3.UP)
+		await get_tree().process_frame
+	# Done (or skipped): tidy up, hand control back at the hatch.
+	if is_instance_valid(bay):
+		bay.queue_free()
+	ship.queue_free()
+	alarm_snd.queue_free()
+	rumble.queue_free()
+	wind.queue_free()
+	Sfx.stop_voice()
+	layer.queue_free()
+	hatch.position = Vector3(0.9, -1.2, -1.6)
+	hatch.rotation = Vector3(-1.4, 0.3, 0.2)
+	if crash_light.light_energy < 1.0:
+		crash_light.light_energy = 9.0 # the wreck burns on the skyline
+	cam.queue_free()
+	cinematic = false
+	if local_player and is_instance_valid(local_player) and local_player.camera:
+		local_player.camera.current = true
+	_pod_release()
+	hud.show_intro(chapter)
+	hud.set_objective(objective)
+	get_tree().create_timer(1.2).timeout.connect(func(): if local_player and is_instance_valid(local_player): local_player.bark("start"))
+	_start_tutorial()
 
 
 @rpc("authority", "call_local", "reliable")
@@ -1850,7 +2389,7 @@ func waypoint() -> Dictionary:
 	if not b.is_empty() and b["node"].enabled:
 		var bp: Vector3 = b["node"].global_position
 		if heli or me.global_position.distance_to(bp) < 45.0:
-			return {"pos": bp, "label": "SHELTER", "color": Color(1.0, 0.35, 0.25)}
+			return {"pos": bp, "label": ("CAVE CACHE" if chapter.get("style") == "mountain" else ("ROOF BEACON" if chapter.get("office_tower", false) else "SHELTER")), "color": Color(1.0, 0.35, 0.25)}
 	return {}
 
 
@@ -2311,18 +2850,22 @@ func request_interact(node_name: String) -> void:
 				_tell.rpc_id(sender, "Everyone still alive has to be inside first.")
 		"eva_harness":
 			if eva_state == 0:
-				_eva_begin.rpc()
-				var out: Vector3 = info["eva"]["outside"]
-				var k := 0
-				for p in get_players():
-					if not p.dead:
-						p.teleport_to.rpc_id(p.peer_id, out + Vector3((k % 3 - 1) * 1.5, 0, (k / 3) * 1.5))
-						k += 1
+				eva_state = -1
+				_eva_suit_up.rpc() # the screen goes dark while you suit up and cycle the airlock
 				director.paused = true
+				get_tree().create_timer(2.2).timeout.connect(func():
+					_eva_begin.rpc()
+					var out: Vector3 = info["eva"]["outside"]
+					var k := 0
+					for p in get_players():
+						if not p.dead:
+							p.teleport_to.rpc_id(p.peer_id, out + Vector3((k % 3 - 1) * 1.5, 0, (k / 3) * 1.5))
+							k += 1)
 		"eva_weld":
 			_eva_welded.rpc(int(it.data["index"]))
 			if _welds_done >= info["eva"]["welds"].size():
-				get_tree().create_timer(2.5).timeout.connect(func():
+				get_tree().create_timer(2.5).timeout.connect(func(): _eva_suit_up.rpc(true))
+				get_tree().create_timer(4.2).timeout.connect(func():
 					_eva_end.rpc()
 					var back: Vector3 = info["eva"]["inside"]
 					var k := 0
@@ -2532,6 +3075,8 @@ func _tick_swarm(delta: float) -> void:
 func horde_alert() -> void:
 	Sfx.play_ui("scream", -3.0)
 	hud.show_center("THE BLOOM STIRS", 2.5)
+	if local_player and is_instance_valid(local_player):
+		get_tree().create_timer(1.5).timeout.connect(func(): if is_instance_valid(local_player): local_player.bark("horde"))
 
 
 @rpc("authority", "call_local", "reliable")
@@ -2573,6 +3118,8 @@ func _stat_kill(special: bool, reward: int = 0, headshot: bool = false) -> void:
 	if special:
 		Game.stats["specials"] += 1
 	hud.on_kill(reward, headshot, special)
+	if local_player and is_instance_valid(local_player) and randf() < (0.5 if special else 0.12):
+		local_player.bark("kill")
 
 
 ## Everyone: a gunship missile left the rail. The pilot hears it go (not
@@ -3060,9 +3607,79 @@ var _welds_done := 0
 var _tether: MeshInstance3D
 
 
+## Everyone: fade to black with the sounds of the harness clipping on, the
+## helmet sealing and the airlock cycling (or, coming back, the reverse).
+@rpc("authority", "call_local", "reliable")
+func _eva_suit_up(returning: bool = false) -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 40
+	add_child(layer)
+	var black := ColorRect.new()
+	black.color = Color(0, 0, 0, 0)
+	black.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	black.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(black)
+	var txt := Label.new()
+	txt.text = "CYCLING AIRLOCK..." if returning else "HARNESS ON  -  HELMET SEALED  -  CYCLING AIRLOCK..."
+	txt.add_theme_font_size_override("font_size", 22)
+	txt.add_theme_color_override("font_color", Color(0.4, 0.95, 1.0))
+	txt.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	txt.offset_left = -400
+	txt.offset_right = 400
+	txt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	txt.modulate.a = 0.0
+	layer.add_child(txt)
+	if returning and info["eva"].has("lid"):
+		var lid: Node3D = info["eva"]["lid"]
+		create_tween().tween_property(lid, "rotation:x", 0.0, 1.2)
+	var tw := create_tween()
+	tw.tween_property(black, "color:a", 1.0, 0.5)
+	tw.parallel().tween_property(txt, "modulate:a", 1.0, 0.5)
+	tw.tween_callback(func(): Sfx.play_ui("pump", -4.0))
+	tw.tween_interval(0.4)
+	tw.tween_callback(func(): Sfx.play_ui("ads", 0.0))
+	tw.tween_interval(0.4)
+	tw.tween_callback(func(): Sfx.play_ui("door", -2.0))
+	tw.tween_interval(0.9)
+	tw.tween_property(black, "color:a", 0.0, 0.7)
+	tw.parallel().tween_property(txt, "modulate:a", 0.0, 0.7)
+	tw.tween_callback(layer.queue_free)
+
+
+var _visor: CanvasLayer
+var _space_spawn_t := 0.0
+var _breath_t := 0.0
+
 @rpc("authority", "call_local", "reliable")
 func _eva_begin() -> void:
 	eva_state = 1
+	# The airlock lid swings open as you climb out.
+	if info["eva"].has("lid"):
+		var lid: Node3D = info["eva"]["lid"]
+		create_tween().tween_property(lid, "rotation:x", -1.9, 1.4).set_trans(Tween.TRANS_BACK)
+	# Helmet visor: a curved frame and a faint readout while outside.
+	_visor = CanvasLayer.new()
+	_visor.layer = 5
+	add_child(_visor)
+	var vr := ColorRect.new()
+	vr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	vr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vm := ShaderMaterial.new()
+	var vsh := Shader.new()
+	vsh.code = "shader_type canvas_item;\nvoid fragment() {\n\tvec2 p = (UV - 0.5) * vec2(1.6, 1.0);\n\tfloat r = length(p);\n\tfloat frame = smoothstep(0.66, 0.78, r);\n\tfloat glint = smoothstep(0.02, 0.0, abs(UV.x + UV.y * 0.4 - 0.25)) * 0.05;\n\tfloat scan = step(0.995, fract(UV.y * 3.0 - TIME * 0.2)) * 0.04;\n\tCOLOR = vec4(mix(vec3(0.6, 0.9, 1.0) * (glint + scan), vec3(0.01, 0.012, 0.015), frame), max(frame * 0.97, glint + scan));\n}"
+	vm.shader = vsh
+	vr.material = vm
+	_visor.add_child(vr)
+	var read := Label.new()
+	read.text = "O2 96%   SUIT 100%   TETHER LOCKED"
+	read.add_theme_font_size_override("font_size", 15)
+	read.add_theme_color_override("font_color", Color(0.4, 0.95, 1.0, 0.8))
+	read.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	read.offset_top = -120
+	read.offset_left = -200
+	read.offset_right = 200
+	read.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_visor.add_child(read)
 	var e: Dictionary = info["eva"]
 	e["harness"].enabled = false
 	Sfx.play_ui("door", 0.0)
@@ -3101,6 +3718,9 @@ func _eva_welded(index: int) -> void:
 @rpc("authority", "call_local", "reliable")
 func _eva_end() -> void:
 	eva_state = 2
+	if _visor:
+		_visor.queue_free()
+		_visor = null
 	if _tether:
 		_tether.queue_free()
 		_tether = null
@@ -3117,6 +3737,26 @@ func _eva_end() -> void:
 
 
 func _process_eva() -> void:
+	if eva_state == 1:
+		_breath_t -= get_process_delta_time()
+		if _breath_t <= 0.0:
+			_breath_t = 3.2
+			Sfx.play_ui("breath", -10.0, 0.1)
+		# Host: the infected outside the hull drift in at you while you weld.
+		if multiplayer.is_server():
+			_space_spawn_t -= get_process_delta_time()
+			if _space_spawn_t <= 0.0:
+				_space_spawn_t = 7.0
+				var alive := 0
+				for z in get_tree().get_nodes_in_group("zombies"):
+					if not z.is_dead() and z._space_drift:
+						alive += 1
+				if alive < 6:
+					var ex: Node3D = info["eva"]["exterior"]
+					for i in 2:
+						var local := Vector3(randf_range(-14.0, 14.0), 2.5, randf_range(-22.0, 22.0))
+						local.x = signf(local.x) * maxf(absf(local.x), 10.0) # from off the edges of the hull
+						spawn_zombie(["husk", "stalker"][randi() % 2], ex.to_global(local), true, {"space_drift": true})
 	if _tether == null or local_player == null or not is_instance_valid(local_player):
 		return
 	var im := _tether.mesh as ImmediateMesh
@@ -3196,7 +3836,9 @@ void fragment() {
 func _dev_eva(dir: String) -> void:
 	await get_tree().create_timer(6.0).timeout
 	request_interact("EvaHarness")
-	await get_tree().create_timer(3.0).timeout
+	await get_tree().create_timer(0.8).timeout
+	get_viewport().get_texture().get_image().save_png(dir + "/eva0.png")
+	await get_tree().create_timer(4.5).timeout
 	var me = local_player
 	var w0: Node3D = info["eva"]["welds"][0]["node"]
 	me.look_at(Vector3(w0.global_position.x, me.global_position.y, w0.global_position.z), Vector3.UP)
@@ -3207,9 +3849,13 @@ func _dev_eva(dir: String) -> void:
 	me.rotate_y(PI * 0.8)
 	await get_tree().create_timer(0.5).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/eva2.png")
+	me.view_model.set_welding(true)
+	await get_tree().create_timer(6.0).timeout
+	get_viewport().get_texture().get_image().save_png(dir + "/eva_weld.png")
+	me.view_model.set_welding(false)
 	for i in 3:
 		request_interact("EvaWeld%d" % i)
-	await get_tree().create_timer(5.0).timeout
+	await get_tree().create_timer(7.0).timeout
 	print("[EvaTest] state=%d welds=%d pos=%s" % [eva_state, _welds_done, me.global_position])
 	get_viewport().get_texture().get_image().save_png(dir + "/eva3.png")
 	_play_warp()

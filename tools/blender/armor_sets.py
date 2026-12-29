@@ -246,47 +246,172 @@ def bust(col, mat, z=-0.105, y=0.39, r=0.072):
     return [sphere("Bust", col, (sx * 0.068, y, z), r, mat, scale=(1.0, 0.92, 0.88), segs=18) for sx in (-1, 1)]
 
 
-def female(col):
-    # Ranger: segmented colony-security plate, belted at a narrow waist.
-    p = [sphere("Plate", col, (0, 0.42, -0.04), 0.17, ARMOR, scale=(1.0, 0.62, 0.62), segs=20)] + bust(col, ARMOR)
-    p += [cylinder("Waist", col, (0, 0.12, 0), (0, 0.25, 0), 0.135, 0.15, DARK, verts=20),
-        box("Back", col, (0, 0.34, 0.11), (0.3, 0.36, 0.06), ARMOR, bevel=0.015),
-        cylinder("Collar", col, (0, 0.53, 0), (0, 0.6, 0), 0.115, 0.1, DARK, verts=18),
-        box("Light", col, (0.08, 0.47, -0.135), (0.04, 0.012, 0.012), VISOR)]
-    join(p, "ranger_ChestF")
-    # Wolfplate: a blackened cuirass with a keel down the centre and a
-    # thorned gorget, its bust moulded in iron.
-    p = [sphere("Plate", col, (0, 0.41, -0.035), 0.175, ARMOR, scale=(1.0, 0.66, 0.64), segs=20)] + bust(col, ARMOR, r=0.075)
-    p += [box("Keel", col, (0, 0.27, -0.155), (0.03, 0.3, 0.03), TRIM, bevel=0.006),
-        cylinder("Waist", col, (0, 0.1, 0), (0, 0.24, 0), 0.13, 0.15, ARMOR, verts=20),
-        cylinder("Gorget", col, (0, 0.53, 0), (0, 0.64, 0), 0.13, 0.105, DARK, verts=18),
-        box("Back", col, (0, 0.33, 0.115), (0.32, 0.4, 0.07), ARMOR, bevel=0.015)]
+# Female torso in spine space (humanoid.gd's lathe): [y, rx, rz].
+F_PROFILE = [(-0.06, 0.17, 0.12), (0.0, 0.14, 0.1), (0.04, 0.128, 0.093), (0.12, 0.122, 0.09), (0.26, 0.15, 0.105),
+    (0.4, 0.17, 0.115), (0.5, 0.175, 0.105), (0.57, 0.14, 0.085), (0.62, 0.075, 0.058)]
+
+
+def _prof(y):
+    for (y0, a0, b0), (y1, a1, b1) in zip(F_PROFILE, F_PROFILE[1:]):
+        if y <= y1:
+            t = max(0.0, min(1.0, (y - y0) / (y1 - y0)))
+            t = t * t * (3 - 2 * t)
+            return a0 + (a1 - a0) * t, b0 + (b1 - b0) * t
+    return F_PROFILE[-1][1], F_PROFILE[-1][2]
+
+
+def _g(dx, dy, sx, sy):
+    return math.exp(-(dx * dx) / (2 * sx * sx) - (dy * dy) / (2 * sy * sy))
+
+
+def fem_point(y, th, lift, bust_k=1.0, keel=0.0):
+    """Surface of the female torso (plus lift) at height y, angle th (0 = front)."""
+    rx, rz = _prof(y)
+    rx += lift
+    rz += lift
+    if y < 0.3:  # hug the waist tighter than the body lathe: hourglass
+        k = 1.0 - 0.06 * math.exp(-((y - 0.14) ** 2) / (2 * 0.06 ** 2))
+        rx *= k
+    x = math.sin(th) * rx
+    z = -math.cos(th) * rz
+    # Sculpted bust: two moulded cups with a soft ridge between them.
+    if z < 0:
+        b = 0.0
+        for sx in (-1, 1):
+            # Rounder below than above, like a moulded cup.
+            sy = 0.036 if y < 0.385 else 0.05
+            b += _g(x - sx * 0.068, y - 0.385, 0.04, sy)
+        z -= 0.043 * bust_k * min(b, 1.1)
+        # Tuck under the bust and a cinched waist plane in front.
+        z += 0.006 * bust_k * _g(x, y - 0.315, 0.09, 0.015)
+        z -= keel * _g(x, 0, 0.008, 1) * (1 if 0.1 < y < 0.5 else 0)
+    return (x, y, z)
+
+
+def shell(name, col, y0, y1, lift, mat, th0=-math.pi, th1=math.pi, bust_k=1.0, keel=0.0, rings=20, seg=40):
+    """A smooth armour shell over the female torso between heights y0..y1
+    and angles th0..th1 (a full wrap when the range is 2 pi), thickened."""
+    bm = bmesh.new()
+    full = abs((th1 - th0) - math.tau) < 1e-4
+    cols = seg if full else seg + 1
+    grid = []
+    for r in range(rings + 1):
+        y = y0 + (y1 - y0) * r / rings
+        row = []
+        for c in range(cols):
+            th = th0 + (th1 - th0) * c / seg
+            row.append(bm.verts.new(G(*fem_point(y, th, lift, bust_k, keel))))
+        grid.append(row)
+    for r in range(rings):
+        for c in range(seg):
+            a, b = grid[r][c], grid[r][(c + 1) % cols]
+            cc, d = grid[r + 1][(c + 1) % cols], grid[r + 1][c]
+            bm.faces.new((a, d, cc, b))
+    ob = mesh_object(name, bm, col, mat, smooth=True)
+    m = ob.modifiers.new("t", "SOLIDIFY")
+    m.thickness = 0.008
+    m.offset = 1
+    b = ob.modifiers.new("b", "BEVEL")
+    b.width = 0.002
+    b.segments = 2
+    b.limit_method = "ANGLE"
+    return ob
+
+
+def contour(name, col, pts_fn, n, r, mat):
+    """A thin raised line along the torso surface (glowing seams, trims)."""
+    pts = [pts_fn(k / (n - 1)) for k in range(n)]
+    out = []
+    for a, b in zip(pts, pts[1:]):
+        out.append(cylinder(name, col, a, b, r, r, mat, verts=6))
+    return out
+
+
+def faulds(col, mat, lift=0.02, n=2, flare=0.35):
+    """Flared hip plates hanging from the waist, Warframe style."""
+    out = []
     for sx in (-1, 1):
-        p.append(cone("Thorn", col, (sx * 0.1, 0.6, -0.04), (sx * 0.16, 0.68, -0.06), 0.015, DARK, verts=6))
+        for k in range(n):
+            th = sx * (1.15 + k * 0.55)
+            p0 = fem_point(0.03, th, lift)
+            out.append(shell("Fauld", col, -0.07 + k * 0.015, 0.06, lift + 0.004 + k * 0.004, mat, th - 0.28, th + 0.28, rings=6, seg=8))
+            # The flare: pull the lower edge outward.
+            ob = out[-1]
+            for v in ob.data.vertices:
+                gy = v.co.z
+                if gy < 0.03:
+                    v.co.x *= 1.0 + (0.03 - gy) * flare * 2.0
+                    v.co.y *= 1.0 + (0.03 - gy) * flare * 1.0
+    return out
+
+
+def underline(col, mat, lift, r=0.0035):
+    """Glowing line tracing under the bust and up to the collar."""
+    out = []
+    for sx in (-1, 1):
+        f = lambda t, sx=sx: fem_point(0.335 + 0.03 * math.sin(t * math.pi), sx * (0.05 + t * 0.9), lift + 0.003, 1.0)
+        out += contour("Under", col, f, 10, r, mat)
+        g = lambda t, sx=sx: fem_point(0.36 + t * 0.2, sx * (0.95 - t * 0.55), lift + 0.003, 1.0)
+        out += contour("Rise", col, g, 8, r, mat)
+    return out
+
+
+def abs_bands(col, mat, lift, n=3):
+    """Overlapping segmented plates around the cinched waist."""
+    return [shell("Band", col, 0.07 + k * 0.055, 0.115 + k * 0.055, lift + 0.003 * (n - k), mat, -1.6, 1.6, bust_k=0, rings=4, seg=24) for k in range(n)]
+
+
+def high_collar(col, mat, h=0.08, fins=True, fin_mat=None):
+    out = [cylinder("Collar", col, (0, 0.545, 0.0), (0, 0.545 + h, 0.01), 0.1, 0.07, mat, verts=24)]
+    if fins:
+        for sx in (-1, 1):
+            out.append(box("Fin", col, (sx * 0.085, 0.6, 0.03), (0.012, 0.09, 0.07), fin_mat or mat, bevel=0.004, rot=(0.3, 0, sx * -0.35)))
+    return out
+
+
+def female(col):
+    L = 0.012  # armour sits this far off the body
+    # Ranger: colony security plate, sculpted to the figure, a segmented
+    # waist, hip plates and a pack strap; a cyan status line under the bust.
+    p = [shell("Cuirass", col, 0.12, 0.58, L, ARMOR, bust_k=1.0, keel=0.003)]
+    p += abs_bands(col, DARK, L) + faulds(col, ARMOR, L + 0.01)
+    p += [shell("Back", col, 0.18, 0.56, L + 0.01, ARMOR, math.pi - 1.0, math.pi + 1.0, bust_k=0, rings=10, seg=16)]
+    p += high_collar(col, DARK, 0.06, fins=False) + underline(col, VISOR, L + 0.008)
+    join(p, "ranger_ChestF")
+    # Wolfplate: blackened iron moulded to the body, a keel, thorned fins.
+    p = [shell("Cuirass", col, 0.13, 0.58, L + 0.004, ARMOR, bust_k=1.05, keel=0.006)]
+    p += abs_bands(col, ARMOR, L + 0.004, 4) + faulds(col, DARK, L + 0.014, 3, 0.45)
+    p += [shell("Back", col, 0.16, 0.57, L + 0.014, ARMOR, math.pi - 1.1, math.pi + 1.1, bust_k=0, rings=10, seg=16)]
+    p += high_collar(col, DARK, 0.09, fin_mat=TRIM)
+    for sx in (-1, 1):
+        p.append(cone("Thorn", col, (sx * 0.1, 0.6, -0.04), (sx * 0.17, 0.7, -0.05), 0.014, DARK, verts=6))
+    p += underline(col, TRIM, L + 0.012, 0.004)
     join(p, "wolf_ChestF")
-    # Vanguard: smooth powered plate, sculpted, with a tall collar.
-    p = [sphere("Pec", col, (0, 0.41, -0.03), 0.18, ARMOR, scale=(1.05, 0.62, 0.66), segs=20)] + bust(col, ARMOR, r=0.078)
-    p += [box("Abs", col, (0, 0.17, -0.1), (0.22, 0.14, 0.06), DARK, bevel=0.02),
-        cylinder("Waist", col, (0, 0.1, 0), (0, 0.22, 0), 0.13, 0.14, ARMOR, verts=20),
-        cylinder("Collar", col, (0, 0.54, 0), (0, 0.64, 0), 0.14, 0.12, ARMOR, verts=20),
-        box("Stripe", col, (0.09, 0.47, -0.19), (0.06, 0.016, 0.016), TRIM, bevel=0.004)]
+    # Vanguard: smooth powered plate, the most sculpted, a tall flared
+    # collar and glowing contour seams.
+    p = [shell("Cuirass", col, 0.2, 0.585, L + 0.006, ARMOR, bust_k=1.1, keel=0.004)]
+    p += abs_bands(col, DARK, L + 0.006) + faulds(col, ARMOR, L + 0.016, 2, 0.5)
+    p += [shell("Back", col, 0.15, 0.58, L + 0.016, ARMOR, math.pi - 1.2, math.pi + 1.2, bust_k=0, rings=10, seg=16)]
+    p += high_collar(col, ARMOR, 0.1, fin_mat=TRIM) + underline(col, VISOR, L + 0.014)
     join(p, "vanguard_ChestF")
-    # Shade: the suit is the paint; a collar, seams and nodes that trace the shape.
-    p = [cylinder("Collar", col, (0, 0.54, 0), (0, 0.63, 0), 0.105, 0.095, DARK, verts=20)]
-    p += node("ChestNode", col, (0, 0.33, -0.13), (0, 0.1, -1), 0.022)
+    # Shade: the suit is the paint; glowing seams trace the figure, a collar,
+    # nodes and a thin belt, Gantz style.
+    p = [cylinder("Collar", col, (0, 0.54, 0), (0, 0.63, 0), 0.1, 0.09, DARK, verts=20)]
+    p += node("ChestNode", col, fem_point(0.47, 0.0, 0.004), (0, 0.2, -1), 0.02)
     for sx in (-1, 1):
         p += node("CollarNode", col, (sx * 0.075, 0.59, -0.075), (sx * 0.6, 0, -1), 0.015)
-        p.append(box("Seam", col, (sx * 0.12, 0.22, -0.1), (0.012, 0.22, 0.01), DARK, rot=(0, 0, sx * -0.3)))
-    p += [cylinder("Belt", col, (0, 0.08, 0), (0, 0.12, 0), 0.14, 0.14, DARK, verts=20)]
+        p += contour("Seam", col, lambda t, sx=sx: fem_point(0.05 + t * 0.28, sx * (0.75 - t * 0.35), 0.003, 1.0), 10, 0.003, DARK)
+    p += underline(col, DARK, 0.002, 0.003)
+    p += [cylinder("Belt", col, (0, 0.04, 0), (0, 0.07, 0), 0.133, 0.13, DARK, verts=24)]
     join(p, "shade_ChestF")
-    # Synchro: a glossy moulded chest plate with the core between.
-    p = [sphere("Plate", col, (0, 0.43, -0.05), 0.16, ARMOR, scale=(1.0, 0.5, 0.6), segs=20)] + bust(col, ARMOR, r=0.07)
-    p += [cylinder("Core", col, (0, 0.33, -0.15), (0, 0.33, -0.165), 0.028, 0.024, VISOR, verts=20),
-        cylinder("CoreRim", col, (0, 0.33, -0.14), (0, 0.33, -0.153), 0.04, 0.038, DARK, verts=20),
-        box("Waist", col, (0, 0.13, -0.1), (0.22, 0.045, 0.04), TRIM, bevel=0.01),
-        cylinder("Collar", col, (0, 0.54, 0), (0, 0.61, 0), 0.1, 0.09, ARMOR, verts=18)]
+    # Synchro: a glossy moulded plate over the bust, the core between, a bare
+    # cinched waist with hip panels.
+    p = [shell("Plate", col, 0.3, 0.57, L - 0.004, ARMOR, -1.5, 1.5, bust_k=1.0, rings=14, seg=28)]
+    p += [cylinder("Core", col, fem_point(0.38, 0, 0.012), Vector(fem_point(0.38, 0, 0.012)) + Vector((0, 0, -0.012)), 0.024, 0.02, VISOR, verts=20),
+        cylinder("CoreRim", col, fem_point(0.38, 0, 0.008), Vector(fem_point(0.38, 0, 0.008)) + Vector((0, 0, -0.01)), 0.036, 0.034, DARK, verts=20)]
+    p += faulds(col, TRIM, 0.008, 1, 0.3) + high_collar(col, ARMOR, 0.06, fins=False)
     for sx in (-1, 1):
-        p.append(box("Stripe", col, (sx * 0.11, 0.22, -0.11), (0.025, 0.16, 0.015), TRIM, bevel=0.004, rot=(0, 0, sx * 0.25)))
+        p.append(box("Stripe", col, (sx * 0.11, 0.2, -0.105), (0.022, 0.14, 0.012), TRIM, bevel=0.004, rot=(0, 0, sx * 0.25)))
     join(p, "synchro_ChestF")
     hairstyles(col)
 

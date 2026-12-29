@@ -1,6 +1,6 @@
 # Dark Matter
 
-A gritty sci-fi co-op shooter made with [Godot 4.8](https://godotengine.org/) and GDScript. Up to four players fight through a quarantined colony city, its sunlit beach district and the desert beyond across eight story chapters. Between chapters you buy weapons and supplies.
+A gritty sci-fi co-op shooter made with [Godot 4.8](https://godotengine.org/) and GDScript. Up to four players fight through a quarantined colony city, up a glacier, across its sunlit beach district and the desert, then out to an orbital station and Mars, across eleven story chapters. Between chapters you buy weapons and supplies.
 
 > *Tethys Colony. Nine days ago the research ship Saint Veyra fell out of orbit onto Harrow Bay. Whatever it carried grows in the dark, and it glows. The quarantine fleet fires on the city at dawn. The evac hydrofoil Marigold is waiting at the docks.*
 
@@ -57,7 +57,15 @@ Godot_v4.8-stable_win64.exe --path . -- --join=127.0.0.1 --name=Guest
 
 ## Menu
 
-The game opens on a title screen with nothing but the flickering DARK MATTER title, a heartbeat, the piano score and a **PLAY** button. PLAY cuts through static to the setup screen: callsign, chapter, Go In Alone, Host / Join Co-op, Settings and Controls.
+The game opens on a title screen: the flickering DARK MATTER title split into cyan and magenta ghosts, an orbital targeting reticle turning slowly behind it, a heartbeat, whispers, the piano score and a **PLAY** button. PLAY cuts through static to the **Bloom terminal**:
+
+* a **command rail** on the left: angled, numbered orders (Deploy Solo, Host Co-op, Join, Armory, Gunsmith, Gunship Playtest, Settings, Controls) that slide out on hover and explain themselves underneath;
+* a **mission dossier** on the right for the chosen chapter: a huge chapter number, the opening briefing, the objective, terrain and weather, and the known hostiles and boss;
+* a **transmission ticker** of radio chatter crawling along the bottom, under scanlines and a violet vignette. Your survivor stands between the two.
+
+**Armory** (MMORPG-style character creator): male or female body, six sculpted faces (Blender), skin tone, eye colour (including glowing Cyber Cyan and Infected Red), markings (scar, war paint, cyber lines, freckles), fifteen hairstyles (long, bob, high ponytail, twin tails, pixie, buns, crown braid, crop, undercut, man bun, spiked, slick back, mohawk, long, shaved), hair colour and facial hair. The camera zooms onto the face while you edit it. Then the armour: five sets (Ranger, Vanguard, Wolf, Shade, Synchro) mixed per piece, paint, trim and visor colours. Female armour is moulded Warframe-style (sculpted bust plates, waist taper, faulds, glow lines). Helmets hide all hair.
+
+**Gunsmith:** a camo for every weapon: gold, diamond, damascus, carbon, red, blue and orange tiger, digital, dark matter and more.
 
 ## Controls
 
@@ -93,14 +101,21 @@ Each map is a route of streets joined by intersections where the road turns. The
 
 | # | Chapter | Look | What happens |
 | - | --- | --- | --- |
-| 1 | Lights Out | Rainy suburbs, the crashed Saint Veyra on the skyline | Pick a gun from the shelter rack. **The Shrieker** waits halfway: its screams call the horde. |
-| 2 | The Nest | Downtown, a glowing Bloom spire | A wall of Bloom blocks the road: kill **the Matriarch** to dissolve it. |
-| 3 | Depot 9 | Industrial yards, refinery fires | **Holdout:** survive 4 waves at a steel shutter (the Shrieker joins the last one). Build barricades with **B** between waves. |
-| 4 | The Overpass | A jammed highway in a lightning storm | **The Behemoth** charges in straight lines. Make it hit a wall, then unload. |
-| 5 | The Run | Downtown at night | Ride in the back of Rook's armoured truck and keep it alive. Blow up the wrecks blocking the road. |
-| 6 | Mercy General | Hospital district, storm | Climb the Calder Street Clinic stairwell to Vesper's gunship on the roof. One player **flies** while the others man the doors. Three rooftops of survivors are signalling with flares: strafe each roof clear (chaingun and missiles), land, and wait while the survivors run aboard. Then fly to **Mercy General**, land on the red cross, and work down the stairwell past the loitering infected to the shelter. |
-| 7 | Brightwater | A sunny beach district: boardwalk, ocean, palms, Ferris wheel, glass towers, smoke columns | Daylight. Run the boardwalk with the surf on your left, cut through the glass downtown, and reach the Marigold on the pier. **Swarms**: masses of fast runners pour in and drop off the rooftops. Restart three pumps, hold the pier, and board. |
-| 8 | Glass Flats (finale) | Desert: sandstone mining town, dunes, mesas, the crashed carrier Ardent, heat haze | Cross the town to the survey station past swarms and **the Behemoth**, light the beacon for the last orbital lifter, and hear Dr. Maren's final log. |
+| 1 | Lights Out | Crash site: ash falling under blue moonlight and orange fires | **ODST-style opening:** first person in a dropship bay as the klaxons blare and the pilot calls it in, a sudden hit, the drop, the free-fall in your pod while the ship burns in, the hatch blowing off. Your weapons are racked inside the pod. Field tips teach the keys and slide-cancelling. **The Shrieker** waits halfway. |
+| 2 | The Nest | Neon downtown in violet Bloom spores | Kill **the Matriarch** to dissolve the Bloom wall, then **climb the Halvorsen office tower**, eight floors of stairwell, and light the beacon on the roof. |
+| 3 | Depot 9 | **Flooded** yards in green chemical haze, lightning, rain rings on the water | **Holdout:** wade through knee-deep water and survive 4 waves at the shutter. |
+| 4 | The Overpass | An amber **dust storm** over a jammed highway | **The Behemoth** charges in straight lines. Make it hit a wall, then unload. |
+| 5 | **The Ascent** | A glacier: snowfall, crags, pines, prayer flags, a valley of frozen lakes and ridges below | Climb uphill the whole way past an abandoned expedition camp to the **secret Saint Veyra cache** in a cave at the summit: crystal light, a rack of **prototype weapons** (Lumen Lance, Helion, Breaker, Furnace, Chainsword) and a case of **combat serums**. |
+| 6 | The Run | A blood-red storm downtown | Ride in the back of Rook's armoured carrier and keep it alive. Blow up the wrecks blocking the road. |
+| 7 | Mercy General | Hospital district, storm | Climb to Vesper's gunship. One player **flies** while the others man the doors: clear three rescue roofs, land on Mercy General and work down to the shelter. |
+| 8 | Brightwater | Sunny beach district: boardwalk, ocean, palms, Ferris wheel | **Swarms** of fast runners. Restart three pumps, hold the pier, board the Marigold. |
+| 9 | Glass Flats | Desert mining town, dunes, the crashed carrier Ardent | Cross the town past swarms and **the Behemoth** and light the beacon for the lifter. |
+| 10 | Kestrel Station | Orbit: a ringed gas giant, Earth-like Tethys below | Float through the station. **EVA:** harness up, cycle the airlock, float out on a tether with a welder in hand while infected drift at you through vacuum, weld three breaches, come back in. Ends with a warp jump. |
+| 11 | Red Silence (finale) | Mars | Cross the outpost to the uplink mast and light the beacon. |
+
+**Combat serums** (from the cave cache, Blender injectors): **Adrenal** +35% speed, **Titan** half damage taken, **Fury** +60% damage. Each lasts 60 seconds.
+
+**Voices:** your survivor talks: male and female barks when reloading, getting kills, hurt, going down, when the horde comes and at the start of a mission.
 
 Chapters open with a camera fly-through cutscene (Space skips it in solo). Every line of dialogue is voiced. Bosses get a stark warning title card (CONTACT // BLOOM PATTERN CONFIRMED) and an intro shot. To finish a chapter, get everyone into the shelter and **light the beacon** (hold E). If the whole team goes down, the chapter restarts with the cash and gear you had at its start.
 
@@ -139,7 +154,12 @@ Set `HARROW_EXPORT=0` to build without exporting. `common.py` holds the shared h
 | `props.py` | `palms.glb`, `rocks.glb`, `wrecks.glb`, `bloom.glb`, `lifeguard.glb` | Palm trees, weathered sandstone rocks, three wrecked cars, glowing Bloom growths (metaballs) and a lifeguard tower |
 | `weapons.py` | `weapons.glb` | Every gun (pistol, revolver, PDW, both shotguns, carbine with ACOG, sniper, rocket launcher) with moving parts as separate nodes (`<gun>__mag`, `__slide`, `__bolt`, `__pump`, `__cylinder`...), plus the knife, gloved hands (grip, support and pointing poses), a bracer, a 12-gauge shell and a speedloader |
 | `cars.py` | `cars.glb` | Sedan, hatchback and pickup, each with a separately pivoted hood so it can blow open; paint is recoloured per car and charred when it explodes |
-| `landmarks.py` | `ferris.glb`, `carrier.glb`, `cathedral.glb` | Skyline landmarks: the Brightwater Ferris wheel (the wheel turns), the crashed carrier broken in two, a gothic cathedral |
+| `landmarks.py` | `ferris.glb`, `cathedral.glb` | Skyline landmarks: the Brightwater Ferris wheel (the wheel turns), a gothic cathedral |
+| `heads.py` | `heads.glb` | Six sculpted heads (three male, three female) with eyes, irises, lids, brows, lashes, lips and ears; marking decals; beard, goatee and stubble; fourteen hairstyles built from a scalp shell plus Catmull-Rom strand tubes |
+| `armor_sets.py` | `armor_sets.glb` | The five armour sets, male and female; the female cuirasses are moulded (bust cups, under-bust tuck, waist taper, faulds, glow lines, high collars) |
+| `vehicles.py` | `carrier.glb`, `pod.glb` | Rook's armoured carrier (enclosed troop bay, firing band, turning wheels); the ODST-style drop pod (hull with a boolean-cut door, padded interior, seat and straps, hatch) and the dropship that crashes in the intro |
+| `serum.py` | `serum.glb` | The combat-serum auto-injector (glowing vial recoloured per serum) and its case |
+| `space.py` | `station.glb`, `mars.glb`, `astro_kit.glb` | Kestrel Station interior modules and hatches, Mars rocks and outpost, the astronaut suit kit |
 
 The techniques: lofted superellipse sections for hulls and limbs (`|x/a|^p + |y/b|^p = 1`; p = 2 is an ellipse, larger p is boxier), Exact booleans for cut-outs, a wireframe modifier for window frames, metaballs for organic growths, displacement noise for rocks, and smooth-by-angle shading.
 

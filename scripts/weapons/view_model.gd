@@ -301,6 +301,83 @@ func _apply_gore() -> void:
 		m.roughness = lerpf(0.4, 0.12, _gore) # wet
 
 
+## EVA: the gun goes away and a plasma welding torch comes up in a gloved
+## hand, its tip spitting a blue-white flame while you hold E on a breach.
+var _welder: Node3D
+var _weld_flame: MeshInstance3D
+var _weld_light: OmniLight3D
+func set_welding(on: bool) -> void:
+	if on and _welder == null:
+		_welder = Node3D.new()
+		add_child(_welder)
+		_welder.position = Vector3(0.14, -0.13, -0.26)
+		_welder.rotation = Vector3(0.2, 0.2, 0.0)
+		_welder.scale = Vector3.ONE * 1.7
+		var body := Mat.flat(Color(0.85, 0.5, 0.1), 0.4, 0.3)
+		var metal := Mat.flat(Color(0.4, 0.42, 0.45), 0.25, 0.9)
+		var glove := Mat.flat(Color(0.9, 0.9, 0.88), 0.7, 0.0)
+		_cyl_on(_welder, 0.035, 0.22, Vector3(0, 0, 0.05), body)
+		_cyl_on(_welder, 0.02, 0.12, Vector3(0, 0.02, -0.12), metal)
+		_cyl_on(_welder, 0.01, 0.05, Vector3(0, 0.02, -0.2), metal)
+		var grip := MeshInstance3D.new()
+		var gb := BoxMesh.new()
+		gb.size = Vector3(0.05, 0.11, 0.05)
+		grip.mesh = gb
+		grip.material_override = body
+		grip.position = Vector3(0, -0.07, 0.1)
+		grip.rotation.x = 0.3
+		_welder.add_child(grip)
+		var hand := MeshInstance3D.new()
+		var hb := SphereMesh.new()
+		hb.radius = 0.055
+		hb.height = 0.11
+		hand.mesh = hb
+		hand.material_override = glove
+		hand.position = Vector3(0, -0.06, 0.12)
+		hand.scale = Vector3(1.0, 1.2, 1.4)
+		_welder.add_child(hand)
+		_weld_flame = MeshInstance3D.new()
+		var fm := CylinderMesh.new()
+		fm.top_radius = 0.0
+		fm.bottom_radius = 0.012
+		fm.height = 0.08
+		_weld_flame.mesh = fm
+		_weld_flame.material_override = Mat.emissive(Color(0.6, 0.85, 1.0), 12.0)
+		_weld_flame.rotation.x = -PI / 2.0
+		_weld_flame.position = Vector3(0, 0.02, -0.26)
+		_welder.add_child(_weld_flame)
+		_weld_light = OmniLight3D.new()
+		_weld_light.light_color = Color(0.6, 0.85, 1.0)
+		_weld_light.omni_range = 3.0
+		_weld_light.position = Vector3(0, 0.02, -0.3)
+		_welder.add_child(_weld_light)
+		for c in _welder.get_children():
+			if c is MeshInstance3D:
+				_layer(c)
+	if _welder:
+		_welder.visible = on
+		_weld_flame.visible = on
+		_weld_light.light_energy = randf_range(2.0, 4.0) if on else 0.0
+		_weld_flame.scale = Vector3.ONE * randf_range(0.7, 1.3)
+	if gun:
+		gun.visible = not on
+	if gun2:
+		gun2.visible = not on
+
+
+func _cyl_on(parent: Node3D, r: float, h: float, pos: Vector3, mat: Material) -> void:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r
+	cm.bottom_radius = r
+	cm.height = h
+	mi.mesh = cm
+	mi.material_override = mat
+	mi.rotation.x = PI / 2.0
+	mi.position = pos
+	parent.add_child(mi)
+
+
 func set_flame(on: bool) -> void:
 	if flame_particles:
 		flame_particles.emitting = on
@@ -351,6 +428,8 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 	if _reload_left > 0.0:
 		_reload_left -= delta
 		reload = sin(clampf(1.0 - _reload_left / _reload_total, 0.0, 1.0) * PI)
+		if gun2:
+			reload *= 0.15 # akimbo guns animate their own reload below
 	# A hand-animated reload tilts the gun up and rolls it towards you so you
 	# can watch the magazine well; the old one dips it out of view.
 	var dip_y := 0.12
@@ -436,10 +515,23 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 		_kick2 = move_toward(_kick2, 0.0, delta * 9.0)
 		var ka := sin(_kick1 * PI * 0.5)
 		var kb := sin(_kick2 * PI * 0.5)
-		gun.position = Vector3(0, ka * 0.02, ka * 0.07)
-		gun.rotation = Vector3(ka * 0.22, 0, 0)
-		gun2.position = AKIMBO_LEFT + Vector3(0, kb * 0.02, kb * 0.07)
-		gun2.rotation = Vector3(kb * 0.22, 0, 0)
+		# Akimbo animation: each gun snaps up and rolls outward when it fires,
+		# both breathe out of phase at idle, and on a reload they drop out of
+		# view one after the other (right first), twirl and come back up.
+		var tt := Time.get_ticks_msec() * 0.001
+		var idle_a := Vector3(0, sin(tt * 1.6) * 0.004, 0)
+		var idle_b := Vector3(0, sin(tt * 1.6 + 1.7) * 0.004, 0)
+		var rr := 0.0
+		if _reload_left > 0.0 and _reload_total > 0.0:
+			rr = clampf(1.0 - _reload_left / _reload_total, 0.0, 1.0)
+		var drop_a := sin(clampf(rr * 1.6, 0.0, 1.0) * PI)
+		var drop_b := sin(clampf(rr * 1.6 - 0.6, 0.0, 1.0) * PI)
+		var spin_a := clampf(rr * 1.6, 0.0, 1.0) * TAU
+		var spin_b := clampf(rr * 1.6 - 0.6, 0.0, 1.0) * TAU
+		gun.position = Vector3(ka * 0.012, ka * 0.025 - drop_a * 0.22, ka * 0.08) + idle_a
+		gun.rotation = Vector3(ka * 0.3 - drop_a * 0.6 + (spin_a if rr > 0.0 else 0.0), 0, -ka * 0.18 + drop_a * 0.4)
+		gun2.position = AKIMBO_LEFT + Vector3(-kb * 0.012, kb * 0.025 - drop_b * 0.22, kb * 0.08) + idle_b
+		gun2.rotation = Vector3(kb * 0.3 - drop_b * 0.6 + (spin_b if rr > 0.0 else 0.0), 0, kb * 0.18 - drop_b * 0.4)
 	_animate_specials(delta)
 
 

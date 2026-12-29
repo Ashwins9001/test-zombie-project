@@ -66,12 +66,22 @@ func _ready() -> void:
 			_loadout["helmet"] = "none" if set_id in ["ranger", "shade", "vanguard"] else set_id
 			_loadout["hair"] = {"ranger": 2, "vanguard": 1, "wolf": 0, "shade": 0, "synchro": 2}[set_id]
 			_loadout["hair_color"] = {"ranger": 0, "vanguard": 3, "wolf": 1, "shade": 0, "synchro": 5}[set_id]
+			_loadout["face"] = {"ranger": 1, "vanguard": 0, "wolf": 2, "shade": 1, "synchro": 2}[set_id]
+			_loadout["eyes"] = {"ranger": 2, "vanguard": 3, "wolf": 7, "shade": 6, "synchro": 1}[set_id]
+			_loadout["marking"] = {"ranger": 1, "vanguard": 5, "wolf": 3, "shade": 4, "synchro": 0}[set_id]
+			_loadout["facial"] = {"ranger": 2, "vanguard": 0, "wolf": 3, "shade": 0, "synchro": 0}[set_id]
+			_loadout["hair"] = {"ranger": 1, "vanguard": 0, "wolf": 2, "shade": 3, "synchro": 5}[set_id]
 			_loadout["paint"] = {"ranger": 0, "vanguard": 3, "wolf": 1, "shade": 1, "synchro": 7}[set_id]
 			_loadout["trim"] = {"ranger": 0, "vanguard": 2, "wolf": 1, "shade": 0, "synchro": 4}[set_id]
 			_loadout["visor"] = {"ranger": 1, "vanguard": 0, "wolf": 2, "shade": 4, "synchro": 3}[set_id]
 			_loadout_changed()
 			await get_tree().create_timer(1.2).timeout
 			get_viewport().get_texture().get_image().save_png(dir + "/armory_%s.png" % set_id)
+			_face_zoom_want = 1.0
+			await get_tree().create_timer(1.6).timeout
+			get_viewport().get_texture().get_image().save_png(dir + "/face_%s.png" % set_id)
+			_face_zoom_want = 0.0
+			_face_zoom = 0.0
 		# Click test: real mouse events on the FEMALE button and the HELMET ">".
 		for target in [_body_buttons["female"], _armory_labels["helmet"].get_parent().get_child(3)]:
 			var c: Vector2 = (target as Control).get_global_rect().get_center()
@@ -130,15 +140,35 @@ func _process(delta: float) -> void:
 	if _hero:
 		_hero.animate(delta, 0.0)
 	if armory_screen and armory_screen.visible and _preview_body:
+		_face_zoom = move_toward(_face_zoom, _face_zoom_want, delta * 2.5)
+		var fz := _face_zoom * _face_zoom * (3.0 - 2.0 * _face_zoom)
 		if not _dragging:
-			_preview_yaw += delta * 0.35
+			if _face_zoom_want > 0.5: # turn the face toward the camera, slight three-quarter
+				_preview_yaw = lerp_angle(_preview_yaw, -0.35 + sin(_t * 0.5) * 0.25, minf(delta * 3.0, 1.0))
+			else:
+				_preview_yaw += delta * 0.35
 		_preview_pivot.rotation.y = _preview_yaw
 		_preview_body.animate(delta, 0.0)
+		if _armory_cam and _preview_body.get("head"):
+			var hp: Vector3 = _preview_body.head.global_position + Vector3(0, 0.1, 0)
+			var look := Vector3(0, 0.95, 0).lerp(hp, fz)
+			_armory_cam.position = Vector3(0, 1.05, -5.6).lerp(hp + Vector3(-0.12, 0.02, -1.25), fz)
+			_armory_cam.look_at(look)
 	if gunsmith_screen and gunsmith_screen.visible and _gs_pivot:
 		if not _dragging:
 			_gs_yaw += delta * 0.4
 		_gs_pivot.rotation.y = _gs_yaw
 	_animate_title(delta)
+	if _ticker and setup_screen.visible:
+		_ticker_x -= delta * 60.0
+		if _ticker_x < -_ticker.size.x:
+			_ticker_x = get_viewport().get_visible_rect().size.x
+		_ticker.position.x = _ticker_x
+	if _hero_pivot: # the hero steps to the centre between rail and dossier on the setup screen
+		var want := -0.1 if setup_screen.visible else -1.55
+		_hero_pivot.position.x = lerpf(_hero_pivot.position.x, want, minf(delta * 3.0, 1.0))
+	if _reticle:
+		_reticle.rotation += delta * 0.15
 	var target := int(Game.cmd.get("autostart", 0))
 	if target > 0 and Net.is_host() and Net.is_online and Net.players.size() >= target:
 		Game.cmd.erase("autostart")
@@ -422,6 +452,33 @@ func _build_title() -> void:
 	title_screen = Control.new()
 	title_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	ui.add_child(title_screen)
+	# An orbital targeting reticle turning slowly behind the title: rings,
+	# tick marks and broken arcs in cyan, one magenta arc sweeping round.
+	_reticle = ColorRect.new()
+	_reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_reticle.custom_minimum_size = Vector2(640, 640)
+	_reticle.size = Vector2(640, 640)
+	_reticle.pivot_offset = Vector2(320, 320)
+	title_screen.add_child(_reticle)
+	_reticle.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	_reticle.position = Vector2(get_viewport().get_visible_rect().size.x - 445.0 - 320.0, get_viewport().get_visible_rect().size.y * 0.5 - 330.0)
+	var rm := ShaderMaterial.new()
+	var rs := Shader.new()
+	rs.code = """shader_type canvas_item;
+float ring(float r, float at, float w) { return smoothstep(w, 0.0, abs(r - at)); }
+void fragment() {
+	vec2 p = UV - 0.5;
+	float r = length(p) * 2.0;
+	float a = atan(p.y, p.x) / 6.28318 + 0.5;
+	float c = ring(r, 0.96, 0.004) * 0.6 + ring(r, 0.8, 0.003) * 0.35;
+	c += ring(r, 0.9, 0.012) * step(0.5, fract(a * 72.0)) * 0.5; // ticks
+	c += ring(r, 0.7, 0.006) * step(0.35, fract(a * 6.0)) * 0.55; // broken arcs
+	float mag = ring(r, 0.86, 0.007) * smoothstep(0.0, 0.18, fract(a - TIME * 0.12)) * step(fract(a - TIME * 0.12), 0.18);
+	vec3 col = vec3(0.35, 0.95, 1.0) * c + vec3(1.0, 0.2, 0.6) * mag * 2.0;
+	COLOR = vec4(col, clamp(c * 0.55 + mag, 0.0, 1.0));
+}"""
+	rm.shader = rs
+	_reticle.material = rm
 	var box := VBoxContainer.new()
 	title_screen.add_child(box)
 	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
@@ -497,95 +554,303 @@ func _go_title() -> void:
 	title_screen.visible = true
 
 
+## The setup screen is a derelict-ship "Bloom terminal": a command rail of
+## angled, numbered buttons on the left (they slide out on hover and explain
+## themselves underneath), a mission dossier for the chosen chapter on the
+## right (huge chapter number, briefing, objective, terrain, weather, known
+## hostiles), and a transmission ticker crawling along the bottom.
+var _hint: Label
+var _dossier := {}
+var _ticker: Label
+var _ticker_x := 0.0
+var _reticle: Control
+
+func _rail_style(bg: Color, edge: Color, pad: float) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = edge
+	sb.border_width_left = 4
+	sb.border_width_bottom = 1
+	sb.skew = Vector2(0.28, 0.0) # parallelogram, leaning forward
+	sb.content_margin_left = pad
+	sb.content_margin_right = 12
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	return sb
+
+
+func _rail_button(num: String, text: String, hint: String, callback: Callable, w: float = 400.0) -> Button:
+	var b := UI.button("%s   %s" % [num, text], callback, w)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size = Vector2(w, 44)
+	b.add_theme_font_size_override("font_size", 20)
+	var tf := UI.title_font(4)
+	if tf:
+		b.add_theme_font_override("font", tf)
+	b.add_theme_stylebox_override("normal", _rail_style(Color(0.02, 0.03, 0.06, 0.78), Color(CYAN, 0.45), 22))
+	b.add_theme_stylebox_override("hover", _rail_style(Color(0.08, 0.05, 0.16, 0.92), MAGENTA, 40))
+	b.add_theme_stylebox_override("pressed", _rail_style(Color(0.2, 0.06, 0.2, 0.95), BONE, 44))
+	b.add_theme_stylebox_override("focus", _rail_style(Color(0, 0, 0, 0), Color(CYAN, 0.0), 22))
+	b.add_theme_color_override("font_color", Color(0.78, 0.86, 0.95))
+	b.add_theme_color_override("font_hover_color", BONE)
+	b.mouse_entered.connect(func():
+		Sfx.play_ui("helmet_click", -14.0, 0.15)
+		if _hint:
+			_hint.text = "> " + hint)
+	return b
+
+
 func _build_setup() -> void:
 	setup_screen = Control.new()
 	setup_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	setup_screen.visible = false
 	ui.add_child(setup_screen)
-	var frame := PanelContainer.new()
-	setup_screen.add_child(frame)
-	frame.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
-	frame.offset_left = -520
-	frame.offset_right = -50
-	frame.offset_top = 40
-	frame.offset_bottom = -40
-	var col := VBoxContainer.new()
-	frame.add_child(col)
-	col.add_theme_constant_override("separation", 8)
-	var head := UI.label(Campaign.TITLE, 30, BONE)
-	var tf := UI.title_font(8)
+	# Scanlines, a violet vignette and a slow sweep line over everything.
+	var veil := ColorRect.new()
+	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vm := ShaderMaterial.new()
+	var vs := Shader.new()
+	vs.code = """shader_type canvas_item;
+void fragment() {
+	vec2 uv = UV;
+	float scan = 0.06 * step(0.5, fract(uv.y * 240.0));
+	float vig = smoothstep(0.35, 1.05, length((uv - 0.5) * vec2(1.4, 1.0)));
+	float sweep = smoothstep(0.012, 0.0, abs(fract(TIME * 0.07) - uv.y)) * 0.12;
+	vec3 tint = mix(vec3(0.2, 0.05, 0.35), vec3(0.0, 0.25, 0.3), uv.x);
+	COLOR = vec4(tint * (vig + sweep * 3.0), clamp(scan + vig * 0.75 + sweep, 0.0, 0.9));
+}"""
+	vm.shader = vs
+	veil.material = vm
+	setup_screen.add_child(veil)
+
+	# ---- the command rail (left)
+	var rail := VBoxContainer.new()
+	setup_screen.add_child(rail)
+	rail.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	rail.offset_left = 56
+	rail.offset_right = 520
+	rail.offset_top = 46
+	rail.offset_bottom = -70
+	rail.add_theme_constant_override("separation", 7)
+	var head := UI.label(Campaign.TITLE, 40, BONE)
+	var tf := UI.title_font(12)
 	if tf:
 		head.add_theme_font_override("font", tf)
-	col.add_child(head)
-	col.add_child(UI.label("MISSION TERMINAL  //  AWAITING ORDERS", 14, Color(CYAN, 0.75)))
+	rail.add_child(head)
+	var sub := UI.label("BLOOM TERMINAL  //  HALCYON RELAY  //  NODE 9", 13, Color(CYAN, 0.75))
+	rail.add_child(sub)
+	var rule := ColorRect.new()
+	rule.color = Color(MAGENTA, 0.6)
+	rule.custom_minimum_size = Vector2(420, 2)
+	rail.add_child(rule)
+	rail.add_child(_spacer(6))
 
 	main_panel = VBoxContainer.new()
-	main_panel.add_theme_constant_override("separation", 8)
-	col.add_child(main_panel)
-	main_panel.add_child(UI.label("CALLSIGN", 14, Color(CYAN, 0.8)))
+	main_panel.add_theme_constant_override("separation", 7)
+	rail.add_child(main_panel)
+	var cs_row := HBoxContainer.new()
+	cs_row.add_theme_constant_override("separation", 10)
+	var cs_lab := UI.label("CALLSIGN", 14, Color(CYAN, 0.8))
+	cs_lab.custom_minimum_size = Vector2(90, 0)
+	cs_row.add_child(cs_lab)
 	name_edit = LineEdit.new()
 	name_edit.text = Game.settings["name"]
 	name_edit.max_length = 16
 	name_edit.custom_minimum_size = Vector2(300, 40)
-	main_panel.add_child(name_edit)
-	main_panel.add_child(UI.label("CHAPTER", 14, Color(CYAN, 0.8)))
-	chapter_pick = OptionButton.new()
+	cs_row.add_child(name_edit)
+	main_panel.add_child(cs_row)
+	chapter_pick = OptionButton.new() # lives in the dossier, built below
 	for i in Campaign.CHAPTERS.size():
 		var ch: Dictionary = Campaign.CHAPTERS[i]
 		chapter_pick.add_item("%s: %s" % [ch["subtitle"], ch["title"]], i)
-	main_panel.add_child(chapter_pick)
-	main_panel.add_child(UI.button("01   GO IN ALONE", _on_solo, 400))
-	main_panel.add_child(UI.button("02   HOST CO-OP", _on_host, 400))
+	main_panel.add_child(_rail_button("01", "DEPLOY SOLO", "Drop in alone. Bots don't exist; neither does mercy.", _on_solo))
+	main_panel.add_child(_rail_button("02", "HOST CO-OP", "Open a squad channel for up to three friends on your network or by IP.", _on_host))
 	var join_row := HBoxContainer.new()
+	join_row.add_theme_constant_override("separation", 8)
 	ip_edit = LineEdit.new()
 	ip_edit.text = "127.0.0.1"
 	ip_edit.placeholder_text = "Host IP address"
-	ip_edit.custom_minimum_size = Vector2(170, 46)
+	ip_edit.custom_minimum_size = Vector2(160, 44)
 	join_row.add_child(ip_edit)
-	join_row.add_child(UI.button("03   JOIN", _on_join, 226))
+	join_row.add_child(_rail_button("03", "JOIN", "Patch into a friend's channel: type their IP address first.", _on_join, 232))
 	main_panel.add_child(join_row)
 	var settings_panel := SettingsPanel.new()
 	settings_panel.visible = false
 	ui.add_child.call_deferred(settings_panel)
 	var help := PanelContainer.new()
 	help.visible = false
-	main_panel.add_child(UI.button("04   ARMORY", _open_armory, 400))
-	var row1 := HBoxContainer.new()
-	row1.add_child(UI.button("Settings", func(): settings_panel.visible = true, 198))
-	row1.add_child(UI.button("Controls", func(): help.visible = not help.visible, 198))
-	main_panel.add_child(row1)
-	main_panel.add_child(UI.button("05   GUNSMITH", _open_gunsmith, 400))
-	main_panel.add_child(UI.button("06   GUNSHIP PLAYTEST", _on_heli_playtest, 400))
+	main_panel.add_child(_rail_button("04", "ARMORY", "Body, face, hair, armour sets, paint and visor.", _open_armory))
+	main_panel.add_child(_rail_button("05", "GUNSMITH", "Camos for every weapon: tiger, damascus, diamond, dark matter...", _open_gunsmith))
+	main_panel.add_child(_rail_button("06", "GUNSHIP PLAYTEST", "Take Vesper's gunship Corvid up for a free flight.", _on_heli_playtest))
+	main_panel.add_child(_rail_button("07", "SETTINGS", "Graphics, field of view, audio and quality.", func(): settings_panel.visible = true))
+	main_panel.add_child(_rail_button("08", "CONTROLS", "Every key binding, slides and slide-cancelling.", func(): help.visible = not help.visible))
 	var row2 := HBoxContainer.new()
-	row2.add_child(UI.button("Back", _go_title, 198))
-	row2.add_child(UI.button("Quit", func(): get_tree().quit(), 198))
+	row2.add_theme_constant_override("separation", 8)
+	row2.add_child(_rail_button("<", "BACK", "Back to the signal.", _go_title, 196))
+	row2.add_child(_rail_button("X", "QUIT", "Cut the link.", func(): get_tree().quit(), 196))
 	main_panel.add_child(row2)
+	_hint = UI.label("> select an order", 15, Color(MAGENTA.lerp(BONE, 0.35), 0.9))
+	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hint.custom_minimum_size = Vector2(420, 40)
+	main_panel.add_child(_hint)
 
 	lobby_panel = VBoxContainer.new()
 	lobby_panel.add_theme_constant_override("separation", 10)
-	col.add_child(lobby_panel)
-	lobby_panel.add_child(UI.label("CO-OP LOBBY", 30))
+	rail.add_child(lobby_panel)
+	lobby_panel.add_child(UI.label("SQUAD CHANNEL", 30, BONE))
 	lobby_status = UI.label("", 18, Color(0.75, 0.75, 0.7))
 	lobby_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lobby_panel.add_child(lobby_status)
 	lobby_list = UI.label("", 22)
 	lobby_panel.add_child(lobby_list)
-	start_button = UI.button("Start Campaign", _on_start)
+	start_button = _rail_button(">>", "START CAMPAIGN", "Everyone in? Go.", _on_start)
 	lobby_panel.add_child(start_button)
-	lobby_panel.add_child(UI.button("Leave", func():
+	lobby_panel.add_child(_rail_button("<", "LEAVE", "Close the channel.", func():
 		Net.leave()
 		_show_main("")))
 	lobby_panel.visible = false
-	col.add_child(message)
+	rail.add_child(message)
+
+	# ---- the mission dossier (right)
+	var card := PanelContainer.new()
+	setup_screen.add_child(card)
+	card.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	card.offset_left = -600
+	card.offset_right = -56
+	card.offset_top = -250
+	card.offset_bottom = 250
+	var csb := StyleBoxFlat.new()
+	csb.bg_color = Color(0.015, 0.02, 0.045, 0.82)
+	csb.border_color = Color(CYAN, 0.35)
+	csb.set_border_width_all(1)
+	csb.border_width_top = 3
+	csb.corner_detail = 1
+	csb.set_corner_radius_all(0)
+	csb.content_margin_left = 26
+	csb.content_margin_right = 26
+	csb.content_margin_top = 18
+	csb.content_margin_bottom = 18
+	card.add_theme_stylebox_override("panel", csb)
+	var dc := VBoxContainer.new()
+	dc.add_theme_constant_override("separation", 6)
+	card.add_child(dc)
+	var top := HBoxContainer.new()
+	top.add_child(UI.label("MISSION DOSSIER", 14, Color(CYAN, 0.85)))
+	var grow := Control.new()
+	grow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(grow)
+	top.add_child(UI.label("CLASSIFIED  //  EYES ONLY", 12, Color(MAGENTA, 0.8)))
+	dc.add_child(top)
+	var num_row := HBoxContainer.new()
+	num_row.add_theme_constant_override("separation", 18)
+	var num := UI.label("01", 110, Color(BONE, 0.14))
+	var nf := UI.title_font(2)
+	if nf:
+		num.add_theme_font_override("font", nf)
+	num_row.add_child(num)
+	var tcol := VBoxContainer.new()
+	tcol.alignment = BoxContainer.ALIGNMENT_CENTER
+	var sub_l := UI.label("", 16, Color(CYAN, 0.8))
+	var title_l := UI.label("", 36, BONE)
+	var tf2 := UI.title_font(6)
+	if tf2:
+		title_l.add_theme_font_override("font", tf2)
+	tcol.add_child(sub_l)
+	tcol.add_child(title_l)
+	num_row.add_child(tcol)
+	dc.add_child(num_row)
+	var pick_row := HBoxContainer.new()
+	pick_row.add_theme_constant_override("separation", 6)
+	pick_row.add_child(UI.button("<", func(): _pick_chapter(-1), 46))
+	chapter_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pick_row.add_child(chapter_pick)
+	pick_row.add_child(UI.button(">", func(): _pick_chapter(1), 46))
+	dc.add_child(pick_row)
+	var brief := UI.label("", 17, Color(0.82, 0.84, 0.88))
+	brief.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	brief.custom_minimum_size = Vector2(480, 96)
+	dc.add_child(brief)
+	var line2 := ColorRect.new()
+	line2.color = Color(CYAN, 0.25)
+	line2.custom_minimum_size = Vector2(0, 1)
+	dc.add_child(line2)
+	var obj := UI.label("", 17, Color(1.0, 0.85, 0.45))
+	obj.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	dc.add_child(obj)
+	var tags := UI.label("", 14, Color(CYAN, 0.85))
+	tags.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	dc.add_child(tags)
+	var threat := UI.label("", 14, Color(1.0, 0.4, 0.45))
+	threat.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	dc.add_child(threat)
+	_dossier = {"num": num, "sub": sub_l, "title": title_l, "brief": brief, "obj": obj, "tags": tags, "threat": threat}
+	chapter_pick.item_selected.connect(func(_i: int):
+		Sfx.play_ui("helmet_click", -10.0, 0.1)
+		_update_dossier())
+	_update_dossier()
+
+	# ---- the transmission ticker (bottom)
+	var strip := ColorRect.new()
+	strip.color = Color(0.0, 0.0, 0.0, 0.6)
+	setup_screen.add_child(strip)
+	strip.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	strip.offset_top = -34
+	strip.clip_contents = true
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var lines: Array = []
+	for ch in Campaign.CHAPTERS:
+		for l in ch.get("cutscene", []):
+			lines.append("[%s] %s" % [l[0], l[1]])
+	_ticker = UI.label("   ///   ".join(lines), 14, Color(CYAN, 0.7))
+	_ticker.position = Vector2(0, 7)
+	strip.add_child(_ticker)
 
 	setup_screen.add_child(help)
 	help.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	help.offset_left = -470
-	help.offset_top = -330
-	help.offset_right = -40
-	help.offset_bottom = -40
+	help.offset_left = -600
+	help.offset_top = -380
+	help.offset_right = -56
+	help.offset_bottom = -50
 	var help_text := UI.label("CONTROLS\n\nWASD move   SHIFT sprint (uses stamina)   SPACE jump\nC / CTRL crouch  -  while running: SLIDE\n(jump during a slide to slide-cancel with a speed boost)\nLEFT CLICK shoot   RIGHT CLICK aim down sights\nG melee   R reload   Z / MMB shove   V inspect   E use / revive\nT first / third person   L flashlight   Y infrared sight   B build barricade\nHELICOPTER: mouse steer  W/S A/D  SPACE/C up/down  SHIFT boost  LMB nose gun  RMB missiles\n1 / 2 / 3 / wheel switch weapons (3 = special)\nH trauma kit   Q combat stim   X grenade   F firebomb\nESC menu   F11 fullscreen\n\nStick together. Reach the next shelter.", 17, Color(0.8, 0.78, 0.74))
 	help.add_child(help_text)
+
+
+func _pick_chapter(dir: int) -> void:
+	var n := chapter_pick.item_count
+	chapter_pick.select((chapter_pick.selected + dir + n) % n)
+	_update_dossier()
+
+
+func _update_dossier() -> void:
+	if _dossier.is_empty():
+		return
+	var idx := maxi(chapter_pick.selected, 0)
+	var ch: Dictionary = Campaign.CHAPTERS[idx]
+	_dossier["num"].text = "%02d" % (idx + 1)
+	_dossier["sub"].text = String(ch["subtitle"]).to_upper()
+	_dossier["title"].text = String(ch["title"]).to_upper()
+	var cut: Array = ch.get("cutscene", [])
+	_dossier["brief"].text = ("\"%s\"" % cut[0][1]) if not cut.is_empty() else ""
+	_dossier["obj"].text = "OBJECTIVE  //  " + String(ch.get("objective", "")).to_upper()
+	var terrain := {"residential": "crash site, suburbs", "downtown": "downtown", "industrial": "flooded depot", "highway": "overpass",
+		"mountain": "glacier, alpine summit", "hospital": "hospital district", "beach": "beach district", "desert": "desert",
+		"station": "orbital station", "mars": "martian surface"}
+	var weather := String(ch.get("weather", "rain" if ch.get("rain", false) else "clear"))
+	var t := "TERRAIN  %s     WEATHER  %s" % [String(terrain.get(ch.get("style", ""), ch.get("style", ""))).to_upper(), weather.to_upper()]
+	if ch.has("flood"):
+		t += "  +  FLOODING"
+	if ch.get("office_tower", false):
+		t += "     CLIMB  HALVORSEN TOWER"
+	_dossier["tags"].text = t
+	var names: Array = []
+	for id in ch.get("specials", {}).keys():
+		if Catalog.ENEMIES.has(id):
+			names.append(String(Catalog.ENEMIES[id]["name"]).to_upper())
+	for e in ch.get("events", []):
+		if e.get("type") == "boss" and Catalog.ENEMIES.has(e.get("boss", "")):
+			names.append("BOSS: " + String(Catalog.ENEMIES[e["boss"]]["name"]).to_upper())
+	_dossier["threat"].text = ("KNOWN HOSTILES  //  " + ",  ".join(names)) if not names.is_empty() else ""
 
 
 ## Title screen life: the title flickers like a failing tube (sometimes going
@@ -704,6 +969,10 @@ func _show_main(msg: String) -> void:
 var armory_screen: Control
 var _loadout: Dictionary
 var _preview_pivot: Node3D
+var _armory_cam: Camera3D
+var _face_zoom := 0.0 # 0 = whole body, 1 = close on the face (editing face rows)
+var _face_zoom_want := 0.0
+const FACE_KEYS := ["face", "skin", "eyes", "marking", "hair", "hair_color", "facial"]
 var _preview_body: Node3D
 var _preview_yaw := 0.4
 var _dragging := false
@@ -781,6 +1050,7 @@ func _build_armory() -> void:
 	cam.position = Vector3(0, 1.05, -5.6)
 	vp.add_child(cam)
 	cam.look_at(Vector3(0, 0.95, 0))
+	_armory_cam = cam
 	_preview_pivot = Node3D.new()
 	vp.add_child(_preview_pivot)
 
@@ -814,6 +1084,9 @@ func _build_armory() -> void:
 	bodies.add_theme_constant_override("separation", 6)
 	for b in Armory.BODIES:
 		var bb := UI.button(String(b).to_upper(), func():
+			if _loadout["body"] != b:
+				_loadout["hair"] = 0 # the style lists start with each body's usual cuts
+				_loadout["face"] = 0
 			_loadout["body"] = b
 			_loadout_changed(), 200)
 		bb.toggle_mode = true
@@ -821,7 +1094,7 @@ func _build_armory() -> void:
 		bodies.add_child(bb)
 		_body_buttons[b] = bb
 	col.add_child(bodies)
-	var rows := [["hair", "HAIRSTYLE"], ["hair_color", "HAIR COLOUR"], ["skin", "SKIN TONE"], ["facial", "FACIAL HAIR"], ["#", "ARMOUR PIECES"]]
+	var rows := [["face", "FACE"], ["skin", "SKIN TONE"], ["eyes", "EYES"], ["marking", "MARKINGS"], ["hair", "HAIRSTYLE"], ["hair_color", "HAIR COLOUR"], ["facial", "FACIAL HAIR"], ["#", "ARMOUR PIECES"]]
 	for slot in Armory.SLOTS:
 		rows.append([slot, Armory.SLOT_NAMES[slot]])
 	rows += [["#", "FINISH"], ["paint", "ARMOUR PAINT"], ["camo", "ARMOUR CAMO"], ["trim", "TRIM"], ["visor", "VISOR / GLOW"]]
@@ -852,7 +1125,9 @@ func _build_armory() -> void:
 	var btns := HBoxContainer.new()
 	btns.add_child(UI.button("RANDOMISE", func():
 		var l2 := {"body": _loadout["body"], "paint": randi() % Armory.PAINTS.size(), "camo": randi() % Armory.CAMOS.size(),
-			"trim": randi() % Armory.TRIMS.size(), "visor": randi() % Armory.VISORS.size(), "guns": _loadout["guns"]}
+			"trim": randi() % Armory.TRIMS.size(), "visor": randi() % Armory.VISORS.size(), "guns": _loadout["guns"],
+			"hair": randi() % 7, "hair_color": randi() % Armory.HAIR_COLORS.size(), "skin": randi() % Armory.SKIN_TONES.size(),
+			"face": randi() % 3, "eyes": randi() % Armory.EYE_COLORS.size(), "marking": randi() % Armory.MARKINGS.size(), "facial": randi() % Armory.FACIAL.size()}
 		for slot in Armory.SLOTS:
 			l2[slot] = Armory.SET_ORDER[randi() % Armory.SET_ORDER.size()]
 		_loadout = l2
@@ -872,6 +1147,7 @@ func _open_armory() -> void:
 
 
 func _cycle_loadout(key: String, dir: int) -> void:
+	_face_zoom_want = 1.0 if key in FACE_KEYS else 0.0
 	var piece_order: Array = Armory.SET_ORDER + ["none"]
 	match key:
 		"paint":
@@ -881,7 +1157,13 @@ func _cycle_loadout(key: String, dir: int) -> void:
 		"trim":
 			_loadout["trim"] = posmod(int(_loadout["trim"]) + dir, Armory.TRIMS.size())
 		"hair":
-			_loadout["hair"] = posmod(int(_loadout["hair"]) + dir, 4)
+			_loadout["hair"] = posmod(int(_loadout["hair"]) + dir, Armory.HAIR_STYLES[_loadout["body"]].size())
+		"face":
+			_loadout["face"] = posmod(int(_loadout["face"]) + dir, 3)
+		"eyes":
+			_loadout["eyes"] = posmod(int(_loadout["eyes"]) + dir, Armory.EYE_COLORS.size())
+		"marking":
+			_loadout["marking"] = posmod(int(_loadout["marking"]) + dir, Armory.MARKINGS.size())
 		"hair_color":
 			_loadout["hair_color"] = posmod(int(_loadout["hair_color"]) + dir, Armory.HAIR_COLORS.size())
 		"skin":
@@ -909,6 +1191,9 @@ func _loadout_changed() -> void:
 	_armory_labels["hair"].text = Armory.HAIR_STYLES[_loadout["body"]][_loadout["hair"]][0]
 	_armory_labels["hair_color"].text = Armory.HAIR_COLORS[_loadout["hair_color"]][0]
 	_armory_labels["skin"].text = Armory.SKIN_TONES[_loadout["skin"]][0]
+	_armory_labels["face"].text = Armory.FACES[_loadout["body"]][_loadout["face"]][0]
+	_armory_labels["eyes"].text = Armory.EYE_COLORS[_loadout["eyes"]][0]
+	_armory_labels["marking"].text = Armory.MARKINGS[_loadout["marking"]][0]
 	_armory_labels["facial"].text = "-" if _loadout["body"] == "female" else Armory.FACIAL[_loadout["facial"]]
 	for slot in Armory.SLOTS:
 		var v := String(_loadout[slot])

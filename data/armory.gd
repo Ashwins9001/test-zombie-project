@@ -85,17 +85,29 @@ const GUN_CAMOS := [
 	["Dark Matter", "void", Color(0.5, 0.3, 1.0)],
 ]
 
-## Face and hair. Hairstyles are Blender meshes (armor_sets.py), hidden
-## under helmets.
-const HAIR_STYLES := {"female": [["Long", "F_Hair"], ["Bob", "F_Bob"], ["High Ponytail", "F_Ponytail"], ["Shaved", ""]],
-	"male": [["Crop", "M_Crop"], ["Slick Back", "M_Slick"], ["Mohawk", "M_Mohawk"], ["Shaved", ""]]}
+## Face and hair: sculpted Blender heads, hairstyles, facial hair and
+## markings (tools/blender/heads.py -> heads.glb). Hair hides under helmets.
+## Every style is open to both bodies; the lists just start with the usual ones.
+const _F_HAIR := [["Long Layers", "H_Long"], ["Sleek Bob", "H_Bob"], ["High Ponytail", "H_Ponytail"], ["Twin Tails", "H_TwinTails"],
+	["Pixie", "H_Pixie"], ["Space Buns", "H_Buns"], ["Braided Crown", "H_Crown"]]
+const _M_HAIR := [["Textured Crop", "H_Crop"], ["Undercut", "H_Undercut"], ["Man Bun", "H_ManBun"], ["Spiked", "H_Spiked"],
+	["Slick Back", "H_Slick"], ["Mohawk", "H_Mohawk"], ["Shoulder Length", "H_LongM"]]
+const HAIR_STYLES := {"female": _F_HAIR + _M_HAIR + [["Shaved", ""]], "male": _M_HAIR + _F_HAIR + [["Shaved", ""]]}
+const FACES := {"female": [["Classic", "F_Head_0"], ["Sharp", "F_Head_1"], ["Round", "F_Head_2"]],
+	"male": [["Rugged", "M_Head_0"], ["Lean", "M_Head_1"], ["Broad", "M_Head_2"]]}
+const EYE_COLORS := [["Brown", Color(0.25, 0.14, 0.07), 0.0], ["Hazel", Color(0.4, 0.3, 0.12), 0.0], ["Blue", Color(0.2, 0.45, 0.75), 0.0],
+	["Green", Color(0.2, 0.5, 0.25), 0.0], ["Grey", Color(0.5, 0.55, 0.58), 0.0], ["Amber", Color(0.8, 0.5, 0.1), 0.0],
+	["Cyber Cyan", Color(0.2, 0.95, 1.0), 3.0], ["Infected Red", Color(1.0, 0.1, 0.05), 3.0]]
+## name, mesh suffix, colour, glow
+const MARKINGS := [["None", "", Color.BLACK, 0.0], ["Scar", "Scar", Color(0.75, 0.45, 0.42), 0.0], ["War Paint", "Paint", Color(0.04, 0.04, 0.05), 0.0],
+	["Red Paint", "Paint", Color(0.5, 0.03, 0.03), 0.0], ["Cyber Lines", "Cyber", Color(0.2, 0.95, 1.0), 2.5], ["Freckles", "Freckles", Color(0.4, 0.22, 0.12), 0.0]]
 const HAIR_COLORS := [["Black", Color(0.03, 0.025, 0.02)], ["Dark Brown", Color(0.12, 0.07, 0.04)], ["Auburn", Color(0.35, 0.12, 0.05)],
 	["Blonde", Color(0.75, 0.6, 0.35)], ["Platinum", Color(0.88, 0.86, 0.82)], ["Crimson", Color(0.6, 0.04, 0.06)], ["Teal", Color(0.05, 0.5, 0.5)], ["Violet", Color(0.35, 0.15, 0.6)]]
 const SKIN_TONES := [["Fair", Color(0.86, 0.7, 0.6)], ["Light", Color(0.78, 0.6, 0.48)], ["Olive", Color(0.66, 0.5, 0.36)],
 	["Tan", Color(0.58, 0.4, 0.28)], ["Brown", Color(0.42, 0.28, 0.18)], ["Deep", Color(0.25, 0.16, 0.1)]]
-const FACIAL := ["Clean", "Stubble", "Beard"]
+const FACIAL := ["Clean", "Stubble", "Goatee", "Full Beard"]
 
-const DEFAULT := {"hair": 0, "hair_color": 1, "skin": 1, "facial": 1, "set": "ranger", "body": "male", "paint": 0, "camo": 0, "trim": 0, "visor": 1, "guns": {},
+const DEFAULT := {"hair": 0, "hair_color": 1, "skin": 1, "facial": 1, "face": 0, "eyes": 0, "marking": 0, "set": "ranger", "body": "male", "paint": 0, "camo": 0, "trim": 0, "visor": 1, "guns": {},
 	"helmet": "ranger", "chest": "ranger", "back": "ranger", "shoulders": "ranger", "arms": "ranger", "legs": "ranger"}
 
 
@@ -108,7 +120,10 @@ static func sanitize(l) -> Dictionary:
 			var v := String(l.get(slot, d["set"]))
 			d[slot] = v if (SETS.has(v) or v == "none") else d["set"]
 		d["body"] = "female" if String(l.get("body", "male")) == "female" else "male"
-		d["hair"] = clampi(int(l.get("hair", 0)), 0, 3)
+		d["hair"] = clampi(int(l.get("hair", 0)), 0, HAIR_STYLES["male"].size() - 1)
+		d["face"] = clampi(int(l.get("face", 0)), 0, 2)
+		d["eyes"] = clampi(int(l.get("eyes", 0)), 0, EYE_COLORS.size() - 1)
+		d["marking"] = clampi(int(l.get("marking", 0)), 0, MARKINGS.size() - 1)
 		d["hair_color"] = clampi(int(l.get("hair_color", 1)), 0, HAIR_COLORS.size() - 1)
 		d["skin"] = clampi(int(l.get("skin", 1)), 0, SKIN_TONES.size() - 1)
 		d["facial"] = clampi(int(l.get("facial", 1)), 0, FACIAL.size() - 1)
@@ -327,6 +342,44 @@ static func suit_material(index: int) -> Material:
 
 
 ## Humanoid.build() keys for a loadout, merged into the survivor's config.
+## Smooth skin: soft subsurface scattering and a faint rim, no texture (the
+## sculpted heads carry their own shape).
+static func skin_tone_material(c: Color) -> Material:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = 0.62
+	m.metallic_specular = 0.35
+	m.subsurf_scatter_enabled = true
+	m.subsurf_scatter_strength = 0.15
+	m.rim_enabled = true
+	m.rim = 0.06
+	m.rim_tint = 0.7
+	return m
+
+
+## Hair: a soft sheen with a rim light so the strands read in the dark.
+static func hair_material(c: Color) -> Material:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = 0.42
+	m.metallic_specular = 0.7
+	m.rim_enabled = true
+	m.rim = 0.35
+	m.rim_tint = 0.8
+	return m
+
+
+static func _glow_mat(c: Color, glow: float) -> Material:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = 0.4
+	if glow > 0.0:
+		m.emission_enabled = true
+		m.emission = c
+		m.emission_energy_multiplier = glow
+	return m
+
+
 static func body_config(l: Dictionary) -> Dictionary:
 	l = sanitize(l)
 	var slots := {}
@@ -338,9 +391,13 @@ static func body_config(l: Dictionary) -> Dictionary:
 		"hide_hair": SETS.has(helm) and bool(SETS[helm]["helmet"]),
 		"female": l["body"] == "female", "bulk": 0.86 if l["body"] == "female" else 1.14,
 		"hair_style": HAIR_STYLES[l["body"]][l["hair"]][1],
-		"hair": Mat.organic(HAIR_COLORS[l["hair_color"]][1], 0.3, 0.0, 0.8, 0.0, 40),
-		"skin": Mat.organic(SKIN_TONES[l["skin"]][1], 0.15, 0.0, 0.6, 0.0, 10),
-		"facial": 0 if l["body"] == "female" else int(l["facial"])}
+		"hair": hair_material(HAIR_COLORS[l["hair_color"]][1]),
+		"skin": skin_tone_material(SKIN_TONES[l["skin"]][1]),
+		"facial": 0 if l["body"] == "female" else int(l["facial"]),
+		"head": FACES[l["body"]][l["face"]][1],
+		"iris": _glow_mat(EYE_COLORS[l["eyes"]][1], EYE_COLORS[l["eyes"]][2]),
+		"marking": MARKINGS[l["marking"]][1],
+		"mark_mat": _glow_mat(MARKINGS[l["marking"]][2], MARKINGS[l["marking"]][3])}
 	var chest := String(l["chest"])
 	if SETS.has(chest) and SETS[chest]["suit"]:
 		var suit := suit_material(l["paint"]) if int(l["camo"]) == 0 else skin_material(l["paint"], l["camo"])

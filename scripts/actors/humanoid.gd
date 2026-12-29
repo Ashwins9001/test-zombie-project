@@ -35,6 +35,7 @@ static var _mesh_cache := {}
 static var _kits := {} # kit path -> {part name: Mesh}
 const ZOMBIE_KIT := "res://assets/models/zombie_kit.glb"
 const ARMOR_KIT := "res://assets/models/armor_kit.glb"
+const HEADS := "res://assets/models/heads.glb"
 const ARMOR_SETS := "res://assets/models/armor_sets.glb"
 var _hair_mi: MeshInstance3D
 
@@ -103,7 +104,9 @@ func build(cfg: Dictionary) -> void:
 	# hips, a bust. Male: broad chest and shoulders over narrow hips.
 	var bx := 1.0 if female else bulk
 	if female:
-		_mesh(hips, _lathe([[-0.16, 0.12, 0.1], [-0.08, 0.19, 0.13], [0.0, 0.185, 0.125], [0.06, 0.15, 0.105], [0.1, 0.13, 0.095]]), Vector3.ZERO, Vector3.ONE, pants)
+		# One smooth pelvis (no separate glute or hip balls): the fuller depth
+		# low down gives the curve of the hips and seat.
+		_mesh(hips, _lathe([[-0.17, 0.13, 0.11], [-0.12, 0.172, 0.13], [-0.06, 0.185, 0.135], [0.0, 0.175, 0.125], [0.06, 0.148, 0.106], [0.1, 0.13, 0.095]]), Vector3.ZERO, Vector3.ONE, pants)
 	else:
 		_mesh(hips, _lathe([[-0.16, 0.12, 0.1], [-0.08, 0.165 * bx, 0.12], [0.0, 0.17 * bx, 0.12], [0.06, 0.165 * bx, 0.115], [0.1, 0.165 * bx, 0.115]]), Vector3.ZERO, Vector3.ONE, pants)
 	spine = _pivot(hips, Vector3(0, 0.08, 0))
@@ -111,7 +114,6 @@ func build(cfg: Dictionary) -> void:
 		_mesh(spine, _lathe([[0.0, 0.14, 0.1], [0.02, 0.13, 0.095], [0.12, 0.122, 0.09], [0.26, 0.15, 0.105], [0.4, 0.17, 0.115], [0.5, 0.175, 0.105], [0.57, 0.14, 0.085], [0.62, 0.07, 0.055], [0.66, 0.05, 0.048]]), Vector3.ZERO, Vector3.ONE, shirt)
 		for sx in [-1.0, 1.0]:
 			_mesh(spine, _sphere(0.068), Vector3(sx * 0.066, 0.39, -0.072), Vector3(1.0, 0.9, 0.85), shirt)
-			_mesh(hips, _sphere(0.085), Vector3(sx * 0.065, -0.07, 0.065), Vector3(1.0, 1.0, 0.85), pants) # glutes
 	else:
 		# Male: square pecs, a heavy trapezius sloping into the neck, lats.
 		for sx in [-1.0, 1.0]:
@@ -124,49 +126,56 @@ func build(cfg: Dictionary) -> void:
 	neck = _pivot(spine, Vector3(0, 0.6, 0))
 	_mesh(neck, _lathe([[-0.04, 0.062, 0.058], [0.04, 0.05, 0.05], [0.12, 0.048, 0.05]]), Vector3.ZERO, Vector3.ONE * (0.88 if female else 1.0), skin)
 	head = _pivot(neck, Vector3(0, 0.1, 0))
-	_mesh(head, _sphere(0.115), Vector3(0, 0.1, 0.005), Vector3(0.9, 1.12, 1.0), skin)
-	if not is_zombie: # zombies get a hinged jaw and no nose (see _build_scary_face)
-		if female:
-			_mesh(head, _sphere(0.062), Vector3(0, 0.035, -0.045), Vector3(0.9, 0.72, 1.0), skin) # finer jaw
-		else:
-			_mesh(head, _sphere(0.075), Vector3(0, 0.03, -0.045), Vector3(1.2, 0.78, 1.0), skin) # square jaw
-			if int(cfg.get("facial", 1)) == 1:
-				_beard_mi = _mesh(head, _sphere(0.076), Vector3(0, 0.025, -0.05), Vector3(1.22, 0.72, 1.0), Mat_flat(Color(0.09, 0.07, 0.06), 0.9, 0.0)) # stubble
-			_mesh(head, _sphere(0.03), Vector3(0, 0.155, -0.085), Vector3(2.8, 0.55, 1.0), skin) # heavy brow ridge
-		_build_face(skin, cfg.get("hair", null))
-		_mesh(head, _sphere(0.022), Vector3(0, 0.09, -0.112), Vector3(0.8, 1.3, 1.0), skin) # nose
+	var hk := kit(HEADS) if not is_zombie else {}
+	var head_id: String = cfg.get("head", "F_Head_0" if female else "M_Head_0")
+	if hk.has(head_id) and cfg.get("eyes", null) != null:
+		_build_sculpted_head(hk, head_id, skin, hair, cfg)
 	else:
-		_mesh(head, _sphere(0.02), Vector3(0, 0.085, -0.108), Vector3(1.2, 0.8, 0.5), Mat_flat(Color(0.03, 0.01, 0.01), 0.9, 0.0)) # rotted-away nose
-	_mesh(head, _sphere(0.03), Vector3(-0.105, 0.09, 0.0), Vector3(0.4, 1.0, 0.8), skin) # ears
-	_mesh(head, _sphere(0.03), Vector3(0.105, 0.09, 0.0), Vector3(0.4, 1.0, 0.8), skin)
-	var style: String = cfg.get("hair_style", "F_Hair" if female else "M_Crop")
-	if hair and not is_zombie and not kit(ARMOR_SETS).is_empty():
-		if style != "":
-			_hair_mi = _kit_part(head, kit(ARMOR_SETS), style, {"Hair": hair, "Dark": hair})
-		if int(cfg.get("facial", 0)) == 2:
-			_beard_full = _kit_part(head, kit(ARMOR_SETS), "M_Beard", {"Hair": hair})
-	elif hair:
-		_hair_mi = _mesh(head, _sphere(0.122), Vector3(0, 0.145, 0.02), Vector3(0.95, 0.72, 1.04), hair)
-	var eye_mat: Material = cfg.get("eyes", null)
-	if eye_mat and is_zombie:
-		_build_scary_face(eye_mat)
-	elif eye_mat:
-		var white := Mat_flat(Color(0.9, 0.88, 0.85), 0.3, 0.0)
-		for sx in [-1.0, 1.0]:
-			_mesh(head, _sphere(0.017), Vector3(sx * 0.038, 0.115, -0.096), Vector3(1.2, 0.8, 0.8), white)
-			_mesh(head, _sphere(0.009), Vector3(sx * 0.038, 0.115, -0.108), Vector3.ONE, eye_mat)
+		_mesh(head, _sphere(0.115), Vector3(0, 0.1, 0.005), Vector3(0.9, 1.12, 1.0), skin)
+		if not is_zombie: # zombies get a hinged jaw and no nose (see _build_scary_face)
+			if female:
+				_mesh(head, _sphere(0.062), Vector3(0, 0.035, -0.045), Vector3(0.9, 0.72, 1.0), skin) # finer jaw
+			else:
+				_mesh(head, _sphere(0.075), Vector3(0, 0.03, -0.045), Vector3(1.2, 0.78, 1.0), skin) # square jaw
+				if int(cfg.get("facial", 1)) == 1:
+					_beard_mi = _mesh(head, _sphere(0.076), Vector3(0, 0.025, -0.05), Vector3(1.22, 0.72, 1.0), Mat_flat(Color(0.09, 0.07, 0.06), 0.9, 0.0)) # stubble
+				_mesh(head, _sphere(0.03), Vector3(0, 0.155, -0.085), Vector3(2.8, 0.55, 1.0), skin) # heavy brow ridge
+			_build_face(skin, cfg.get("hair", null))
+			_mesh(head, _sphere(0.022), Vector3(0, 0.09, -0.112), Vector3(0.8, 1.3, 1.0), skin) # nose
+		else:
+			_mesh(head, _sphere(0.02), Vector3(0, 0.085, -0.108), Vector3(1.2, 0.8, 0.5), Mat_flat(Color(0.03, 0.01, 0.01), 0.9, 0.0)) # rotted-away nose
+		_mesh(head, _sphere(0.03), Vector3(-0.105, 0.09, 0.0), Vector3(0.4, 1.0, 0.8), skin) # ears
+		_mesh(head, _sphere(0.03), Vector3(0.105, 0.09, 0.0), Vector3(0.4, 1.0, 0.8), skin)
+		var style: String = cfg.get("hair_style", "F_Hair" if female else "M_Crop")
+		if hair and not is_zombie and not kit(ARMOR_SETS).is_empty():
+			if style != "":
+				_hair_mi = _kit_part(head, kit(ARMOR_SETS), style, {"Hair": hair, "Dark": hair})
+			if int(cfg.get("facial", 0)) == 2:
+				_beard_full = _kit_part(head, kit(ARMOR_SETS), "M_Beard", {"Hair": hair})
+		elif hair:
+			_hair_mi = _mesh(head, _sphere(0.122), Vector3(0, 0.145, 0.02), Vector3(0.95, 0.72, 1.04), hair)
+		var eye_mat: Material = cfg.get("eyes", null)
+		if eye_mat and is_zombie:
+			_build_scary_face(eye_mat)
+		elif eye_mat:
+			var white := Mat_flat(Color(0.9, 0.88, 0.85), 0.3, 0.0)
+			for sx in [-1.0, 1.0]:
+				_mesh(head, _sphere(0.017), Vector3(sx * 0.038, 0.115, -0.096), Vector3(1.2, 0.8, 0.8), white)
+				_mesh(head, _sphere(0.009), Vector3(sx * 0.038, 0.115, -0.108), Vector3.ONE, eye_mat)
+
 
 	for side in [-1.0, 1.0]:
 		var sh := _pivot(spine, Vector3((0.19 if female else 0.235 * bulk) * side, 0.49, 0))
 		var ls := (0.86 if female else lerpf(1.0, bulk, 0.6))
-		# Tapered limbs with round joint caps, so they read as one arm.
-		_mesh(sh, _sphere(0.064), Vector3(0, -0.01, 0), Vector3.ONE * ls, shirt)
+		# Tapered limbs; the joint fillers sit just inside the segments' round
+		# ends so they only show in the crook of a bent joint, never as balls.
+		_mesh(sh, _sphere(0.054 if female else 0.059), Vector3(0, -0.012, 0), Vector3.ONE * ls, shirt)
 		if female:
 			_mesh(sh, _lathe([[0.0, 0.058, 0.056], [-0.12, 0.052, 0.05], [-0.3, 0.042, 0.042]], true), Vector3.ZERO, Vector3.ONE * ls, shirt)
 		else: # biceps and triceps bulge
 			_mesh(sh, _lathe([[0.0, 0.064, 0.062], [-0.13, 0.068, 0.07], [-0.3, 0.047, 0.047]], true), Vector3.ZERO, Vector3.ONE * ls, shirt)
 		var el := _pivot(sh, Vector3(0, -0.3, 0))
-		_mesh(el, _sphere(0.047), Vector3.ZERO, Vector3.ONE * ls, sleeves)
+		_mesh(el, _sphere(0.039 if female else 0.043), Vector3.ZERO, Vector3.ONE * ls, sleeves)
 		_mesh(el, _lathe([[0.0, 0.047, 0.047], [-0.1, 0.05, 0.046], [-0.29, 0.034, 0.03]], true), Vector3.ZERO, Vector3.ONE * ls, sleeves)
 		var hand := _pivot(el, Vector3(0, -0.29, 0))
 		_mesh(hand, _sphere(0.05), Vector3(0, -0.03, 0), Vector3(0.75, 1.25, 0.55), skin)
@@ -182,11 +191,14 @@ func build(cfg: Dictionary) -> void:
 			r_hand = hand
 
 	for side in [-1.0, 1.0]:
-		var hp := _pivot(hips, Vector3((0.115 if female else 0.1 * bulk) * side, -0.03, 0))
+		var hp := _pivot(hips, Vector3((0.098 if female else 0.1 * bulk) * side, -0.03, 0))
 		var lw := (0.95 if female else bulk)
-		_mesh(hp, _lathe([[0.04, 0.085, 0.085], [-0.06, 0.098 if female else 0.092, 0.095], [-0.25, 0.078, 0.08], [-0.45, 0.06, 0.062]], true), Vector3.ZERO, Vector3(lw, 1.0, lw), pants)
+		if female: # full thigh tapering to a slim knee; the top sits inside the pelvis so the hip line is one smooth curve
+			_mesh(hp, _lathe([[0.03, 0.072, 0.078], [-0.07, 0.088, 0.092], [-0.25, 0.074, 0.078], [-0.45, 0.056, 0.058]], true), Vector3.ZERO, Vector3(lw, 1.0, lw), pants)
+		else:
+			_mesh(hp, _lathe([[0.04, 0.085, 0.085], [-0.06, 0.092, 0.095], [-0.25, 0.078, 0.08], [-0.45, 0.06, 0.062]], true), Vector3.ZERO, Vector3(lw, 1.0, lw), pants)
 		var kn := _pivot(hp, Vector3(0, -0.45, 0))
-		_mesh(kn, _sphere(0.062), Vector3.ZERO, Vector3.ONE * lw, pants)
+		_mesh(kn, _sphere(0.052), Vector3.ZERO, Vector3.ONE * lw, pants)
 		_mesh(kn, _lathe([[0.0, 0.06, 0.062], [-0.1, 0.062, 0.07], [-0.3, 0.048, 0.05], [-0.44, 0.038, 0.04]], true), Vector3.ZERO, Vector3.ONE * (0.92 if female else 1.0), pants)
 		_mesh(kn, _box(Vector3(0.11, 0.08, 0.27)), Vector3(0, -0.45, -0.05), Vector3.ONE, shoes)
 		if side < 0.0:
@@ -240,6 +252,55 @@ func _build_armor_set(id: String, armor: Material, trim: Material, visor: Materi
 	_kit_part(l_hip, k, id + "_Thigh", map, Vector3(-1, 1, 1))
 
 
+## Survivors: the sculpted Blender head (heads.py) with its own eyes, brows
+## and lashes, a hairstyle, facial hair and a face marking from the Armory.
+func _build_sculpted_head(hk: Dictionary, head_id: String, skin: Material, hair: Material, cfg: Dictionary) -> void:
+	var sc := (skin as BaseMaterial3D).albedo_color if skin is BaseMaterial3D else Color(0.75, 0.55, 0.45)
+	# Textured (noise) materials need UVs the sculpted meshes don't have:
+	# give them smooth copies of the same colour.
+	if skin is BaseMaterial3D and (skin as BaseMaterial3D).albedo_texture != null:
+		sc = _ramp_colour(skin, sc)
+		skin = Armory_skin(sc)
+	if hair is BaseMaterial3D and (hair as BaseMaterial3D).albedo_texture != null:
+		hair = Armory_hair(_ramp_colour(hair, Color(0.1, 0.07, 0.05)))
+	var lip := Mat_flat(sc.lerp(Color(0.62, 0.28, 0.3), 0.4 if female else 0.15), 0.45, 0.0)
+	var brow: Material = hair if hair else Mat_flat(Color(0.08, 0.06, 0.05), 0.8, 0.0)
+	var iris: Material = cfg.get("iris", Mat_flat(Color(0.25, 0.15, 0.08), 0.3, 0.0))
+	_kit_part(head, hk, head_id, {"Skin": skin, "Lip": lip, "Iris": iris, "Brow": brow})
+	var mark := String(cfg.get("marking", ""))
+	if mark != "":
+		_kit_part(head, hk, head_id + "_Mark_" + mark, {"Mark": cfg.get("mark_mat", null)})
+	var hc := (hair as BaseMaterial3D).albedo_color if hair is BaseMaterial3D else Color(0.1, 0.07, 0.05)
+	var fade := Mat_flat(sc.lerp(hc, 0.55), 0.9, 0.0)
+	var style := String(cfg.get("hair_style", "H_Long" if female else "H_Crop"))
+	if hair and style != "":
+		_hair_mi = _kit_part(head, hk, style, {"Hair": hair, "Dark": fade})
+	if not female:
+		match int(cfg.get("facial", 1)):
+			1:
+				_beard_mi = _kit_part(head, hk, head_id + "_Stubble", {"Dark": fade})
+			2:
+				_beard_full = _kit_part(head, hk, head_id + "_Goatee", {"Hair": hair})
+			3:
+				_beard_full = _kit_part(head, hk, head_id + "_Beard", {"Hair": hair})
+
+
+## The base colour of a noise-textured material (Mat.organic): the middle of its ramp.
+static func _ramp_colour(m: BaseMaterial3D, fallback: Color) -> Color:
+	var t = m.albedo_texture
+	if t is NoiseTexture2D and t.color_ramp:
+		return t.color_ramp.get_color(0).lerp(t.color_ramp.get_color(t.color_ramp.get_point_count() - 1), 0.6)
+	return fallback
+
+
+static func Armory_skin(c: Color) -> Material:
+	return preload("res://data/armory.gd").skin_tone_material(c)
+
+
+static func Armory_hair(c: Color) -> Material:
+	return preload("res://data/armory.gd").hair_material(c)
+
+
 ## Face detail for survivors: eyebrows, lips, cheekbones; softer and
 ## fuller-lipped on the female face, with lashes.
 func _build_face(skin: Material, hair) -> void:
@@ -264,7 +325,7 @@ func _build_armor_slots(slots: Dictionary, armor: Material, trim: Material, viso
 	var dark := Mat_flat(Color(0.08, 0.085, 0.09), 0.5, 0.4)
 	var vis: Material = visor if visor else Mat_emissive(Color(0.35, 0.9, 1.0), 3.0)
 	var map := {"Armor": armor, "Trim": trim if trim else armor, "Visor": vis, "Dark": dark}
-	var sh_scale := 0.82 if female else 1.08
+	var sh_scale := 0.74 if female else 1.08
 	var helm := String(slots.get("helmet", "none"))
 	if helm == "ranger":
 		_kit_part(head, kr, "Helmet_0", map)
@@ -302,16 +363,19 @@ func _build_armor_slots(slots: Dictionary, armor: Material, trim: Material, viso
 	if arms != "none":
 		var part := "Gauntlet_0" if arms == "ranger" else arms + "_Gauntlet"
 		var k2 := kr if arms == "ranger" else ks
-		_kit_part(r_elbow, k2, part, map)
-		_kit_part(l_elbow, k2, part, map, Vector3(-1, 1, 1))
+		# Female limb armour is sleeker: narrower, close to the limb.
+		var ga := Vector3(0.84, 1.0, 0.84) if female else Vector3.ONE
+		_kit_part(r_elbow, k2, part, map, ga)
+		_kit_part(l_elbow, k2, part, map, ga * Vector3(-1, 1, 1))
+	var lg := Vector3(0.8, 1.0, 0.85) if female else Vector3.ONE
 	var legs := String(slots.get("legs", "none"))
 	if legs == "ranger":
-		_kit_part(r_knee, kr, "KneePad_0", map)
-		_kit_part(l_knee, kr, "KneePad_0", map, Vector3(-1, 1, 1))
+		_kit_part(r_knee, kr, "KneePad_0", map, lg)
+		_kit_part(l_knee, kr, "KneePad_0", map, lg * Vector3(-1, 1, 1))
 		for hp in [l_hip, r_hip]:
-			_mesh(hp, _box(Vector3(0.11, 0.2, 0.06)), Vector3(0, -0.2, -0.08), Vector3.ONE, armor)
+			_mesh(hp, _box(Vector3(0.11, 0.2, 0.06)), Vector3(0, -0.2, -0.08), lg, armor)
 	elif legs != "none":
-		for pair in [[r_knee, r_hip, Vector3.ONE], [l_knee, l_hip, Vector3(-1, 1, 1)]]:
+		for pair in [[r_knee, r_hip, lg], [l_knee, l_hip, lg * Vector3(-1, 1, 1)]]:
 			_kit_part(pair[0], ks, legs + "_KneePad", map, pair[2])
 			_kit_part(pair[1], ks, legs + "_Thigh", map, pair[2])
 

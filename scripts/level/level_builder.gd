@@ -91,6 +91,10 @@ func build(parent: Node3D, ch: Dictionary) -> Dictionary:
 		_hospital_tower()
 		_rooftops()
 		_landing_district()
+	elif chapter.get("office_tower", false):
+		_office_tower()
+	elif style == "mountain":
+		_cave()
 	else:
 		_end_room()
 	if info.has("coast_x"):
@@ -112,7 +116,7 @@ func _layout() -> void:
 		var length: float = r["len"]
 		var node := Node3D.new()
 		node.name = "Seg%d" % i
-		node.transform = Transform3D(Basis(Vector3.UP, yaw), pos)
+		node.transform = Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, float(chapter.get("slope", 0.0))), pos)
 		base.add_child(node)
 		segs.append({"node": node, "len": length, "start": dist, "blocked": [], "occupied": [],
 			"first": i == 0, "last": i == route.size() - 1,
@@ -129,7 +133,7 @@ func _layout() -> void:
 			pos = center + Vector3(-sin(yaw), 0, -cos(yaw)) * (width * 0.5)
 			dist += length + width
 		else:
-			path.append(pos + fwd * length)
+			path.append(node.transform * Vector3(0, 0, -length)) # follows the slope uphill
 			dist += length
 	info["path"] = path
 	info["length"] = dist
@@ -146,7 +150,10 @@ func _layout() -> void:
 			bounds = bounds.expand(_district_xf * Vector3(0, 0, z))
 	bounds = bounds.grow(50.0)
 	bounds.position.y = -2.0
-	bounds.size.y = 22.0 if chapter.has("helicopter") else 14.0 # the hospital roof is 12 m up
+	bounds.size.y = 22.0 if chapter.has("helicopter") else (34.0 if chapter.get("office_tower", false) else 14.0) # the hospital roof is 12 m up, the office tower 24 m
+	if chapter.has("slope"): # the trail climbs all the way to the summit
+		bounds.position.y = -6.0
+		bounds.size.y = (path[path.size() - 1] as Vector3).y + 26.0
 	info["bounds"] = bounds
 
 
@@ -238,6 +245,16 @@ func _ground() -> void:
 		b = AABB(Vector3(cx, b.position.y, b.position.z), Vector3(b.end.x - cx, b.size.y, b.size.z))
 	var c := b.get_center()
 	var wet: bool = chapter["rain"]
+	if chapter.has("slope"):
+		_mountain_mats()
+		for sg in segs:
+			var L: float = sg["len"]
+			var node: Node3D = sg["node"]
+			# The glacier under the trail, plus a strip past the open ledge (right).
+			Props.box(node, Vector3(-8.0, -0.5, -L * 0.5 + 12.0), Vector3(width + 46.0, 1.0, L + 64.0), _snow_mat, true)
+			# The ledge's rock face dropping into the valley.
+			Props.box(node, Vector3(half_width + 9.0, -14.0, -L * 0.5 + 12.0), Vector3(2.0, 27.0, L + 64.0), _facade_mat(), false)
+		return
 	Props.blocker(base, Vector3(c.x, -0.5, c.z), Vector3(b.size.x, 1.0, b.size.z))
 	var ground_tex: String = chapter.get("ground", "asphalt_02")
 	var ground_tint: Color = chapter.get("ground_tint", Color(0.7, 0.7, 0.7))
@@ -248,7 +265,7 @@ func _ground() -> void:
 
 
 func _sidewalks(length: float, z0: float) -> void:
-	if style in ["highway", "desert", "station", "mars"]: # open roads, sand, decks and regolith have no kerbs
+	if style in ["highway", "desert", "station", "mars", "mountain"]: # open roads, sand, decks, regolith and trails have no kerbs
 		return
 	var wet: bool = chapter["rain"]
 	var pave := Mat.surface("concrete_pavement", 2.5, Color(0.75, 0.75, 0.75), 0.6 if wet else 1.0)
@@ -280,6 +297,13 @@ func _street(s: Dictionary) -> void:
 		_pickups(length)
 		_spawn_points(length)
 		return
+	if style == "mountain":
+		for side in [-1.0, 1.0]:
+			_buildings(side, z_start, z_end)
+		_mountain_props(length)
+		_pickups(length)
+		_spawn_points(length)
+		return
 	if style == "mars":
 		for side in [-1.0, 1.0]:
 			_buildings(side, z_start, z_end)
@@ -303,12 +327,17 @@ func _street(s: Dictionary) -> void:
 
 
 func _buildings(side: float, z_from: float, z_to: float) -> void:
-	if style in ["station", "mars"]:
+	if style in ["station", "mars", "mountain"]:
 		var zz := z_from
 		while zz > z_to + 0.5:
 			var ww := minf(rng.randf_range(6.0, 12.0) if style == "station" else rng.randf_range(11.0, 16.0), zz - z_to)
 			if style == "station":
 				_station_wall(side, zz, ww)
+			elif style == "mountain":
+				if side > 0.0 and chapter.has("slope"):
+					_mountain_ledge(zz, ww)
+				else:
+					_mountain_plot(side, zz, ww)
 			else:
 				_mars_plot(side, zz, ww)
 			zz -= ww
@@ -358,6 +387,8 @@ func _facade_mat() -> Material:
 			return Mat.flat(Color(0.93, 0.94, 0.96), 0.18, 0.05)
 		"mars": # rust-red basalt cliffs
 			return Mat.surface("sand_01", 6.0, Color(0.6, 0.32, 0.2).darkened(rng.randf() * 0.2))
+		"mountain": # frost-dark granite
+			return Mat.surface("concrete_wall_008", 7.0, Color(0.36, 0.38, 0.42).darkened(rng.randf() * 0.25))
 		"desert": # sandstone blocks, some lime-washed in ochre
 			if rng.randf() < 0.7:
 				return Mat.surface("sandstone_brick_wall_01", 3.0, Color(1.0, 0.92, 0.82).darkened(rng.randf() * 0.2))
@@ -391,6 +422,8 @@ func _building_height() -> float:
 			return STATION_H
 		"mars":
 			return rng.randf_range(7.0, 16.0)
+		"mountain":
+			return rng.randf_range(16.0, 34.0)
 	return rng.randf_range(7.0, 14.0)
 
 
@@ -704,6 +737,10 @@ func _intersection(x: Dictionary) -> void:
 		_station_light(Vector3(0, STATION_H - 0.3, 0))
 		info["spawn_points"].append(_g(-exit_dir * 5.0 + Vector3(0, 0, -6.5)))
 		return
+	if style == "mountain":
+		_flare(Vector3(-exit_dir.x * (hw - 1.5), 0, -(hw - 1.5)))
+		info["spawn_points"].append(_g(-exit_dir * 5.0 + Vector3(0, 0, -6.5)))
+		return
 	if style == "mars":
 		Props.street_lamp(root, Vector3(-exit_dir.x * (hw - 0.8), 0, -(hw - 0.8)), -exit_dir.x, "on")
 		Props.model(root, "mars.glb", "Rover_0", -exit_dir * 4.0 + Vector3(0, 0, -4.0), rng.randf() * TAU, 1.0, Vector3(3.2, 2.2, 4.8))
@@ -733,6 +770,15 @@ func _intersection(x: Dictionary) -> void:
 ## A building closing off one side of an intersection.
 func _closed_side(d: Vector3) -> void:
 	var hw := width * 0.5
+	if style == "mountain": # a rock wall with a drift and pines, no buildings
+		var mh := _building_height()
+		var malong := Vector3(absf(d.z), 0, absf(d.x))
+		Props.box(root, d * (hw + 6.3) + Vector3.UP * mh * 0.5, malong * (width + 0.6) + Vector3(absf(d.x), 0, absf(d.z)) * 12.0 + Vector3.UP * mh, _facade_mat(), true)
+		_mountain_mats()
+		Props.box(root, d * (hw + 6.3) + Vector3.UP * (mh + 0.3), malong * (width + 1.2) + Vector3(absf(d.x), 0, absf(d.z)) * 12.6 + Vector3.UP * 0.6, _snow_mat, false)
+		for k in 3:
+			_pine(d * (hw - 1.5) + malong * (-6.0 + k * 6.0 + rng.randf_range(-1.0, 1.0)), rng.randf_range(5.0, 9.0))
+		return
 	var h := _building_height()
 	var depth := 12.0
 	var along := Vector3(absf(d.z), 0, absf(d.x)) # the axis the wall runs along
@@ -776,14 +822,19 @@ func _stub(inter_node: Node3D, d: Vector3, kind: String, special: String) -> voi
 		var concrete := Mat.surface("concrete_wall_008", 3.0, Color(0.6, 0.6, 0.58))
 		for side in [-1.0, 1.0]:
 			Props.box(root, Vector3(side * (half_width + 0.3), 2.25, -STUB_LEN * 0.5), Vector3(0.6, 4.5, STUB_LEN), concrete, true)
+	elif style == "mountain":
+		_mountain_plot(-1.0, -0.5, STUB_LEN + 0.5)
+		_mountain_plot(1.0, -0.5, STUB_LEN + 0.5)
 	else:
 		_building(-1.0, -0.5, STUB_LEN + 0.5)
 		_building(1.0, -0.5, STUB_LEN + 0.5)
 	# Dead end: a building across the far end plus a heap of wrecks.
 	var h := _building_height()
 	Props.box(root, Vector3(0, h * 0.5, -STUB_LEN - 6.0), Vector3(width + 8.0, h, 12.0), _facade_mat(), true)
-	if style in ["station", "mars"]:
-		if style == "station":
+	if style in ["station", "mars", "mountain"]:
+		if style == "mountain":
+			_pine(Vector3(-4.0, 0, -STUB_LEN + 3.0), 7.0)
+		elif style == "station":
 			_station_ceiling(Vector3(0, 0, -STUB_LEN * 0.5), Vector2(width + 2.0, STUB_LEN + 1.0))
 			Props.model(root, "station.glb", "Hatch_0", Vector3(0, 0, -STUB_LEN + 0.05), 0.0)
 			_station_light(Vector3(0, STATION_H - 0.3, -STUB_LEN * 0.5))
@@ -855,6 +906,8 @@ func special_pickup(parent: Node3D, node_name: String, pos: Vector3, id: String)
 
 func _room_shell(front_z: float, dir: float, exterior: Material) -> Vector3:
 	var interior := Mat.surface("plastered_wall_04", 3.0, Color(0.7, 0.68, 0.62))
+	if style == "mountain": # a timber hut cut into the rock
+		interior = Mat.surface("weathered_planks", 1.5, Color(0.55, 0.42, 0.3))
 	var hw := half_width + 1.0
 	var height := 12.0
 	var wall_z := front_z + dir * WALL * 0.5
@@ -886,9 +939,80 @@ func _room_shell(front_z: float, dir: float, exterior: Material) -> Vector3:
 	return Vector3(0, 0, room_c)
 
 
+## Chapter 1: your landed drop pod in the street outside the (sealed) start
+## room, hatch open toward the route, with the weapon rack strapped inside it
+## and an ammo crate beside it. level.gd plays the intro around it.
+func _drop_pod(rack: Array) -> void:
+	var k: Dictionary = preload("res://scripts/actors/humanoid.gd").kit("res://assets/models/pod.glb")
+	var pod := Node3D.new()
+	pod.name = "DropPod"
+	root.add_child(pod)
+	pod.position = Vector3(1.4, 0, -6.5)
+	pod.rotation.y = 0.0 # hatch (-Z) faces down the street
+	for part in ["Pod_Body", "Pod_Inner"]:
+		var mi := MeshInstance3D.new()
+		if k.has(part):
+			mi.mesh = k[part]
+		pod.add_child(mi)
+	var hatch := MeshInstance3D.new()
+	if k.has("Pod_Hatch"):
+		hatch.mesh = k["Pod_Hatch"]
+	pod.add_child(hatch)
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	for a in 7: # a ring of thin wall pieces: solid hull, open where the hatch was
+		var ang := (a + 0.5) / 8.0 * TAU + PI / 8.0
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = Vector3(0.62, 2.8, 0.12)
+		cs.shape = bs
+		cs.position = Vector3(sin(ang) * 0.78, 1.4, cos(ang) * 0.78)
+		cs.rotation.y = ang
+		body.add_child(cs)
+	pod.add_child(body)
+	var glow := OmniLight3D.new()
+	glow.light_color = Color(1.0, 0.45, 0.15)
+	glow.light_energy = 1.5
+	glow.omni_range = 4.0
+	glow.position = Vector3(0, 0.3, 0)
+	glow.set_script(preload("res://scripts/fx/flicker.gd"))
+	pod.add_child(glow)
+	var inner := OmniLight3D.new()
+	inner.light_color = Color(1.0, 0.35, 0.25)
+	inner.light_energy = 1.6
+	inner.omni_range = 2.2
+	inner.position = Vector3(0, 2.1, 0)
+	pod.add_child(inner)
+	# The weapons, clamped around the inside wall.
+	for i in rack.size():
+		var ang := lerpf(-1.9, 1.9, float(i) / maxf(1.0, rack.size() - 1.0)) + PI # behind and beside the seat
+		var local := Vector3(sin(ang) * 0.55, 1.15 + (i % 2) * 0.45, cos(ang) * 0.55)
+		var id: String = rack[i]
+		var it := _interactable("Rack%d" % i, Vector3.ZERO, "weapon", "Take the " + Catalog.item_name(id), 0.0, true, {"weapon": id})
+		it.get_parent().remove_child(it)
+		pod.add_child(it)
+		it.position = local
+		it.radius = 1.6
+		var gun := ViewModel.new()
+		gun.display = true
+		gun.set_weapon(id)
+		gun.basis = Basis(Vector3(0, 0, -1), Vector3(1, 0, 0), Vector3(0, -1, 0)).scaled(Vector3.ONE * 1.1)
+		gun.rotation.y += ang
+		it.add_child(gun)
+	var ammo := _interactable("PodAmmo", Vector3(2.8, 0.0, -5.0), "ammo", "Refill ammo", 0.0, true)
+	Props.item_visual(ammo, "ammo")
+	info["pod"] = {"node": pod, "hatch": hatch, "exit": root.transform * Vector3(1.4, 0.1, -8.4)}
+
+
 func _start_room() -> void:
 	var front := 0.5
 	var c := _room_shell(front, 1.0, _facade_mat())
+	if style == "mountain":
+		_mountain_mats()
+		Props.box(root, Vector3(0, 12.3, front + 6.0), Vector3(half_width * 2.0 + 4.0, 0.6, 14.0), _snow_mat, false)
+		_sign("KELL BASE CAMP  -  SAINT VEYRA SURVEY", Vector3(0, 3.3, front - 0.05), PI, Color(1.0, 0.55, 0.15))
+		_tent(Vector3(-5.0, 0, front - 3.5), 0.4)
+		_flare(Vector3(2.0, 0, front - 2.0))
 	var door_mat := Mat.surface("rusty_metal_02", 1.5, Color(0.9, 0.35, 0.28), 0.8, 0.6)
 	var door := Props.box(root, Vector3(0, 1.25, front + WALL * 0.5), Vector3(2.0, 2.5, 0.12), door_mat, true)
 	door.name = "StartDoor"
@@ -899,6 +1023,9 @@ func _start_room() -> void:
 	info["start_zone"] = root.transform * AABB(Vector3(-ROOM_HALF, -1.0, front), Vector3(ROOM_HALF * 2.0, 4.0, ROOM_DEPTH + 0.6))
 	# Gun rack on the back wall: take any of these, swap whenever you like.
 	var rack: Array = chapter.get("rack", [])
+	if chapter.get("pod_intro", false):
+		_drop_pod(rack) # chapter 1: the guns ride down inside your drop pod instead
+		rack = []
 	var back := front + WALL + ROOM_DEPTH - 0.1
 	if not rack.is_empty():
 		Props.box(root, Vector3(0, 1.3, back), Vector3(ROOM_HALF * 1.8, 1.5, 0.06), Mat.surface("weathered_planks", 1.0, Color(0.45, 0.35, 0.25)), false)
@@ -1098,6 +1225,14 @@ func _build_eva(e: Dictionary) -> void:
 		Props.box(out, Vector3(ax, 6.0, -19.0 + k * 2.0), Vector3(0.25, 0.25, 0.25), Mat.emissive(Color(1, 0.2, 0.1), 4.0), false)
 	var hatch_pos := Vector3(0, 0.05, 20.0)
 	Props.model(out, "station.glb", "Hatch_0", hatch_pos, PI)
+	# The airlock: a coaming ring and a lid on a hinge that swings open.
+	Props.cylinder(out, hatch_pos + Vector3(0, 0.15, 0), 0.9, 0.3, dark)
+	var lid_pivot := Node3D.new()
+	out.add_child(lid_pivot)
+	lid_pivot.position = hatch_pos + Vector3(0, 0.32, 0.9)
+	var lid := Props.cylinder(lid_pivot, Vector3(0, 0.0, -0.9), 0.85, 0.1, hull)
+	lid.name = "Lid"
+	Props.box(lid_pivot, Vector3(0, 0.07, -0.9), Vector3(0.9, 0.05, 0.1), Mat.flat(Color(0.95, 0.6, 0.1), 0.5, 0.3), false)
 	var welds: Array = []
 	var spots := [Vector3(-4.5, 0.05, 8.0), Vector3(4.0, 0.05, -4.0), Vector3(-2.0, 0.05, -15.0)]
 	for i in spots.size():
@@ -1136,7 +1271,7 @@ func _build_eva(e: Dictionary) -> void:
 		it.position = Vector3(0, 0.6, 0)
 		welds.append({"node": it, "fx": sp, "crack": crack, "light": light})
 	info["eva"] = {"harness": harness, "inside": inside, "outside": out.to_global(hatch_pos + Vector3(0, 0.3, -2.5)),
-		"anchor": out.to_global(hatch_pos + Vector3(0, 1.0, 0)), "welds": welds, "exterior": out, "at": float(e["at"]), "blockade": float(e["blockade"])}
+		"anchor": out.to_global(hatch_pos + Vector3(0, 1.0, 0)), "welds": welds, "exterior": out, "lid": lid_pivot, "at": float(e["at"]), "blockade": float(e["blockade"])}
 
 
 ## Holdout chapter: a steel security shutter across the street. It rolls up
@@ -1203,14 +1338,76 @@ func _hospital_tower() -> void:
 	info["heli_yaw"] = root.rotation.y + PI / 2.0 # parked sideways so the tail clears the parapet
 
 
+## The Halvorsen tower at the end of downtown: a glass corporate skyscraper.
+## Its emergency stairwell climbs eight flights (24 m) to a setback terrace
+## where the beacon is: the chapter ends up there instead of in a shelter. The
+## glass body of the tower keeps rising behind the terrace.
+func _office_tower() -> void:
+	var F: float = -float(_seg["len"]) - 0.5
+	var H := 24.0
+	var hw := half_width + 1.0
+	var pad := _stair_tower(F, Color(0.2, 0.23, 0.27), false, 8, false)
+	# Glass curtain wall: dark glass panels with lit and dead office windows.
+	var glass := Mat.flat(Color(0.04, 0.06, 0.08), 0.08, 0.85)
+	var lit := Mat.emissive(Color(0.75, 0.85, 1.0), 1.4)
+	var warm := Mat.emissive(Color(1.0, 0.8, 0.5), 1.2)
+	var frame := Mat.flat(Color(0.12, 0.13, 0.15), 0.3, 0.9)
+	for side in [-1.0, 1.0]:
+		Props.box(root, Vector3(side * (hw + 0.05), H * 0.5, F - 8.0), Vector3(0.1, H, 16.0), glass, false)
+	Props.box(root, Vector3(-(hw + 3.2) * 0.5 - 0.8, H * 0.5, F + 0.02), Vector3(hw - 3.2 - 1.6, H, 0.06), glass, false)
+	Props.box(root, Vector3((hw + 3.2) * 0.5 + 0.8, H * 0.5, F + 0.02), Vector3(hw - 3.2 - 1.6, H, 0.06), glass, false)
+	for fl in 8:
+		var y := fl * 3.0 + 1.6
+		Props.box(root, Vector3(0, fl * 3.0 + 0.05, F + 0.06), Vector3(hw * 2.0, 0.12, 0.08), frame, false) # floor bands
+		for k in 10:
+			var x := -hw + 1.2 + k * (hw * 2.0 - 2.4) / 9.0
+			if absf(x) < 2.0 or rng.randf() < 0.5:
+				continue
+			Props.box(root, Vector3(x, y, F + 0.07), Vector3(1.0, 1.4, 0.02), lit if rng.randf() < 0.7 else warm, false)
+	# The tower body keeps going up behind the terrace (visual only).
+	var body_d := 12.0
+	Props.box(root, Vector3(0, H + 30.0, F - 16.0 - body_d * 0.5), Vector3(hw * 2.0, 60.0, body_d), glass, false)
+	for fl in 18:
+		for k in 8:
+			if rng.randf() < 0.55:
+				continue
+			var x := -hw + 1.5 + k * (hw * 2.0 - 3.0) / 7.0
+			Props.box(root, Vector3(x, H + 1.6 + fl * 3.2, F - 15.95), Vector3(1.2, 1.5, 0.02), lit if rng.randf() < 0.6 else warm, false)
+	_sign("HALVORSEN", Vector3(0, H + 4.0, F - 15.9), 0.0, Color(0.4, 0.9, 1.0))
+	_sign("HALVORSEN BIOSYSTEMS", Vector3(0, 4.2, F + 0.2), 0.0, Color(0.9, 0.95, 1.0))
+	var red_tip := OmniLight3D.new() # aircraft warning light at the top
+	red_tip.light_color = Color(1.0, 0.1, 0.05)
+	red_tip.light_energy = 6.0
+	red_tip.omni_range = 30.0
+	red_tip.position = Vector3(0, H + 61.0, F - 22.0)
+	red_tip.set_script(preload("res://scripts/fx/flicker.gd"))
+	root.add_child(red_tip)
+	# The beacon on the terrace, and the end zone all over it.
+	var bp := root.transform.affine_inverse() * pad
+	info["end_zone"] = root.transform * AABB(Vector3(-hw + 0.5, H - 0.5, F - 15.5), Vector3(hw * 2.0 - 1.0, 4.0, 15.0))
+	var metal := Mat.surface("rusty_metal_02", 1.0, Color(0.3, 0.3, 0.3), 0.8, 0.7)
+	Props.cylinder(root, bp + Vector3(0, 0.6, 0), 0.08, 1.2, metal)
+	var head_mat := Mat.emissive(Color(1.0, 0.15, 0.08), 0.2).duplicate() as StandardMaterial3D
+	var head := Props.box(root, bp + Vector3(0, 1.3, 0), Vector3(0.35, 0.3, 0.35), head_mat, false)
+	var it := _interactable("Beacon", bp + Vector3(0, 1.0, 0), "beacon", "Light the beacon (everyone must be on the roof)", 1.5)
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.2, 0.1)
+	light.light_energy = 0.0
+	light.omni_range = 18.0
+	light.position = bp + Vector3(0, 1.6, 0)
+	root.add_child(light)
+	info["beacon"] = {"node": it, "head": head, "mat": head_mat, "light": light}
+	info["tower_door"] = root.transform * Vector3(0, 1.4, F)
+
+
 ## A stairwell tower with a helipad on the roof; returns the pad's world position.
 ## The roof is added to info["safe_zones"]: enemies never target anyone up
 ## there (see level.is_safe). door = true (Mercy General) closes the bottom of
 ## the last flight with a door, so the infected wandering the stairwell below
 ## can't reach the roof until the survivors open it.
-func _stair_tower(F: float, tint: Color, door: bool = false) -> Vector3:
+func _stair_tower(F: float, tint: Color, door: bool = false, floors: int = 4, safe: bool = true) -> Vector3:
 	var hw := half_width + 1.0
-	var H := 12.0
+	var H := 3.0 * floors # floors must be even: the last flight comes back up lane B
 	var shell := Mat.surface("plastered_wall_04", 4.0, tint)
 	var inner := Mat.surface("concrete_wall_008", 2.0, Color(0.55, 0.57, 0.58))
 	var stair_mat := Mat.surface("concrete_pavement", 1.5, Color(0.6, 0.6, 0.6))
@@ -1225,7 +1422,9 @@ func _stair_tower(F: float, tint: Color, door: bool = false) -> Vector3:
 	Props.box(root, Vector3(0, 2.6 + (H - 2.6) * 0.5, F - 0.15), Vector3(2.2, H - 2.6, 0.3), shell, true)
 	Props.box(root, Vector3(0, 3.0, F + 0.05), Vector3(3.0, 0.5, 0.1), Mat.emissive(Color(0.3, 1.0, 0.5), 3.0), false) # green EXIT sign
 	# Stairs. A flight is a sloped slab (collision, walkable) with steps drawn on top.
-	var flights := [[-1.6, 0.0, -1.0], [1.6, 3.0, 1.0], [-1.6, 6.0, -1.0], [1.6, 9.0, 1.0]] # [x, start height, -1 away / +1 back]
+	var flights := [] # [x, start height, -1 away / +1 back]
+	for i in floors:
+		flights.append([-1.6 if i % 2 == 0 else 1.6, i * 3.0, -1.0 if i % 2 == 0 else 1.0])
 	var run := 5.0
 	var rise := 3.0
 	var slope := atan2(rise, run)
@@ -1241,7 +1440,10 @@ func _stair_tower(F: float, tint: Color, door: bool = false) -> Vector3:
 			var step_y := y0 + (k + 1) * rise / 15.0
 			Props.box(root, Vector3(x, step_y - 0.1, step_z), Vector3(2.8, 0.2, run / 15.0 + 0.02), stair_mat, false)
 	# Landings (y = top surface).
-	for l in [[3.0, F - 9.5], [6.0, F - 1.7], [9.0, F - 9.5]]:
+	var landings := []
+	for i in range(1, floors):
+		landings.append([i * 3.0, F - 9.5 if i % 2 == 1 else F - 1.7])
+	for l in landings:
 		var ly: float = l[0]
 		var lz: float = l[1]
 		var depth := 3.0 if lz < F - 5.0 else 2.6
@@ -1266,7 +1468,10 @@ func _stair_tower(F: float, tint: Color, door: bool = false) -> Vector3:
 	# Lobby floor and lights up the shaft (failing fluorescents, red emergency lamps).
 	Props.box(root, Vector3(0, 0.01, F - 1.5), Vector3(SH * 2.0, 0.04, 3.0), Mat.surface("concrete_pavement", 1.0, Color(0.7, 0.72, 0.7)), false)
 	var flick := preload("res://scripts/fx/flicker.gd")
-	for ly in [2.6, 5.6, 8.6, 11.4]:
+	var lamp_ys := []
+	for i in floors:
+		lamp_ys.append(i * 3.0 + 2.6)
+	for ly in lamp_ys:
 		var lamp := OmniLight3D.new()
 		lamp.light_color = Color(0.85, 0.95, 1.0) if int(ly) % 2 == 0 else Color(1.0, 0.15, 0.1)
 		lamp.light_energy = 1.8
@@ -1306,7 +1511,8 @@ func _stair_tower(F: float, tint: Color, door: bool = false) -> Vector3:
 		for cy in [H - 0.6, H + 12.0]:
 			for cz in [F + 0.5, F - 16.5]:
 				zone = zone.expand(root.transform * Vector3(cx, cy, cz))
-	info["safe_zones"].append(zone)
+	if safe:
+		info["safe_zones"].append(zone)
 	if door:
 		# A steel door across the foot of flight 4 (lane B, on the y = 9 landing).
 		var steel := Mat.surface("rusty_metal_02", 1.5, Color(0.55, 0.22, 0.18), 0.8, 0.6)
@@ -1905,6 +2111,431 @@ func _station_light(pos: Vector3) -> void:
 
 ## One plot beside the path: a pressurised hab on legs, a greenhouse dome, a
 ## solar array farm or a rock outcrop, with the basalt cliff wall behind.
+# ---------------------------------------------------------------- mountain
+## The ascent of Mount Kell: a switchback trail between granite cliffs that
+## climb higher the further you go, snow-capped, pines on the ledges, red
+## flares marking the way, boulders and drifts to fight around.
+var _snow_mat: Material
+var _pine_mat: Material
+var _bark_mat: Material
+
+func _mountain_mats() -> void:
+	if _snow_mat == null:
+		_snow_mat = Mat.surface("sand_01", 3.0, Color(0.9, 0.93, 1.0), 0.95)
+		_pine_mat = Mat.flat(Color(0.06, 0.13, 0.09), 0.9, 0.0)
+		_bark_mat = Mat.flat(Color(0.15, 0.1, 0.07), 0.95, 0.0)
+
+
+func _mountain_plot(side: float, z_start: float, w: float) -> void:
+	_mountain_mats()
+	var cz := z_start - w * 0.5
+	var h := _building_height()
+	var x0 := side * (KERB + 3.5)
+	# Collision: an invisible wall behind the rock, so the trail stays a trail.
+	var body := StaticBody3D.new()
+	body.collision_layer = Props.LAYER_WORLD
+	body.collision_mask = 0
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(8.0, h, w + 0.4)
+	cs.shape = bs
+	body.add_child(cs)
+	body.position = Vector3(x0 + side * 4.0, h * 0.5, cz)
+	root.add_child(body)
+	# The look: overlapping faceted crags of different heights, leaning out,
+	# each with a snow cap, so the ridge line is jagged, never flat.
+	var n := maxi(2, int(w / 4.5))
+	for k in n:
+		var z := z_start - (k + 0.5) * w / n + rng.randf_range(-1.0, 1.0)
+		var ch := h * rng.randf_range(0.55, 1.25)
+		var r := rng.randf_range(3.5, 6.5)
+		_crag(Vector3(x0 + side * (r * 0.75 + rng.randf_range(0.0, 2.5)), 0, z), ch, r, side)
+	for k in 2: # low boulders at the foot
+		var b := MeshInstance3D.new()
+		var bm := SphereMesh.new()
+		bm.radius = 1.0
+		bm.height = 1.6
+		bm.radial_segments = 6
+		bm.rings = 3
+		b.mesh = bm
+		b.material_override = _facade_mat()
+		b.position = Vector3(x0 - side * 0.3, 0.3, cz + rng.randf_range(-w * 0.4, w * 0.4))
+		b.scale = Vector3(rng.randf_range(0.8, 1.6), rng.randf_range(0.6, 1.0), rng.randf_range(0.8, 1.8))
+		b.rotation.y = rng.randf() * TAU
+		root.add_child(b)
+	var drift := MeshInstance3D.new()
+	var dm := SphereMesh.new()
+	dm.radius = 1.0
+	dm.height = 1.0
+	drift.mesh = dm
+	drift.material_override = _snow_mat
+	drift.position = Vector3(x0 - side * 0.6, -0.15, cz)
+	drift.scale = Vector3(1.6, 0.6, w * 0.45)
+	root.add_child(drift)
+	for t in rng.randi_range(1, 3): # pines on the ledge
+		_pine(Vector3(x0 - side * rng.randf_range(0.5, 2.0), 0, cz + rng.randf_range(-w * 0.4, w * 0.4)), rng.randf_range(5.0, 9.0))
+
+
+## The open side of the trail: a snow berm, boulders and a rope fence at the
+## lip of the drop, so you look out over the valley, lakes and ridges below.
+func _mountain_ledge(z_start: float, w: float) -> void:
+	_mountain_mats()
+	var cz := z_start - w * 0.5
+	var lip := half_width + 7.0
+	var body := StaticBody3D.new() # invisible: nobody falls off the mountain
+	body.collision_layer = Props.LAYER_WORLD
+	body.collision_mask = 0
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(1.0, 8.0, w + 0.4)
+	cs.shape = bs
+	body.add_child(cs)
+	body.position = Vector3(lip, 4.0, cz)
+	root.add_child(body)
+	var berm := MeshInstance3D.new()
+	var bm := SphereMesh.new()
+	bm.radius = 1.0
+	bm.height = 1.0
+	berm.mesh = bm
+	berm.material_override = _snow_mat
+	berm.position = Vector3(lip - 0.5, -0.1, cz)
+	berm.scale = Vector3(1.4, 0.7, w * 0.5)
+	root.add_child(berm)
+	for k in rng.randi_range(1, 3):
+		var b := MeshInstance3D.new()
+		var rm := SphereMesh.new()
+		rm.radius = 1.0
+		rm.height = 1.6
+		rm.radial_segments = 6
+		rm.rings = 3
+		b.mesh = rm
+		b.material_override = _facade_mat()
+		b.position = Vector3(lip - rng.randf_range(0.0, 2.0), 0.4, cz + rng.randf_range(-w * 0.4, w * 0.4))
+		b.scale = Vector3(rng.randf_range(0.8, 1.6), rng.randf_range(0.7, 1.3), rng.randf_range(0.8, 1.8))
+		b.rotation.y = rng.randf() * TAU
+		root.add_child(b)
+	var rope := Mat.flat(Color(0.9, 0.35, 0.05), 0.6, 0.0)
+	var z := z_start
+	while z > z_start - w:
+		Props.cylinder(root, Vector3(lip - 1.0, 0.6, z), 0.04, 1.2, _bark_mat)
+		Props.cylinder(root, Vector3(lip - 1.0, 1.1, z - 2.0), 0.015, 4.0, rope, Vector3(PI / 2.0, 0, 0))
+		z -= 4.0
+	if rng.randf() < 0.5:
+		_pine(Vector3(lip - 1.5, 0, cz), rng.randf_range(4.0, 7.0))
+
+
+## One crag: a low-poly, tilted rock spire with a snow cap.
+func _crag(pos: Vector3, h: float, r: float, lean_side: float) -> void:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r * rng.randf_range(0.08, 0.3)
+	cm.bottom_radius = r
+	cm.height = h
+	cm.radial_segments = rng.randi_range(4, 7)
+	cm.rings = 2
+	mi.mesh = cm
+	mi.material_override = _facade_mat()
+	mi.position = pos + Vector3(0, h * 0.5 - 0.5, 0)
+	mi.rotation = Vector3(rng.randf_range(-0.1, 0.1), rng.randf() * TAU, -lean_side * rng.randf_range(0.0, 0.12))
+	root.add_child(mi)
+	var cap := MeshInstance3D.new()
+	var cc := CylinderMesh.new()
+	cc.top_radius = cm.top_radius * 1.05
+	cc.bottom_radius = lerpf(cm.top_radius, r, 0.3) * 1.05
+	cc.height = h * 0.3
+	cc.radial_segments = cm.radial_segments
+	cc.rings = 1
+	cap.mesh = cc
+	cap.material_override = _snow_mat
+	cap.position = Vector3(0, h * 0.35, 0)
+	mi.add_child(cap)
+
+
+func _pine(pos: Vector3, h: float) -> void:
+	_mountain_mats()
+	Props.cylinder(root, pos + Vector3(0, h * 0.2, 0), 0.18, h * 0.4, _bark_mat)
+	for k in 4:
+		var mi := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.0
+		cm.bottom_radius = h * (0.32 - k * 0.06)
+		cm.height = h * 0.38
+		cm.radial_segments = 9
+		mi.mesh = cm
+		mi.material_override = _pine_mat if k < 3 else _snow_mat
+		mi.position = pos + Vector3(0, h * (0.3 + k * 0.17), 0)
+		if k == 3:
+			mi.scale = Vector3(0.45, 0.35, 0.45)
+			mi.position.y = h * 0.92
+		root.add_child(mi)
+	var col := StaticBody3D.new()
+	col.collision_layer = Props.LAYER_WORLD
+	col.collision_mask = 0
+	var cs := CollisionShape3D.new()
+	var cyl := CylinderShape3D.new()
+	cyl.radius = 0.3
+	cyl.height = h * 0.6
+	cs.shape = cyl
+	col.add_child(cs)
+	col.position = pos + Vector3(0, h * 0.3, 0)
+	root.add_child(col)
+
+
+## An expedition tent: a ridge tent in high-vis orange, half buried in snow.
+func _tent(pos: Vector3, yaw: float) -> void:
+	_mountain_mats()
+	var t := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 1.0
+	cm.bottom_radius = 1.0
+	cm.height = 2.4
+	cm.radial_segments = 3
+	cm.rings = 1
+	t.mesh = cm
+	t.material_override = Mat.flat(Color(0.95, 0.4, 0.08), 0.7, 0.0)
+	t.rotation = Vector3(0, yaw, PI / 2.0)
+	t.rotate_object_local(Vector3.UP, PI / 2.0) # flat side down, ridge up
+	t.position = pos + Vector3(0, 0.5, 0)
+	root.add_child(t)
+	var drift := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 1.0
+	sm.height = 0.8
+	drift.mesh = sm
+	drift.material_override = _snow_mat
+	drift.position = pos + Vector3(0.6, 0.0, 0.3)
+	drift.scale = Vector3(1.4, 0.6, 1.0)
+	root.add_child(drift)
+	var col := StaticBody3D.new()
+	col.collision_layer = Props.LAYER_WORLD
+	col.collision_mask = 0
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(1.6, 1.2, 2.4)
+	cs.shape = bs
+	col.add_child(cs)
+	col.position = pos + Vector3(0, 0.6, 0)
+	col.rotation.y = yaw
+	root.add_child(col)
+
+
+func _flare(pos: Vector3) -> void:
+	Props.box(root, pos + Vector3(0, 0.25, 0), Vector3(0.06, 0.5, 0.06), Mat.emissive(Color(1.0, 0.15, 0.08), 6.0), false)
+	var l := OmniLight3D.new()
+	l.light_color = Color(1.0, 0.2, 0.1)
+	l.light_energy = 2.2
+	l.omni_range = 9.0
+	l.position = pos + Vector3(0, 0.8, 0)
+	l.set_script(preload("res://scripts/fx/flicker.gd"))
+	root.add_child(l)
+
+
+func _mountain_props(length: float) -> void:
+	_mountain_mats()
+	var rock := _facade_mat()
+	var z := -6.0
+	while z > -length + 4.0:
+		var x := rng.randf_range(-KERB + 2.0, KERB - 2.0)
+		match rng.randi() % 4:
+			0: # boulder
+				var b := Props.box(root, Vector3(x, 0.7, z), Vector3(rng.randf_range(1.2, 2.4), 1.6, rng.randf_range(1.2, 2.2)), rock, true)
+				b.rotation = Vector3(rng.randf_range(-0.3, 0.3), rng.randf() * TAU, rng.randf_range(-0.3, 0.3))
+			1: # snowdrift
+				var d := MeshInstance3D.new()
+				var sm := SphereMesh.new()
+				sm.radius = 1.6
+				sm.height = 1.2
+				d.mesh = sm
+				d.material_override = _snow_mat
+				d.position = Vector3(x, -0.1, z)
+				d.scale = Vector3(1.6, 0.7, 1.0)
+				root.add_child(d)
+			2: # fallen pine
+				var log := Props.cylinder(root, Vector3(x, 0.3, z), 0.3, rng.randf_range(4.0, 6.0), _bark_mat, Vector3(0, rng.randf() * TAU, PI / 2.0))
+				log.name = "Log"
+			3: # an abandoned expedition camp: tents, gear crates, a stove
+				_tent(Vector3(x, 0, z), rng.randf() * TAU)
+				Props.box(root, Vector3(x + 1.8, 0.35, z + 0.6), Vector3(0.9, 0.7, 0.6), Mat.surface("rusty_metal_02", 1.0, Color(0.55, 0.45, 0.15), 0.7, 0.6), true)
+		z -= rng.randf_range(9.0, 15.0)
+	# Blue glacier ice showing through the snow, and crevasse cracks.
+	var ice := Mat.flat(Color(0.55, 0.75, 0.9), 0.08, 0.0)
+	var crack := Mat.flat(Color(0.05, 0.12, 0.2), 0.3, 0.0)
+	var iz := -8.0
+	while iz > -length + 6.0:
+		var p := Props.box(root, Vector3(rng.randf_range(-KERB + 3.0, KERB - 3.0), 0.01, iz), Vector3(rng.randf_range(3.0, 7.0), 0.02, rng.randf_range(2.0, 5.0)), ice, false)
+		p.rotation.y = rng.randf() * TAU
+		var cr := Props.box(root, Vector3(rng.randf_range(-KERB + 2.0, KERB - 2.0), 0.025, iz - 4.0), Vector3(rng.randf_range(2.0, 5.0), 0.02, 0.12), crack, false)
+		cr.rotation.y = rng.randf_range(-0.6, 0.6)
+		iz -= rng.randf_range(10.0, 18.0)
+	# Prayer-flag lines strung across the trail, and fixed ropes along the cliffs.
+	var flag_cols := [Color(0.85, 0.15, 0.1), Color(0.95, 0.8, 0.1), Color(0.2, 0.6, 0.25), Color(0.95, 0.95, 0.95), Color(0.15, 0.35, 0.8)]
+	var lz := -10.0
+	while lz > -length + 5.0:
+		var y0 := rng.randf_range(4.0, 6.0)
+		var span := (KERB + 3.0) * 2.0
+		Props.cylinder(root, Vector3(0, y0, lz), 0.01, span, _bark_mat, Vector3(0, 0, PI / 2.0))
+		for k in 18:
+			var fx := -span * 0.5 + (k + 0.5) * span / 18.0
+			var sag := (1.0 - pow(fx / (span * 0.5), 2.0)) * 0.8
+			var f := Props.box(root, Vector3(fx, y0 - sag - 0.15, lz), Vector3(0.3, 0.3, 0.01), Mat.flat(flag_cols[k % flag_cols.size()], 0.8, 0.0), false)
+			f.rotation.x = rng.randf_range(-0.4, 0.4)
+		lz -= rng.randf_range(28.0, 40.0)
+	for side in ([-1.0] if chapter.has("slope") else [-1.0, 1.0]):
+		var rz := -3.0
+		while rz > -length + 3.0:
+			Props.cylinder(root, Vector3(side * (KERB + 1.6), 0.6, rz), 0.04, 1.2, _bark_mat) # stake
+			Props.cylinder(root, Vector3(side * (KERB + 1.6), 1.1, rz - 3.0), 0.015, 6.0, Mat.flat(Color(0.9, 0.35, 0.05), 0.6, 0.0), Vector3(PI / 2.0, 0, 0)) # orange fixed rope
+			rz -= 6.0
+	var fz := -4.0
+	var fs := 1.0
+	while fz > -length:
+		_flare(Vector3(fs * (KERB - 1.5), 0, fz))
+		fs = -fs
+		fz -= 16.0
+
+
+## The Saint Veyra cache: a cave in the summit rock where the trail ends.
+## Crystal light, research crates, a rack of prototype weapons, a case of
+## combat serums, and the beacon (the chapter ends in here).
+func _cave() -> void:
+	_mountain_mats()
+	var F: float = -float(_seg["len"]) - 0.5
+	var hw := half_width + 1.0
+	var rock := Mat.surface("concrete_wall_008", 5.0, Color(0.28, 0.3, 0.34))
+	var H := 26.0
+	# The summit face with a cave mouth (5 m wide, 4.5 m high).
+	# Collision for the summit face (kept invisible); the look is crags.
+	for face in [Props.box(root, Vector3(-(hw + 2.5) * 0.5, H * 0.5, F - 1.0), Vector3(hw - 2.5, H, 2.0), rock, true),
+			Props.box(root, Vector3((hw + 2.5) * 0.5, H * 0.5, F - 1.0), Vector3(hw - 2.5, H, 2.0), rock, true),
+			Props.box(root, Vector3(0, 4.5 + (H - 4.5) * 0.5, F - 1.0), Vector3(5.0, H - 4.5, 2.0), rock, true)]:
+		for ch in face.get_children():
+			if ch is MeshInstance3D:
+				ch.visible = false
+	for sd in [-1.0, 1.0]:
+		_crag(Vector3(sd * 11.8, 0, F - 3.0), rng.randf_range(30.0, 38.0), 9.0, -sd)
+		_crag(Vector3(sd * 22.0, 0, F - 6.0), rng.randf_range(24.0, 32.0), 10.0, -sd)
+	_crag(Vector3(0, 6.2, F - 9.0), 34.0, 12.0, 0.0) # the summit itself, above the cave roof
+	var lintel := MeshInstance3D.new() # a fallen slab over the mouth
+	var lm := SphereMesh.new()
+	lm.radial_segments = 6
+	lm.rings = 3
+	lintel.mesh = lm
+	lintel.material_override = rock
+	lintel.position = Vector3(0, 6.2, F - 1.2)
+	lintel.scale = Vector3(7.0, 3.6, 2.6)
+	root.add_child(lintel)
+	for k in 7: # icicles hanging from the lintel
+		var ic := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.08
+		cm.bottom_radius = 0.0
+		cm.height = rng.randf_range(0.5, 1.3)
+		ic.mesh = cm
+		ic.material_override = Mat.flat(Color(0.75, 0.88, 1.0), 0.05, 0.0)
+		ic.position = Vector3(-2.1 + k * 0.7, 4.6 - cm.height * 0.5, F + 0.05)
+		root.add_child(ic)
+	_flare(Vector3(-3.2, 0, F + 1.0))
+	_flare(Vector3(3.2, 0, F + 1.0))
+	# The chamber: 14 m wide, 12 m deep, 5.5 m high.
+	var cz := F - 8.0
+	Props.box(root, Vector3(-7.5, 3.0, cz), Vector3(1.0, 6.0, 13.0), rock, true)
+	Props.box(root, Vector3(7.5, 3.0, cz), Vector3(1.0, 6.0, 13.0), rock, true)
+	Props.box(root, Vector3(0, 3.0, cz - 6.5), Vector3(16.0, 6.0, 1.0), rock, true)
+	Props.box(root, Vector3(0, 5.9, cz), Vector3(16.0, 0.8, 13.0), rock, true)
+	Props.box(root, Vector3(0, 0.01, cz), Vector3(14.0, 0.04, 12.0), Mat.surface("concrete_wall_008", 3.0, Color(0.22, 0.23, 0.25)), false)
+	# Glowing crystals and icicles.
+	var crystal := Mat.emissive(Color(0.3, 0.85, 1.0), 3.0)
+	for i in 14:
+		var c := Props.box(root, Vector3(rng.randf_range(-6.5, 6.5), rng.randf_range(0.2, 0.6), cz + rng.randf_range(-5.5, 5.5)),
+			Vector3(0.18, rng.randf_range(0.5, 1.4), 0.18), crystal, false)
+		c.rotation = Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.5, 0.5))
+		if absf(c.position.x) < 3.0 and absf(c.position.z - cz) < 3.0:
+			c.position.x += 4.0 * signf(c.position.x + 0.01)
+	for i in 6:
+		var l := OmniLight3D.new()
+		l.light_color = Color(0.4, 0.85, 1.0)
+		l.light_energy = 1.6
+		l.omni_range = 7.0
+		l.position = Vector3(rng.randf_range(-5.0, 5.0), 1.5, cz + rng.randf_range(-4.5, 4.5))
+		root.add_child(l)
+	# Research crates and a work light.
+	var steel := Mat.surface("rusty_metal_02", 1.0, Color(0.5, 0.52, 0.55), 0.8, 0.7)
+	for p in [Vector3(-5.5, 0.5, cz + 4.0), Vector3(-5.8, 0.5, cz + 2.6), Vector3(5.6, 0.5, cz + 4.2), Vector3(-5.6, 1.4, cz + 3.4)]:
+		Props.box(root, p, Vector3(1.0, 1.0, 1.0), steel, true)
+	_sign("SAINT VEYRA  -  FIELD CACHE K", Vector3(0, 4.4, cz - 5.9), 0.0, Color(0.4, 0.9, 1.0))
+	# The prototype weapon rack on the back wall.
+	var rack: Array = chapter.get("cave_rack", [])
+	Props.box(root, Vector3(0, 1.4, cz - 5.9), Vector3(9.0, 1.6, 0.08), steel, false)
+	for i in rack.size():
+		var x := -3.6 + 7.2 * float(i) / maxf(1.0, rack.size() - 1.0)
+		var id: String = rack[i]
+		var it := _interactable("CaveRack%d" % i, Vector3(x, 1.3, cz - 5.7), "weapon", "Take the prototype " + Catalog.item_name(id), 0.0, true, {"weapon": id})
+		it.radius = 1.8
+		var gun := ViewModel.new()
+		gun.display = true
+		gun.set_weapon(id)
+		gun.basis = Basis(Vector3(0, 0, -1), Vector3(1, 0, 0), Vector3(0, -1, 0)).scaled(Vector3.ONE * 1.4)
+		gun.position = Vector3(0, -0.1, 0.1)
+		it.add_child(gun)
+	var rl := SpotLight3D.new()
+	rl.light_energy = 4.0
+	rl.spot_range = 7.0
+	rl.spot_angle = 50.0
+	rl.position = Vector3(0, 4.8, cz - 3.0)
+	rl.rotation = Vector3(-1.1, 0, 0)
+	root.add_child(rl)
+	# The serum case on a table: three injectors, one each.
+	var sk: Dictionary = preload("res://scripts/actors/humanoid.gd").kit("res://assets/models/serum.glb")
+	var table := Vector3(4.6, 0.0, cz - 1.0)
+	Props.box(root, table + Vector3(0, 0.45, 0), Vector3(1.6, 0.9, 0.9), steel, true)
+	if sk.has("Case_0"):
+		var case_mi := MeshInstance3D.new()
+		case_mi.mesh = sk["Case_0"]
+		case_mi.position = table + Vector3(0, 0.9, 0)
+		case_mi.scale = Vector3.ONE * 2.0
+		root.add_child(case_mi)
+	var kinds := [["adrenal", Color(0.3, 1.0, 0.4)], ["titan", Color(0.3, 0.6, 1.0)], ["fury", Color(1.0, 0.25, 0.15)]]
+	for i in 3:
+		var kd: Array = kinds[i]
+		var it := _interactable("Serum%d" % i, table + Vector3(-0.35 + i * 0.35, 1.05, 0.0), "serum",
+			"Inject the %s serum" % String(kd[0]).to_upper() + (" (+35% speed)" if kd[0] == "adrenal" else (" (half damage taken)" if kd[0] == "titan" else " (+60% damage)")), 0.6, true, {"serum": kd[0]})
+		it.radius = 1.4
+		if sk.has("Serum_0"):
+			var mi := MeshInstance3D.new()
+			mi.mesh = sk["Serum_0"]
+			mi.scale = Vector3.ONE * 2.2
+			var glow := StandardMaterial3D.new()
+			glow.albedo_color = kd[1]
+			glow.emission_enabled = true
+			glow.emission = kd[1]
+			glow.emission_energy_multiplier = 5.0
+			for si in mi.mesh.get_surface_count():
+				var m := mi.mesh.surface_get_material(si)
+				if m and m.resource_name == "SerumGlow":
+					mi.set_surface_override_material(si, glow)
+			it.add_child(mi)
+		var sl := OmniLight3D.new()
+		sl.light_color = kd[1]
+		sl.light_energy = 0.8
+		sl.omni_range = 1.5
+		sl.position = Vector3(0, 0.3, 0)
+		it.add_child(sl)
+	# The beacon and the end zone: the whole chamber.
+	info["end_zone"] = root.transform * AABB(Vector3(-7.0, -1.0, cz - 6.0), Vector3(14.0, 5.0, 12.0))
+	var bp := Vector3(-3.0, 0, cz - 2.0)
+	Props.cylinder(root, bp + Vector3(0, 0.6, 0), 0.08, 1.2, steel)
+	var head_mat := Mat.emissive(Color(1.0, 0.15, 0.08), 0.2).duplicate() as StandardMaterial3D
+	var head := Props.box(root, bp + Vector3(0, 1.3, 0), Vector3(0.35, 0.3, 0.35), head_mat, false)
+	var it2 := _interactable("Beacon", bp + Vector3(0, 1.0, 0), "beacon", "Light the beacon (everyone must be in the cave)", 1.5)
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.2, 0.1)
+	light.light_energy = 0.0
+	light.omni_range = 14.0
+	light.position = bp + Vector3(0, 1.6, 0)
+	root.add_child(light)
+	info["beacon"] = {"node": it2, "head": head, "mat": head_mat, "light": light}
+
+
 func _mars_plot(side: float, z_start: float, w: float) -> void:
 	var cz := z_start - w * 0.5
 	var h := _building_height()

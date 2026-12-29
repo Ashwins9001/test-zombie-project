@@ -82,3 +82,60 @@ join(w, "Wheel_0")
 if os.environ.get("HARROW_EXPORT", "1") == "1":
     export_glb(col, "carrier.glb")
 print("carrier done", len(col.objects))
+
+
+# ---------------------------------------------------------------- drop pod + dropship -> pod.glb
+# Pod_Body: an upright orbital drop pod, origin on the ground, hatch facing
+# -Z (Godot). Pod_Inner: the dark padded interior shell (normals inward) you
+# see from inside. Pod_Hatch: the door, blown off in the intro. Dropship_0:
+# the burning troop ship (~22 m), nose toward -Z.
+pcol = fresh_collection("Pod")
+POD = material("PodArmor", (0.18, 0.19, 0.2), 0.45, 0.6)
+SCORCH = material("Scorch", (0.03, 0.025, 0.02), 0.9, 0.2)
+PAD = material("Pad", (0.04, 0.04, 0.045), 0.9, 0.0)
+RED = material("Alarm", (1.0, 0.1, 0.05), 0.3, 0.0, emit=(1.0, 0.1, 0.05), emit_strength=5.0)
+p = []
+p.append(cylinder("Nozzle", pcol, (0, 0.0, 0), (0, 0.35, 0), 0.35, 0.62, SCORCH, verts=8))
+p.append(cylinder("Body", pcol, (0, 0.35, 0), (0, 2.1, 0), 0.8, 0.74, POD, verts=8))
+p.append(cylinder("Cap", pcol, (0, 2.1, 0), (0, 2.65, 0), 0.74, 0.32, POD, verts=8))
+p.append(cylinder("Top", pcol, (0, 2.65, 0), (0, 2.8, 0), 0.32, 0.26, SCORCH, verts=8))
+for k in range(4):
+    a = k / 4 * math.tau + math.pi / 4
+    sx, sz = math.sin(a), math.cos(a)
+    p.append(box("Fin", pcol, (sx * 0.85, 1.0, sz * 0.85), (0.08, 1.4, 0.4), SCORCH, bevel=0.02, rot=(0, a, 0)))
+for y in (0.6, 1.25, 1.9):
+    p.append(cylinder("Band", pcol, (0, y, 0), (0, y + 0.06, 0), 0.82, 0.82, SCORCH, verts=8))
+p.append(box("Light", pcol, (0.5, 2.2, -0.55), (0.12, 0.05, 0.05), RED))
+body = join(p, "Pod_Body")
+# Cut the door opening out of the front.
+cut = box("Cut", pcol, (0, 1.3, -0.75), (0.95, 1.5, 0.5), POD)
+boolean(body, cut)
+if cut.name in bpy.data.objects:
+    bpy.data.objects.remove(cut, do_unlink=True)
+# Interior: padded shell, normals inward, a seat back and harness.
+inner = [cylinder("InnerShell", pcol, (0, 0.38, 0), (0, 2.5, 0), 0.7, 0.62, PAD, verts=16),
+    box("Seat", pcol, (0, 1.3, 0.5), (0.6, 1.3, 0.12), PAD, bevel=0.03),
+    box("Strap", pcol, (-0.18, 1.5, 0.43), (0.06, 0.8, 0.02), RED),
+    box("Strap", pcol, (0.18, 1.5, 0.43), (0.06, 0.8, 0.02), RED),
+    box("Panel", pcol, (0.45, 1.6, -0.3), (0.05, 0.3, 0.3), RED)]
+io = join(inner, "Pod_Inner")
+bpy.context.view_layer.objects.active = io
+bpy.ops.object.mode_set(mode="EDIT")
+bpy.ops.mesh.select_all(action="SELECT")
+bpy.ops.mesh.flip_normals()
+bpy.ops.object.mode_set(mode="OBJECT")
+h = [box("Hatch", pcol, (0, 1.3, -0.74), (0.92, 1.45, 0.08), POD, bevel=0.02),
+    box("HatchRim", pcol, (0, 1.3, -0.79), (0.7, 1.2, 0.03), SCORCH, bevel=0.01),
+    box("Handle", pcol, (0.3, 1.3, -0.82), (0.05, 0.25, 0.04), RED)]
+join(h, "Pod_Hatch")
+# Dropship: a long armoured wedge with swept wings and engine pods.
+d = [loft("Hull", pcol, [(-11, 0.6, 0.5, 1.0), (-7, 2.2, -0.2, 1.8), (6, 2.6, -0.3, 2.0), (11, 1.8, 0.0, 1.6)], POD, ring=8, power=4.0)]
+for sx in (-1, 1):
+    d.append(box("Wing", pcol, (sx * 5.0, 0.2, 3.0), (7.0, 0.35, 4.5), POD, bevel=0.05, rot=(0, sx * -0.35, sx * -0.08)))
+    d.append(cylinder("Engine", pcol, (sx * 3.2, 0.3, 6.0), (sx * 3.2, 0.3, 11.5), 1.0, 0.8, SCORCH, verts=12))
+    d.append(cylinder("Glow", pcol, (sx * 3.2, 0.3, 11.5), (sx * 3.2, 0.3, 11.6), 0.75, 0.75, RED, verts=12))
+d.append(box("Cockpit", pcol, (0, 1.4, -8.0), (2.0, 0.5, 2.5), material("ShipGlass", (0.05, 0.1, 0.15), 0.05, 0.6), bevel=0.1, rot=(0.25, 0, 0)))
+join(d, "Dropship_0")
+if os.environ.get("HARROW_EXPORT", "1") == "1":
+    export_glb(pcol, "pod.glb")
+print("pod done", len(pcol.objects))

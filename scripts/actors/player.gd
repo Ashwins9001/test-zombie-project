@@ -132,7 +132,8 @@ var aiming := false
 var scoped := false
 var bolt_t := 0.0
 var _boost_cd := 0.0
-var _weld_fx_t := 0.0 # bolt-action cycle time left after a shot
+var _weld_fx_t := 0.0
+var _was_welding := false # bolt-action cycle time left after a shot
 var scope_kind := 0 # 0 sniper scope, 1 ACOG
 var _regen_wait := 0.0
 var _slide_t := 0.0
@@ -370,6 +371,10 @@ var _prev_pos := Vector3.ZERO
 var _cur_pos := Vector3.ZERO
 
 func _process(_delta: float) -> void:
+	if serum_left > 0.0:
+		serum_left -= _delta
+		if serum_left <= 0.0 and is_local:
+			level.hud.show_center("%s SERUM WORE OFF" % SERUMS[serum][0], 2.0)
 	if not is_local or piloting or _head_base == Vector3.ZERO:
 		return
 	var f := Engine.get_physics_interpolation_fraction()
@@ -565,6 +570,9 @@ func _local_physics(delta: float) -> void:
 					target_speed *= ADS_SPEED_MULT
 				if heal_progress > 0.0:
 					target_speed *= 0.35
+				target_speed *= serum_mult("adrenal")
+				if level.chapter.has("flood") and global_position.y < float(level.chapter["flood"]) - 0.1:
+					target_speed *= 0.82 # wading through the flood
 				var accel := 12.0 if is_on_floor() else 2.5
 				if _momentum_t > 0.0 and horiz.length() > target_speed:
 					accel = 2.0 # keep slide-cancel momentum for a moment
@@ -667,6 +675,10 @@ func _local_physics(delta: float) -> void:
 		var tip: OmniLight3D = _beam.get_meta("light")
 		tip.visible = false
 	view_model.set_flame(fx_state == 2)
+	var welding: bool = interact_target != null and is_instance_valid(interact_target) and interact_target.get("action") == "eva_weld" and Input.is_action_pressed("interact")
+	if welding or _was_welding:
+		view_model.set_welding(welding)
+	_was_welding = welding
 	view_model.set_sawing(fx_state == 3)
 	view_model.set_charge(charge)
 	if can_act and Input.is_action_just_pressed("shove") and captured:
@@ -870,6 +882,8 @@ func start_reload() -> void:
 	charge = 0.0
 	reload_left = w["reload"]
 	view_model.on_reload(reload_left)
+	if is_multiplayer_authority() and randf() < 0.35:
+		bark("reload")
 	if not view_model.has_part_sounds():
 		Sfx.play_ui("reload", -6.0)
 
@@ -990,7 +1004,7 @@ func _fire_ray(w: Dictionary, spread: float) -> Array:
 				continue
 			var is_head: bool = end.y - collider.global_position.y > collider.head_height()
 			var dist := from.distance_to(end)
-			var dmg: float = w["damage"] * (Catalog.HEADSHOT_MULTIPLIER if is_head else 1.0)
+			var dmg: float = w["damage"] * (Catalog.HEADSHOT_MULTIPLIER if is_head else 1.0) * serum_mult("fury")
 			if dist > max_range * 0.5:
 				dmg *= lerpf(1.0, 0.4, (dist - max_range * 0.5) / (max_range * 0.5))
 			collider.server_hit.rpc_id(1, dmg, is_head, dir, peer_id)
@@ -1405,6 +1419,10 @@ func _complete_interaction() -> void:
 				refill_ammo()
 			"weapon":
 				take_weapon(t.data["weapon"])
+			"serum":
+				apply_serum(String(t.data["serum"]))
+				t.enabled = false
+				t.visible = false
 			"heli_board":
 				if level.heli:
 					var ids := Net.players.keys()
@@ -1422,6 +1440,64 @@ func _complete_interaction() -> void:
 
 # ---------------------------------------------------------------- health (owner side)
 
+## Serums from the Saint Veyra cache: a temporary power-up injected on the spot.
+##   adrenal  +35% move speed      titan  take half damage      fury  +60% damage
+const SERUMS := {"adrenal": ["ADRENAL", Color(0.3, 1.0, 0.4)], "titan": ["TITAN", Color(0.3, 0.6, 1.0)], "fury": ["FURY", Color(1.0, 0.25, 0.15)]}
+const SERUM_TIME := 60.0
+var serum := ""
+var serum_left := 0.0
+
+func apply_serum(kind: String) -> void:
+	if not SERUMS.has(kind):
+		return
+	serum = kind
+	serum_left = SERUM_TIME
+	Sfx.play_ui("pump", 0.0)
+	Sfx.play_ui("breath", -2.0)
+	level.hud.show_center("%s SERUM  -  %d s" % [SERUMS[kind][0], int(SERUM_TIME)], 2.5)
+
+
+func serum_mult(kind: String) -> float:
+	if serum != kind or serum_left <= 0.0:
+		return 1.0
+	return {"adrenal": 1.35, "titan": 0.5, "fury": 1.6}[kind]
+
+
+const Barks = preload("res://data/barks.gd")
+var _bark_cd := 0.0
+
+## The survivor says something (owner only); everyone hears it from them.
+func bark(kind: String) -> void:
+	if not is_multiplayer_authority() or level.cinematic:
+		return
+	var now := Time.get_ticks_msec() * 0.001
+	if now < _bark_cd and kind != "down":
+		return
+	_bark_cd = now + 7.0
+	var body := String(armor_loadout.get("body", "male"))
+	var set_lines: Array = Barks.LINES.get(body, Barks.LINES["male"]).get(kind, [])
+	if set_lines.is_empty():
+		return
+	var l: Array = set_lines[randi() % set_lines.size()]
+	_bark_play.rpc(String(l[0]), String(l[1]))
+
+
+@rpc("any_peer", "call_local", "unreliable")
+func _bark_play(speaker: String, text: String) -> void:
+	var st: AudioStream = Sfx.voice_stream(speaker, text)
+	if st == null:
+		return
+	var p := AudioStreamPlayer3D.new()
+	p.stream = st
+	p.unit_size = 10.0
+	p.volume_db = 0.0 if is_multiplayer_authority() else -2.0
+	p.bus = Sfx.voice_bus(speaker)
+	add_child(p)
+	p.position = Vector3(0, 1.6, 0)
+	p.play()
+	p.finished.connect(p.queue_free)
+
+
 @rpc("any_peer", "call_local", "reliable")
 func receive_damage(amount: float) -> void:
 	if Net.sender_id() != 1 or dead or (level and level.cinematic) or Game.cmd.has("god"): # --god: dev flag, take no damage
@@ -1433,12 +1509,15 @@ func receive_damage(amount: float) -> void:
 		return
 	if armor:
 		amount *= 0.75
+	amount *= serum_mult("titan")
 	_since_hurt = 0.0
 	health -= amount
 	damage_flash = 1.0
 	shake = maxf(shake, 1.5)
 	if randf() < 0.4:
 		Sfx.play_ui("hurt", -4.0)
+	if health < 35.0:
+		bark("hurt")
 	if health <= 0.0:
 		_go_down()
 
@@ -1474,6 +1553,7 @@ func scare(strength: float) -> void:
 
 
 func _go_down() -> void:
+	bark("down")
 	downs += 1
 	Game.stats["downs"] += 1
 	if downs > MAX_DOWNS:

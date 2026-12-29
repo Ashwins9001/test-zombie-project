@@ -100,6 +100,8 @@ var _bob_t := 0.0
 var _combo := 0 # berserker flurry counter
 var _fast := false # spawned by a swarm: runs 40% faster
 var floater := false # drifting weightless (zero-g chapters)
+var _space_drift := false # outside the station (EVA): flies straight at you, no navmesh
+var _float_base := 0.0
 var _float_phase := 0.0
 var _vis_pos := Vector3.ZERO # last drawn position (spots a phaser's blink)
 var lod_far := false # far from the camera: drawn by the level's CrowdLOD MultiMesh instead
@@ -122,6 +124,9 @@ func setup(data: Dictionary, lvl) -> void:
 	is_boss = stats.get("boss", false)
 	flying = zombie_type == "wisp"
 	_fast = data.get("fast", false)
+	_space_drift = data.get("space_drift", false)
+	if _space_drift:
+		_float_base = position.y - 2.5
 	if data.get("dormant", false):
 		state = State.DORMANT
 	elif data.get("aggro", false):
@@ -298,7 +303,7 @@ func _build_body() -> void:
 	# tumbling slowly with their arms out. Decided from the look seed, so
 	# every peer agrees without syncing anything.
 	var share := float(level.chapter.get("floaters", 0.0)) if level else 0.0
-	floater = share > 0.0 and not is_boss and zombie_type in ["husk", "stalker", "phaser", "screamer"] and rng.randf() < share
+	floater = _space_drift or (share > 0.0 and not is_boss and zombie_type in ["husk", "stalker", "phaser", "screamer"] and rng.randf() < share)
 	if floater:
 		_float_phase = rng.randf() * TAU
 		hb.arms_forward = true
@@ -546,7 +551,7 @@ func _server_tick(delta: float) -> void:
 		# down at your level once it's on you.
 		var t := Time.get_ticks_msec() * 0.001
 		var near := target != null and is_instance_valid(target) and global_position.distance_to(target.global_position) < 4.0
-		var want := (0.5 if near else 1.6 + 1.3 * sin(t * 0.5 + _float_phase))
+		var want := _float_base + (0.5 if near else 1.6 + 1.3 * sin(t * 0.5 + _float_phase))
 		velocity.y = clampf((want - global_position.y) * 1.6, -2.5, 2.5)
 	elif not flying and not is_on_floor():
 		velocity.y -= GRAVITY * delta * level.gravity_scale
@@ -714,6 +719,12 @@ func _tick_chase(delta: float) -> float:
 
 	if flying:
 		return _fly_toward(delta, tpos + Vector3.UP * WISP_HEIGHT, float(stats["run"]))
+	if _space_drift and dist >= attack_range: # drifting in across the hull, straight at you
+		var d := Vector3(to.x, 0.0, to.z).normalized()
+		velocity.x = d.x * float(stats["run"]) * 0.55
+		velocity.z = d.z * float(stats["run"]) * 0.55
+		_face(tpos, delta, 4.0)
+		return 0.0
 
 	# In reach: close sideways AND roughly level (not a floor above or below,
 	# e.g. you on the roof with them in the stairwell underneath).

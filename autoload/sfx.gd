@@ -234,6 +234,7 @@ func _generate_all() -> void:
 	_add_loop("flame_loop", _flame_loop())
 	_add_loop("saw_loop", _saw_loop())
 	_add_loop("rotor_loop", _rotor_loop())
+	_add_loop("klaxon_loop", _klaxon_loop())
 	# Horror layer: creepy one-shots the level scatters around you, the
 	# pocket-radio static that crackles when enemies are close, and more.
 	_add("blink", 2, _blink)
@@ -703,6 +704,20 @@ func _slide() -> PackedFloat32Array:
 		var t := float(i) / RATE
 		lp += ((randf() * 2.0 - 1.0) - lp) * 0.25
 		b[i] = lp * 0.9 * exp(-t * 3.0) * minf(t * 30.0, 1.0)
+	return b
+
+
+## Ship klaxon: a rising two-tone whoop with a harsh square edge, 1.2 s, looping.
+func _klaxon_loop() -> PackedFloat32Array:
+	var b := _buffer(1.2)
+	var ph := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var u := fmod(t, 0.6) / 0.6
+		var f := lerpf(420.0, 880.0, u) if t < 0.6 else lerpf(880.0, 420.0, u * 0.25 + 0.75)
+		ph += TAU * f / RATE
+		var sq := signf(sin(ph)) * 0.35 + sin(ph) * 0.4 + sin(ph * 2.0) * 0.15
+		b[i] = sq * 0.5 * (0.85 + 0.15 * sin(t * 40.0))
 	return b
 
 

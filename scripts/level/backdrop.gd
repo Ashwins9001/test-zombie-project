@@ -37,6 +37,106 @@ var _spin: Array = [] # [node, radians per second]
 var _day := false
 
 
+## Mount Kell's range: a ring of jagged snow-capped peaks and nearer ridges
+## standing all round the trail, fading into the blizzard.
+func _alpine(rng: RandomNumberGenerator, center: Vector3, radius: float) -> void:
+	var rocks := []
+	var snows := []
+	for ring in 2: # nearer ridges darker and crisper, the far range paler (aerial haze)
+		var rock := StandardMaterial3D.new()
+		rock.albedo_color = Color(0.2, 0.22, 0.26).lerp(Color(0.55, 0.6, 0.68), 0.25 + ring * 0.4)
+		rock.roughness = 0.95
+		rock.disable_fog = true
+		var snow := StandardMaterial3D.new()
+		snow.albedo_color = Color(0.9, 0.93, 0.98).lerp(Color(0.75, 0.8, 0.88), ring * 0.4)
+		snow.roughness = 0.9
+		snow.disable_fog = true
+		rocks.append(rock)
+		snows.append(snow)
+	# The valley below the trail: frozen lakes and dark pine forest on the floor.
+	var lake := StandardMaterial3D.new()
+	lake.albedo_color = Color(0.35, 0.5, 0.62)
+	lake.roughness = 0.12
+	lake.metallic = 0.3
+	lake.disable_fog = true
+	var forest := StandardMaterial3D.new()
+	forest.albedo_color = Color(0.06, 0.11, 0.09)
+	forest.roughness = 0.95
+	forest.disable_fog = true
+	for i in 6:
+		var a := rng.randf() * TAU
+		var lk := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = rng.randf_range(30.0, 70.0)
+		cm.bottom_radius = cm.top_radius
+		cm.height = 0.5
+		cm.radial_segments = 20
+		lk.mesh = cm
+		lk.material_override = lake
+		lk.position = center + Vector3(cos(a), 0, sin(a)) * (radius + rng.randf_range(10.0, 60.0)) + Vector3(0, -30.0, 0)
+		lk.scale = Vector3(1.0, 1.0, rng.randf_range(0.4, 0.8))
+		lk.rotation.y = rng.randf() * TAU
+		add_child(lk)
+	var trees: Array = []
+	for i in 500:
+		var a := rng.randf() * TAU
+		var d := radius + rng.randf_range(-20.0, 140.0)
+		var th := rng.randf_range(8.0, 16.0)
+		trees.append(Transform3D(Basis().scaled(Vector3(th * 0.35, th, th * 0.35)), center + Vector3(cos(a), 0, sin(a)) * d + Vector3(0, -31.0 + th * 0.5, 0)))
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.0
+	cone.bottom_radius = 1.0
+	cone.height = 1.0
+	cone.radial_segments = 6
+	_mm(trees, cone, forest)
+	# The valley floor itself, far below.
+	var floor_mat := StandardMaterial3D.new()
+	floor_mat.albedo_color = Color(0.8, 0.84, 0.9)
+	floor_mat.disable_fog = true
+	var vf := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(radius * 6.0, radius * 6.0)
+	vf.mesh = pm
+	vf.material_override = floor_mat
+	vf.position = center + Vector3(0, -31.0, 0)
+	add_child(vf)
+	for ring in 2:
+		var rock: Material = rocks[ring]
+		var snow: Material = snows[ring]
+		var n := 16 if ring == 0 else 22
+		for i in n:
+			var a := (i + rng.randf() * 0.6) / n * TAU
+			var dist := radius + (60.0 if ring == 0 else 220.0) + rng.randf_range(0.0, 80.0)
+			var h := rng.randf_range(70.0, 140.0) * (1.0 if ring == 0 else 1.9) + 30.0
+			var r := h * rng.randf_range(0.45, 0.7)
+			var pos := center + Vector3(cos(a), 0, sin(a)) * dist
+			var peak := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = r * 0.04
+			cm.bottom_radius = r
+			cm.height = h
+			cm.radial_segments = rng.randi_range(5, 8) # faceted, craggy
+			cm.rings = 1
+			peak.mesh = cm
+			peak.material_override = rock
+			peak.position = pos + Vector3(0, h * 0.5 - 31.0, 0)
+			peak.rotation = Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))
+			peak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(peak)
+			var cap := MeshInstance3D.new()
+			var cc := CylinderMesh.new()
+			cc.top_radius = r * 0.045
+			cc.bottom_radius = r * 0.42
+			cc.height = h * 0.4
+			cc.radial_segments = cm.radial_segments
+			cc.rings = 1
+			cap.mesh = cc
+			cap.material_override = snow
+			cap.position = Vector3(0, h * 0.31, 0)
+			cap.scale = Vector3(1.04, 1.0, 1.04)
+			peak.add_child(cap)
+
+
 func build(chapter: Dictionary, bounds: AABB) -> void:
 	name = "Backdrop"
 	var rng := RandomNumberGenerator.new()
@@ -48,6 +148,8 @@ func build(chapter: Dictionary, bounds: AABB) -> void:
 	var kinds: Array = chapter.get("backdrop", ["skyline"])
 	if "skyline" in kinds or kinds.is_empty():
 		_skyline(rng, center, radius)
+	if "alpine" in kinds:
+		_alpine(rng, center, radius)
 	for k in kinds:
 		var a := rng.randf() * TAU
 		var p := center + Vector3(cos(a), 0, sin(a)) * (radius + 60.0)
@@ -400,16 +502,33 @@ float fbm(vec3 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a
 varying vec3 obj_n;
 void vertex() { obj_n = normalize(VERTEX); }
 void fragment() {
+	// Earth-like from low orbit: oceans with shallows, continents (green,
+	// desert, mountains), ice caps, swirling clouds, a sun glint on the sea
+	// and city lights on the night side (some of them Bloom-teal now).
 	vec3 n = obj_n;
-	float land = smoothstep(0.52, 0.56, fbm(n * 14.0));
-	vec3 col = mix(vec3(0.02, 0.09, 0.22), vec3(0.28, 0.25, 0.18), land);
-	float cloud = smoothstep(0.55, 0.75, fbm(n * 30.0 + vec3(TIME * 0.002, 0.0, 0.0)) + 0.15 * sin(n.y * 60.0));
-	col = mix(col, vec3(0.95), cloud * 0.85);
+	float h0 = fbm(n * 9.0) + 0.25 * fbm(n * 40.0);
+	float land = smoothstep(0.6, 0.63, h0);
+	float shallow = smoothstep(0.52, 0.6, h0) * (1.0 - land);
+	vec3 ocean = mix(vec3(0.01, 0.05, 0.16), vec3(0.04, 0.25, 0.4), shallow);
+	float dry = fbm(n * 22.0 + 7.0);
+	vec3 ground = mix(vec3(0.12, 0.22, 0.08), vec3(0.55, 0.45, 0.28), smoothstep(0.45, 0.65, dry));
+	ground = mix(ground, vec3(0.35, 0.3, 0.27), smoothstep(0.72, 0.8, h0)); // mountains
+	vec3 col = mix(ocean, ground, land);
+	col = mix(col, vec3(0.92, 0.95, 1.0), smoothstep(0.82, 0.9, abs(n.y))); // ice caps
+	vec3 q = n * 18.0 + vec3(TIME * 0.003, 0.0, 0.0);
+	q += vec3(fbm(q * 0.5), fbm(q * 0.5 + 3.1), 0.0) * 1.5; // swirls
+	float cloud = smoothstep(0.5, 0.72, fbm(q));
+	col = mix(col, vec3(0.97), cloud * 0.9);
 	vec3 wn = normalize((MODEL_MATRIX * vec4(n, 0.0)).xyz);
-	float lit = clamp(dot(wn, normalize(sun_dir)) * 1.2 + 0.1, 0.0, 1.0);
-	float bloom = smoothstep(0.6, 0.66, fbm(n * 40.0 + 3.0)) * land * (1.0 - lit); // the Bloom glows on the night side
+	float ndl = dot(wn, normalize(sun_dir));
+	float lit = clamp(ndl * 1.1 + 0.05, 0.0, 1.0);
+	vec3 refl = reflect(-VIEW, NORMAL);
+	float glint = pow(clamp(dot(refl, normalize((VIEW_MATRIX * vec4(sun_dir, 0.0)).xyz)), 0.0, 1.0), 60.0) * (1.0 - land) * (1.0 - cloud);
+	float night = smoothstep(0.1, -0.15, ndl);
+	float cities = step(0.78, fbm(n * 120.0)) * land * night * (1.0 - cloud);
+	vec3 city_col = mix(vec3(1.0, 0.7, 0.35), vec3(0.2, 1.0, 0.8), step(0.6, fbm(n * 30.0 + 9.0)));
 	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	ALBEDO = col * lit + vec3(0.1, 0.9, 0.75) * bloom * 0.6 + vec3(0.35, 0.6, 1.0) * rim * (0.3 + lit);
+	ALBEDO = col * lit + vec3(1.0, 0.95, 0.85) * glint * 1.5 + city_col * cities * 1.4 + vec3(0.35, 0.6, 1.0) * rim * (0.2 + lit);
 }
 """
 
@@ -466,8 +585,8 @@ func _space(chapter: Dictionary, center: Vector3) -> void:
 	# Tethys: a huge sphere below and to one side, lit from the sun.
 	var planet := MeshInstance3D.new()
 	var ps := SphereMesh.new()
-	ps.radius = 6000.0
-	ps.height = 12000.0
+	ps.radius = 3000.0
+	ps.height = 6000.0
 	ps.radial_segments = 160
 	ps.rings = 80
 	planet.mesh = ps
@@ -478,7 +597,7 @@ func _space(chapter: Dictionary, center: Vector3) -> void:
 	pm.set_shader_parameter("sun_dir", -light_dir)
 	planet.material_override = pm
 	add_child(planet)
-	planet.global_position = center + Vector3(0.0, -6150.0, 0.0) # 150 m below the deck: the horizon dips ~13 degrees all round
+	planet.global_position = center + Vector3(0.0, -3400.0, 0.0) # 400 m below: a clearly curved horizon, like from the ISS
 	_spin.append([planet, 0.0015])
 	var moon := MeshInstance3D.new()
 	var ms := SphereMesh.new()
@@ -649,8 +768,8 @@ func _space_extras(center: Vector3, light_dir: Vector3) -> void:
 	# Tethys' atmosphere: a thin glowing limb all along the horizon.
 	var atmo := MeshInstance3D.new()
 	var asp := SphereMesh.new()
-	asp.radius = 6090.0
-	asp.height = 12180.0
+	asp.radius = 3060.0
+	asp.height = 6120.0
 	asp.radial_segments = 160
 	asp.rings = 80
 	atmo.mesh = asp
@@ -660,7 +779,7 @@ func _space_extras(center: Vector3, light_dir: Vector3) -> void:
 	am.shader = ash
 	atmo.material_override = am
 	add_child(atmo)
-	atmo.global_position = center + Vector3(0.0, -6150.0, 0.0)
+	atmo.global_position = center + Vector3(0.0, -3400.0, 0.0)
 	# Coloured star clusters.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 777

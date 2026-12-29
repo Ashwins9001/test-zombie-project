@@ -344,4 +344,3 @@ func _mouse(action: String, button: MouseButton) -> void:
 	var ev := InputEventMouseButton.new()
 	ev.button_index = button
 	InputMap.action_add_event(action, ev)
-
