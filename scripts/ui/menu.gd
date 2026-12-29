@@ -29,6 +29,11 @@ var start_button: Button
 var chapter_pick: OptionButton
 var name_edit: LineEdit
 var ip_edit: LineEdit
+var invite_button: Button
+var pvp_button: Button
+var _class_panel: PanelContainer
+var _class_desc: Label
+var _class_opts := {}
 var message: Label
 var _t := 0.0
 var _zombies: Array = []
@@ -42,6 +47,18 @@ func _ready() -> void:
 	Net.players_changed.connect(_refresh_lobby)
 	Net.connection_failed.connect(func(reason: String): _show_main(reason))
 	Net.connected_to_host.connect(func(): lobby_status.text = "Connected. Waiting for the host to start...")
+	Net.steam_lobby_ready.connect(func(_lobby: int):
+		lobby_status.text = "Steam lobby open. Invite friends below, or they can right-click you in their Steam friends list > Join Game."
+		invite_button.visible = true
+		_refresh_lobby())
+	Net.steam_joining.connect(func(_lobby: int):
+		_apply_name()
+		main_panel.visible = false
+		lobby_panel.visible = true
+		start_button.visible = false
+		invite_button.visible = false
+		lobby_status.text = "Joining your friend's Steam lobby..."
+		lobby_list.text = "")
 	if Game.menu_message != "":
 		message.text = Game.menu_message
 		Game.menu_message = ""
@@ -112,14 +129,25 @@ func _handle_command_line() -> void:
 	var cmd: Dictionary = Game.cmd
 	if cmd.has("heliplay") and not cmd.has("host") and not cmd.has("join"):
 		_on_heli_playtest()
+	elif cmd.has("pvp"): # dev: --pvp starts a solo free-for-all on the arena
+		Net.start_solo()
+		Game.start_pvp(int(cmd.get("map", -1)))
 	elif cmd.has("solo"):
 		Net.start_solo()
 		Game.start_campaign(int(cmd.get("chapter", 0)))
 	elif cmd.has("host"):
 		_on_host()
+		if cmd.has("autopvp"): # dev: host starts a free-for-all once someone has joined
+			get_tree().create_timer(float(cmd.get("autopvp_delay", 8.0))).timeout.connect(func(): Game.start_pvp())
 	elif cmd.has("join"):
 		ip_edit.text = String(cmd["join"])
 		_on_join()
+	elif Platform.launch_lobby != 0 and Net.steam_available():
+		# Launched by Steam from a friend's invite: straight into their lobby.
+		var lobby := Platform.launch_lobby
+		Platform.launch_lobby = 0
+		_go_setup(true)
+		Net.steam_join(lobby)
 	Game.cmd.erase("solo")
 	Game.cmd.erase("host")
 	Game.cmd.erase("join")
@@ -666,6 +694,9 @@ void fragment() {
 		chapter_pick.add_item("%s: %s" % [ch["subtitle"], ch["title"]], i)
 	main_panel.add_child(_rail_button("01", "DEPLOY SOLO", "Drop in alone. Bots don't exist; neither does mercy.", _on_solo))
 	main_panel.add_child(_rail_button("02", "HOST CO-OP", "Open a squad channel for up to three friends on your network or by IP.", _on_host))
+	var steam_btn := _rail_button("S", "HOST ON STEAM", "Friends-only Steam lobby: invite friends through Steam, no IP or port forwarding. " + Platform.steam_status, _on_steam_host)
+	steam_btn.disabled = not Net.steam_available()
+	main_panel.add_child(steam_btn)
 	var join_row := HBoxContainer.new()
 	join_row.add_theme_constant_override("separation", 8)
 	ip_edit = LineEdit.new()
@@ -680,6 +711,10 @@ void fragment() {
 	ui.add_child.call_deferred(settings_panel)
 	var help := PanelContainer.new()
 	help.visible = false
+	main_panel.add_child(_rail_button("P", "PVP LOBBY", "Free-for-all: pick a map and your class, then host on Steam, host by IP, or practise alone.", func():
+		main_panel.visible = false
+		pvp_panel.visible = true))
+	_build_class_panel()
 	main_panel.add_child(_rail_button("04", "ARMORY", "Body, face, hair, armour sets, paint and visor.", _open_armory))
 	main_panel.add_child(_rail_button("05", "GUNSMITH", "Camos for every weapon: tiger, damascus, diamond, dark matter...", _open_gunsmith))
 	var diff_btn := _rail_button("06", "", "", func(): pass)
@@ -709,6 +744,8 @@ void fragment() {
 	_hint.custom_minimum_size = Vector2(420, 40)
 	main_panel.add_child(_hint)
 
+	_build_pvp_panel(rail)
+
 	lobby_panel = VBoxContainer.new()
 	lobby_panel.add_theme_constant_override("separation", 10)
 	rail.add_child(lobby_panel)
@@ -720,6 +757,16 @@ void fragment() {
 	lobby_panel.add_child(lobby_list)
 	start_button = _rail_button(">>", "START CAMPAIGN", "Everyone in? Go.", _on_start)
 	lobby_panel.add_child(start_button)
+	pvp_button = _rail_button("X", "START FREE-FOR-ALL", "PvP on the map picked in the PvP lobby: everyone for themselves, first to 30 kills.", func():
+		if Net.is_host():
+			Game.start_pvp(int(Game.settings.get("pvp_map", 0))))
+	lobby_panel.add_child(pvp_button)
+	start_button.visibility_changed.connect(func():
+		pvp_button.visible = start_button.visible
+		lobby_panel.move_child(pvp_button, start_button.get_index() + (0 if _pvp_lobby else 1)))
+	invite_button = _rail_button("+", "INVITE STEAM FRIENDS", "Opens the Steam overlay's invite list (Shift+Tab).", func(): Net.steam_invite())
+	invite_button.visible = false
+	lobby_panel.add_child(invite_button)
 	lobby_panel.add_child(_rail_button("<", "LEAVE", "Close the channel.", func():
 		Net.leave()
 		_show_main("")))
@@ -1004,8 +1051,183 @@ func _on_host() -> void:
 	main_panel.visible = false
 	lobby_panel.visible = true
 	start_button.visible = true
-	lobby_status.text = "Hosting on port %d. Friends on your network join with your IP address.\n(Over the internet you need port forwarding until Steam networking is added.)" % Net.DEFAULT_PORT
+	invite_button.visible = false
+	lobby_status.text = "Hosting on port %d. Friends on your network join with your IP address.\n(Over the internet: use HOST ON STEAM instead, or Tailscale / port forwarding.)" % Net.DEFAULT_PORT
 	_refresh_lobby()
+
+
+# ---------------------------------------------------------------- PvP class build
+
+const PvPData = preload("res://data/pvp.gd")
+
+
+# ---------------------------------------------------------------- PvP lobby
+
+var pvp_panel: VBoxContainer
+var _pvp_lobby := false # the open lobby was made from the PvP panel: put START FREE-FOR-ALL first
+
+
+func _build_pvp_panel(rail: Control) -> void:
+	pvp_panel = VBoxContainer.new()
+	pvp_panel.add_theme_constant_override("separation", 8)
+	pvp_panel.visible = false
+	rail.add_child(pvp_panel)
+	pvp_panel.add_child(UI.label("PVP: FREE-FOR-ALL", 30, BONE))
+	pvp_panel.add_child(UI.label("Everyone for themselves. First to %d kills or most kills in %d minutes." % [PvPData.SCORE_LIMIT, int(PvPData.TIME_LIMIT / 60.0)], 15, Color(0.75, 0.75, 0.7)))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var lab := UI.label("MAP", 14, Color(CYAN, 0.8))
+	lab.custom_minimum_size = Vector2(60, 0)
+	row.add_child(lab)
+	var pick := OptionButton.new()
+	for i in PvPData.MAPS.size():
+		var m: Dictionary = PvPData.MAPS[i]
+		pick.add_item(String(m["title"]), i)
+	pick.selected = clampi(int(Game.settings.get("pvp_map", 0)), 0, PvPData.MAPS.size() - 1)
+	pick.custom_minimum_size = Vector2(330, 40)
+	pick.item_selected.connect(func(i: int):
+		Game.settings["pvp_map"] = i
+		Game.save_settings())
+	row.add_child(pick)
+	pvp_panel.add_child(row)
+	var desc := UI.label("Hollow Star: a derelict carrier in orbit. Long gallery, hangar with high ground, tight tunnels.\nKappa Relay: an open relay station at dusk.", 14, Color(0.65, 0.72, 0.8))
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc.custom_minimum_size = Vector2(420, 0)
+	pvp_panel.add_child(desc)
+	pvp_panel.add_child(_rail_button("C", "CLASS BUILD", "Guns, lethal and three perks. Saved for every match.", _toggle_class_panel))
+	var steam := _rail_button("S", "HOST PVP ON STEAM", "Friends-only Steam lobby: invite friends, then START FREE-FOR-ALL. " + Platform.steam_status, func():
+		_pvp_lobby = true
+		pvp_panel.visible = false
+		_on_steam_host())
+	steam.disabled = not Net.steam_available()
+	pvp_panel.add_child(steam)
+	pvp_panel.add_child(_rail_button("H", "HOST PVP BY IP", "Friends join with your IP address (port %d)." % Net.DEFAULT_PORT, func():
+		_pvp_lobby = true
+		pvp_panel.visible = false
+		_on_host()))
+	pvp_panel.add_child(_rail_button(">", "PRACTICE SOLO", "Jump straight in alone: learn the map and try your class.", func():
+		_apply_name()
+		Net.start_solo()
+		Game.start_pvp(int(Game.settings.get("pvp_map", 0)))))
+	pvp_panel.add_child(_rail_button("<", "BACK", "Back to the main orders.", func():
+		_class_panel.visible = false
+		pvp_panel.visible = false
+		main_panel.visible = true))
+
+
+func _toggle_class_panel() -> void:
+	_class_panel.visible = not _class_panel.visible
+	_refresh_class_panel()
+
+
+func _build_class_panel() -> void:
+	_class_panel = PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.015, 0.02, 0.045, 0.94)
+	sb.border_color = Color(CYAN, 0.45)
+	sb.set_border_width_all(1)
+	sb.set_content_margin_all(16)
+	_class_panel.add_theme_stylebox_override("panel", sb)
+	_class_panel.visible = false
+	_class_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_class_panel.offset_left = -330
+	_class_panel.offset_right = 330
+	_class_panel.offset_top = -270
+	_class_panel.offset_bottom = 270
+	ui.add_child.call_deferred(_class_panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	_class_panel.add_child(v)
+	v.add_child(UI.label("PVP CLASS BUILD", 28, BONE))
+	var names := []
+	for c in PvPData.CLASSES:
+		names.append(String(c["name"]))
+	names.append("Custom")
+	_class_opts["class"] = _class_row(v, "CLASS", names, int(Game.settings.get("pvp_class", 0)) if int(Game.settings.get("pvp_class", 0)) >= 0 else names.size() - 1)
+	var custom: Dictionary = Game.settings.get("pvp_custom", PvPData.CLASSES[0])
+	var gun_names := func(ids: Array) -> Array:
+		return ids.map(func(id): return String(Catalog.weapon(id).get("name", id)))
+	_class_opts["primary"] = _class_row(v, "PRIMARY", gun_names.call(PvPData.PRIMARIES), maxi(0, PvPData.PRIMARIES.find(custom.get("primary", "rifle"))))
+	_class_opts["secondary"] = _class_row(v, "SIDEARM", gun_names.call(PvPData.SECONDARIES), maxi(0, PvPData.SECONDARIES.find(custom.get("secondary", "pistol"))))
+	_class_opts["lethal"] = _class_row(v, "LETHAL", ["Frag grenade", "None"], maxi(0, PvPData.LETHALS.find(custom.get("lethal", "frag"))))
+	var cperks: Array = custom.get("perks", ["scavenger", "steady", "toughness"])
+	for t in 3:
+		var keys: Array = PvPData.PERKS[t].keys()
+		var labels := keys.map(func(k): return String(PvPData.PERKS[t][k]["name"]))
+		var cur := keys.find(cperks[t] if t < cperks.size() else keys[0])
+		_class_opts["perk%d" % t] = _class_row(v, "PERK %d" % (t + 1), labels, maxi(0, cur))
+	_class_desc = UI.label("", 15, Color(0.8, 0.85, 0.9))
+	_class_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_class_desc.custom_minimum_size = Vector2(600, 130)
+	v.add_child(_class_desc)
+	v.add_child(_rail_button("<", "DONE", "Save the build.", func():
+		_class_panel.visible = false, 300))
+	for k in _class_opts:
+		(_class_opts[k] as OptionButton).item_selected.connect(func(_i: int): _save_class())
+
+
+func _class_row(parent: Control, label: String, items: Array, selected: int) -> OptionButton:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 10)
+	var l := UI.label(label, 16, Color(CYAN, 0.85))
+	l.custom_minimum_size = Vector2(120, 0)
+	h.add_child(l)
+	var o := OptionButton.new()
+	for it in items:
+		o.add_item(String(it))
+	o.select(clampi(selected, 0, items.size() - 1))
+	o.custom_minimum_size = Vector2(420, 36)
+	h.add_child(o)
+	parent.add_child(h)
+	return o
+
+
+func _save_class() -> void:
+	var ci: int = (_class_opts["class"] as OptionButton).selected
+	var custom_i := PvPData.CLASSES.size()
+	Game.settings["pvp_class"] = ci if ci < custom_i else -1
+	var perks := []
+	for t in 3:
+		perks.append(PvPData.PERKS[t].keys()[(_class_opts["perk%d" % t] as OptionButton).selected])
+	Game.settings["pvp_custom"] = {"name": "Custom",
+		"primary": PvPData.PRIMARIES[(_class_opts["primary"] as OptionButton).selected],
+		"secondary": PvPData.SECONDARIES[(_class_opts["secondary"] as OptionButton).selected],
+		"lethal": PvPData.LETHALS[(_class_opts["lethal"] as OptionButton).selected],
+		"perks": perks}
+	Game.save_settings()
+	_refresh_class_panel()
+
+
+func _refresh_class_panel() -> void:
+	if _class_desc == null:
+		return
+	var c := Game.pvp_class()
+	var custom := int(Game.settings.get("pvp_class", 0)) < 0
+	for k in ["primary", "secondary", "lethal", "perk0", "perk1", "perk2"]:
+		(_class_opts[k] as OptionButton).disabled = not custom
+	var lines := ["%s  -  %s / %s / %s" % [String(c["name"]).to_upper(), Catalog.weapon(c["primary"])["name"], Catalog.weapon(c["secondary"])["name"], "frag" if c.get("lethal", "") == "frag" else "no lethal"]]
+	if c.has("desc"):
+		lines.append(String(c["desc"]))
+	for pk in c.get("perks", []):
+		var info: Dictionary = PvPData.perk_info(String(pk))
+		lines.append("+ %s: %s" % [info["name"], info["desc"]])
+	if not custom:
+		lines.append("(pick Custom to edit every slot)")
+	_class_desc.text = "\n".join(lines)
+
+
+func _on_steam_host() -> void:
+	_apply_name()
+	var err := Net.steam_host()
+	if err != OK:
+		_show_main(Platform.steam_status)
+		return
+	main_panel.visible = false
+	lobby_panel.visible = true
+	start_button.visible = true
+	invite_button.visible = false
+	lobby_status.text = "Opening a Steam lobby..."
+	lobby_list.text = ""
 
 
 func _on_join() -> void:
@@ -1037,6 +1259,9 @@ func _refresh_lobby() -> void:
 
 func _show_main(msg: String) -> void:
 	_go_setup(false)
+	_pvp_lobby = false
+	if pvp_panel:
+		pvp_panel.visible = false
 	main_panel.visible = true
 	lobby_panel.visible = false
 	message.text = msg
@@ -1422,7 +1647,11 @@ func _build_gunsmith() -> void:
 	grid.columns = 3
 	grid.add_theme_constant_override("h_separation", 5)
 	grid.add_theme_constant_override("v_separation", 5)
-	col.add_child(grid)
+	var scroll := ScrollContainer.new() # 40+ camos: scroll through them
+	scroll.custom_minimum_size = Vector2(420, 330)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.add_child(grid)
+	col.add_child(scroll)
 	for i in Armory.GUN_CAMOS.size():
 		var b := UI.button(String(Armory.GUN_CAMOS[i][0]), func(): _gs_set_camo(i), 134)
 		b.toggle_mode = true

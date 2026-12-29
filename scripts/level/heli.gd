@@ -568,12 +568,19 @@ func _simulate(delta: float) -> void:
 	pos.z = clampf(pos.z, b.position.z - 30.0, b.end.z + 30.0)
 	grounded = test_move(Transform3D(global_transform.basis, pos), Vector3.DOWN * 0.2, null, 0.02) and _vel.length() < 4.0
 	# Tilt: nose down when flying forward, bank when strafing or turning.
+	# A real helicopter tips its rotor disc the way it wants to go, so the
+	# body leans with the speed it has AND with the stick (acceleration):
+	# pushing forward dips the nose hard, pulling back to brake or reverse
+	# rears it up, strafing and turning bank it into the move.
 	var lv := yaw_basis.inverse() * _vel
+	var la := yaw_basis.inverse() * (desired - _vel) # what the stick is asking for
 	var turn := wrapf(view_yaw - _yaw, -PI, PI)
-	var want_tilt := Vector2(clampf(lv.z * 0.014, -0.3, 0.3), clampf(-lv.x * 0.025 - turn * 0.15, -0.35, 0.35))
+	var want_tilt := Vector2(
+		clampf(lv.z * 0.022 + la.z * 0.035, -0.5, 0.42),
+		clampf(-lv.x * 0.05 - la.x * 0.05 - turn * 0.3, -0.5, 0.5))
 	if grounded:
 		want_tilt = Vector2.ZERO
-	_tilt = _tilt.lerp(want_tilt, 1.0 - exp(-3.0 * delta))
+	_tilt = _tilt.lerp(want_tilt, 1.0 - exp(-3.5 * delta))
 	global_transform = _make_transform(pos)
 	net_pos = pos
 	net_yaw = _yaw

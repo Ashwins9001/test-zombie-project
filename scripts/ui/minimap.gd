@@ -53,6 +53,8 @@ func _draw() -> void:
 	var Builder = preload("res://scripts/level/level_builder.gd")
 	var here := Builder.progress_of(path, mp)
 	d = maxf(0.0, here - 70.0)
+	if level.pvp:
+		d = L # no route in a free-for-all
 	while d < minf(L, here + 90.0):
 		var v := _to_map(mp, yaw, Builder.point_at(path, d)) + c
 		if prev != null and (prev - c).length() < R and (v - c).length() < R:
@@ -103,9 +105,15 @@ func _draw() -> void:
 		var v4 := _to_map(mp, yaw, level.truck.global_position)
 		if v4.length() < R:
 			draw_circle(c + v4, 6.0, Color(1.0, 0.6, 0.15))
-	# Teammates.
+	# Teammates (PvP: enemies, only when they fire or your UAV is up).
 	for p in level.get_players():
 		if p == me or p.dead:
+			continue
+		if level.pvp:
+			if level.pvp_match and level.pvp_match.revealed(p):
+				var ve := _to_map(mp, yaw, p.global_position)
+				if ve.length() < R - 3.0:
+					draw_circle(c + ve, 4.5, Color(1.0, 0.2, 0.15))
 			continue
 		var v5 := _to_map(mp, yaw, p.global_position)
 		v5 = v5.limit_length(R - 4.0)

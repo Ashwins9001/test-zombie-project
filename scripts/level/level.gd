@@ -29,6 +29,8 @@ const Hud = preload("res://scripts/ui/hud.gd")
 const NetUtil = preload("res://scripts/net/net_util.gd")
 const Catalog = preload("res://data/catalog.gd")
 const Campaign = preload("res://data/campaign.gd")
+const PvPData = preload("res://data/pvp.gd")
+const PvPMatch = preload("res://scripts/level/pvp_match.gd")
 const Fx = preload("res://scripts/fx/fx.gd")
 const Props = preload("res://scripts/level/props.gd")
 const Mat = preload("res://scripts/fx/materials.gd")
@@ -81,6 +83,9 @@ var _players_spawned := false
 var _spawn_timeout := 12.0
 var _zombie_id := 0
 var _throw_id := 0
+var _throw_owner := {} # throwable id -> peer who threw it (PvP kill credit)
+var pvp := false # free-for-all match (data/pvp.gd); no infected, no story
+var pvp_match: Node = null
 var _proj_id := 0
 var _events_done := {}
 var _fail_t := -1.0
@@ -135,7 +140,11 @@ func _ready() -> void:
 		Game.reset_loadout()
 		Game.in_campaign = true
 		Game.chapter_index = int(Game.cmd.get("chapter", 0))
-	chapter = Game.current_chapter()
+	if Game.mode == "pvp":
+		chapter = PvPData.map(Game.pvp_map)
+		pvp = true
+	else:
+		chapter = Game.current_chapter()
 	_build_environment()
 	nav_region = NavigationRegion3D.new()
 	nav_region.name = "Nav"
@@ -202,7 +211,13 @@ func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	Game.graphics_changed.connect(_apply_graphics)
 	_apply_graphics()
-	_intro_when_loaded()
+	if pvp:
+		pvp_match = PvPMatch.new()
+		pvp_match.level = self
+		add_child(pvp_match)
+		_pvp_when_loaded()
+	else:
+		_intro_when_loaded()
 	if Game.cmd.has("eva_test"): # dev: --eva_test=DIR runs the Kestrel EVA and warp, saving screenshots
 		_dev_eva.call_deferred(String(Game.cmd["eva_test"]))
 	if Game.cmd.has("shot"): # dev flag: --shot=C:/path.png [--shot_delay=S] saves a screenshot, --shot_tp uses third person
@@ -344,8 +359,8 @@ func _build_environment() -> void:
 		env.background_mode = Environment.BG_COLOR
 		env.background_color = Color(0.0, 0.0, 0.004)
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-		env.ambient_light_energy = 0.4
-		_ambient = 0.4
+		_ambient = float(chapter.get("space_ambient", 0.4))
+		env.ambient_light_energy = _ambient
 		env.ambient_light_color = Color(0.8, 0.85, 1.0)
 		env.fog_density = 0.0015
 		_fog_base = 0.0015
@@ -500,14 +515,11 @@ func _add_smog() -> void:
 
 # ---------------------------------------------------------------- infrared sight
 
-## Local: Y toggles the thermal sight. It runs on a battery (about 16 s of
-## use, recharging in 10 s when off). While it's on, the post-process maps the
+## Local: Y toggles the thermal sight. It has no battery: once switched on it
+## stays on for as long as you like, until you press Y again. While it's on, the post-process maps the
 ## picture to a heat palette, fog and smog thin out (thermal sees through
 ## haze), and every enemy and teammate wears the glowing overlay.
 func toggle_thermal() -> void:
-	if not thermal_on and thermal_battery < 0.15:
-		hud.show_center("IR BATTERY LOW", 1.0)
-		return
 	thermal_on = not thermal_on
 	Sfx.play_ui("ads", 2.0)
 	Sfx.play_ui("blink", -14.0)
@@ -515,15 +527,7 @@ func toggle_thermal() -> void:
 
 
 func _tick_thermal(delta: float) -> void:
-	if thermal_on:
-		thermal_battery -= delta / 16.0
-		if thermal_battery <= 0.0:
-			thermal_battery = 0.0
-			thermal_on = false
-			hud.show_center("IR BATTERY DEPLETED", 1.2)
-			_apply_thermal_all()
-	else:
-		thermal_battery = minf(1.0, thermal_battery + delta / 10.0)
+	thermal_battery = 1.0 # unlimited
 	var want := 1.0 if thermal_on else 0.0
 	if absf(_thermal_k - want) < 0.001:
 		return
@@ -1011,6 +1015,17 @@ func _on_nav_baked() -> void:
 
 ## Nothing talks until the level is really there: navigation baked, you've
 ## spawned, and a few frames have rendered (no voices over a loading hitch).
+func _pvp_when_loaded() -> void:
+	cinematic = true
+	var waited := 0.0
+	while waited < 30.0 and not (_nav_baked and local_player != null and is_instance_valid(local_player)):
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	await get_tree().create_timer(0.3).timeout
+	cinematic = false
+	hud.show_center("FREE-FOR-ALL\nFirst to %d kills" % PvPData.SCORE_LIMIT, 3.0)
+
+
 func _intro_when_loaded() -> void:
 	cinematic = true # no events or radio until we're in
 	var waited := 0.0
@@ -1655,12 +1670,17 @@ func _try_spawn_players(force: bool = false) -> void:
 		if heli and Game.cmd.has("heliplay"): # helicopter playtest: start in the helicopter, player 1 at the stick
 			pos = heli.seat(i) if i > 0 else heli.pilot_seat() + Vector3.UP * 0.3
 			yaw = heli.current_yaw()
+		if pvp:
+			var sp: Array = pvp_match.pick_spawn(i)
+			pos = sp[0]
+			yaw = sp[1]
 		if Game.cmd.has("debug"):
 			print("[Debug] spawn %d at %s" % [id, pos])
 		player_spawner.spawn({"peer": id, "name": Net.player_name(id), "look": int(Net.players[id]["index"]), "armor": Net.players[id].get("armor", {}),
 			"pos": pos, "yaw": yaw})
-	_place_screamers()
-	_populate_office()
+	if not pvp:
+		_place_screamers()
+		_populate_office()
 	if heli and Game.cmd.has("heliplay") and multiplayer.is_server():
 		get_tree().create_timer(0.5).timeout.connect(func(): heli.request_pilot(ids[0]))
 	if Game.cmd.has("autodoor") or start_at >= 0.0 or Game.cmd.has("heliplay"): # dev/test flag: open the shelter door automatically
@@ -1888,6 +1908,10 @@ func _blocked_from() -> float:
 
 ## Host: pick a spawn point between min_d and max_d metres from the nearest
 ## survivor that no survivor can currently see. ahead = prefer ahead of the team.
+## Every candidate is snapped onto the navmesh and must have a walkable path
+## to a survivor that is not much longer than the straight line, so infected
+## never appear at the bottom of a crevasse, under a cliff the team is on top
+## of, inside a wall or on a different office floor with no way up.
 func spawn_point_for_director(min_d: float, max_d: float, ahead: bool = false):
 	if heli_active: # the survivors are 30 m up: widen the range so the streets below fill up
 		max_d += 25.0
@@ -1909,19 +1933,76 @@ func spawn_point_for_director(min_d: float, max_d: float, ahead: bool = false):
 			continue
 		candidates.append(p)
 	candidates.shuffle()
-	for i in mini(candidates.size(), 10):
-		var p: Vector3 = candidates[i]
-		var seen := false
-		for pl in (get_players() if not heli_active else []): # from a helicopter everything is "visible"
-			if pl.dead:
-				continue
-			var d: float = pl.global_position.distance_to(p)
-			if d < 35.0 and has_line_of_sight(pl.global_position + Vector3.UP * 1.6, p + Vector3.UP * 1.5):
-				seen = true
-				break
-		if not seen:
-			return p + Vector3(randf_range(-1, 1), 0.05, randf_range(-1, 1))
+	var tries := 0
+	for p in candidates:
+		if tries >= 8:
+			break
+		tries += 1
+		var q = _valid_spawn(p, max_d, true)
+		if q != null:
+			return q
+	# Nothing on the street list works (the team is up a cliff, on an office
+	# floor, in a cave...): sample the navmesh in a ring around a survivor.
+	if heli_active:
+		return null
+	var alive: Array = []
+	for pl in get_players():
+		if not pl.dead:
+			alive.append(pl)
+	if alive.is_empty():
+		return null
+	for i in 14:
+		var pl: Node3D = alive.pick_random()
+		var ang := randf() * TAU
+		var r := randf_range(min_d, minf(max_d, min_d + 22.0))
+		var want := pl.global_position + Vector3(cos(ang) * r, 0.0, sin(ang) * r)
+		if ahead and Builder.progress_of(path, want) < front - 5.0 and i < 8:
+			continue
+		var q = _valid_spawn(want, max_d, false)
+		if q != null:
+			return q
 	return null
+
+
+## Host: snap a wanted spawn spot onto the navmesh and check it is a fair place
+## for an infected to appear: really walkable (close to where we asked), not
+## in sight of anyone, and connected by a sensible path to a survivor.
+func _valid_spawn(want: Vector3, max_d: float, from_list: bool):
+	var map := get_world_3d().navigation_map
+	if not _nav_baked or NavigationServer3D.map_get_iteration_id(map) == 0:
+		return want + Vector3(randf_range(-1, 1), 0.05, randf_range(-1, 1)) if from_list else null
+	var snap := NavigationServer3D.map_get_closest_point(map, want)
+	var flat := Vector2(snap.x - want.x, snap.z - want.z).length()
+	if flat > 2.0:
+		return null # the spot is inside something, or over a drop
+	if from_list and absf(snap.y - want.y) > 3.0:
+		return null # e.g. the bottom of the crevasse
+	var pl = nearest_player(snap)
+	if pl == null:
+		return null
+	var ppos: Vector3 = pl.global_position
+	var straight := snap.distance_to(ppos)
+	if straight > max_d + 10.0 or absf(snap.y - ppos.y) > 9.0 and not heli_active:
+		return null
+	if not heli_active:
+		for other in get_players():
+			if other.dead:
+				continue
+			var od: float = other.global_position.distance_to(snap)
+			if od < 6.0:
+				return null
+			if od < 35.0 and has_line_of_sight(other.global_position + Vector3.UP * 1.6, snap + Vector3.UP * 1.5):
+				return null
+		var target := NavigationServer3D.map_get_closest_point(map, ppos)
+		var route := NavigationServer3D.map_get_path(map, snap, target, true)
+		if route.is_empty() or (route[route.size() - 1] as Vector3).distance_to(target) > 2.5:
+			return null # no way to reach the team from here
+		var length := 0.0
+		for k in route.size() - 1:
+			length += route[k].distance_to(route[k + 1])
+		if length > maxf(straight * 2.2, straight + 25.0):
+			return null # technically connected, but via a huge detour
+	return snap + Vector3(randf_range(-0.4, 0.4), 0.1, randf_range(-0.4, 0.4))
 
 
 func can_carry(item: String) -> bool:
@@ -2001,7 +2082,7 @@ func _tick_events(delta: float) -> void:
 
 
 func _tick_end_conditions(delta: float) -> void:
-	if _finished:
+	if _finished or pvp:
 		return
 	var players := get_players()
 	if players.is_empty():
@@ -2583,7 +2664,7 @@ func _tick_survivors(delta: float) -> void:
 ## pad -> stairwell door -> shelter. Every chapter: the shelter beacon once you're close to it.
 func waypoint() -> Dictionary:
 	var me = local_player
-	if me == null or not is_instance_valid(me) or me.dead:
+	if me == null or not is_instance_valid(me) or me.dead or pvp:
 		return {}
 	var green := Color(0.35, 1.0, 0.5)
 	var amber := Color(1.0, 0.75, 0.3)
@@ -3783,6 +3864,7 @@ func request_throw(kind: String, origin: Vector3, vel: Vector3) -> void:
 	if not multiplayer.is_server():
 		return
 	_throw_id += 1
+	_throw_owner[_throw_id] = Net.sender_id()
 	_spawn_throwable.rpc(kind, _throw_id, origin, vel)
 
 
@@ -3888,6 +3970,9 @@ func _car_boom(id: int) -> void:
 ## Host: a throwable went off.
 func server_detonate(kind: String, id: int, pos: Vector3) -> void:
 	_detonated.rpc(kind, id, pos)
+	if pvp and pvp_match and kind in ["grenade", "shell", "rocket"]:
+		pvp_match.explosion(pos, 7.0 if kind == "grenade" else 5.5, 150.0, int(_throw_owner.get(id, 0)))
+	_throw_owner.erase(id)
 	if kind in ["grenade", "shell", "rocket", "missile"]:
 		var blast_r := 6.0 if kind != "missile" else 11.0
 		for j in _cars.size():

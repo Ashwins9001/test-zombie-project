@@ -54,6 +54,10 @@ var _pickup_count := 0
 
 
 func build(parent: Node3D, ch: Dictionary) -> Dictionary:
+	if ch.get("pvp", false) and ch.get("style", "") == "ship":
+		return preload("res://scripts/level/ship_builder.gd").new().build(parent, ch)
+	if ch.get("pvp", false): # the free-for-all arena has its own builder
+		return preload("res://scripts/level/arena_builder.gd").new().build(parent, ch)
 	base = parent
 	chapter = ch
 	rng.seed = int(ch["seed"])

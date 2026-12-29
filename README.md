@@ -1,6 +1,6 @@
 # Dark Matter
 
-A gritty sci-fi co-op shooter made with [Godot 4.8](https://godotengine.org/) and GDScript. Up to four players fight through a quarantined colony city, up a glacier, through a hospital, across a desert in a war rig, then out to an orbital station and Mars, across six story chapters. Between chapters you buy weapons and supplies.
+A gritty sci-fi co-op shooter made with [Godot 4.8](https://godotengine.org/) and GDScript. Up to four players fight through a quarantined colony city, up a glacier, through a hospital, across a desert in a war rig, then out to an orbital station and Mars, across six story chapters. Between chapters you buy weapons and supplies. There's also a **free-for-all PvP mode** with class builds, perks and killstreaks ([PvP](#pvp-free-for-all)), and co-op or PvP can run **over Steam** so friends join with one click ([Steam](#playing-over-steam)).
 
 > *Tethys Colony. Nine days ago the research ship Saint Veyra fell out of orbit onto Harrow Bay. Whatever it carried grows in the dark, and it glows. The quarantine fleet fires on the city at dawn. The evac hydrofoil Marigold is waiting at the docks.*
 
@@ -25,6 +25,7 @@ Screenshots are taken by the game itself: `--shot=docs/screenshots/x.png --shot_
 
 ### Co-op
 
+* **Host on Steam** (needs Steam running) opens a friends-only Steam lobby: no IP addresses or port forwarding. See [Playing over Steam](#playing-over-steam).
 * **Host Co-op Game** opens a lobby on UDP port 24680. When everyone is in, the host clicks **Start Campaign**.
 * **Join Co-op** connects to the host's IP address. `127.0.0.1` means the same PC.
 * On a home network, use the host's LAN IP. Over the internet, use Tailscale/ZeroTier or forward port 24680.
@@ -41,6 +42,9 @@ Godot_v4.8-stable_win64.exe --path . -- --join=127.0.0.1 --name=Guest
 | Flag | Effect |
 | --- | --- |
 | `--solo`, `--chapter=N` (0-5) | Start the campaign at chapter N |
+| `--pvp [--map=N]` | Start a solo free-for-all (0 = Hollow Star, 1 = Kappa Relay) |
+| `--host --autopvp [--autopvp_delay=S]`, `--pvptest` | Host starts a free-for-all after S seconds / the host deals test damage to the first guest and prints the scores |
+| `--nosteam` | Don't start Steam (run two copies on one PC, or play without your Steam account) |
 | `--start_at=M` | Start M metres along the route (on the truck bed in The Run) |
 | `--heliplay` | Start Mercy General in the gunship's pilot seat |
 | `--autodoor`, `--testhorde`, `--skipcutscene` | Open the shelter door / send a horde / skip cutscenes |
@@ -55,6 +59,58 @@ Godot_v4.8-stable_win64.exe --path . -- --join=127.0.0.1 --name=Guest
 | `--tp=x,y,z,yaw,pitch` | Put player 1 at a spot (degrees), for screenshots |
 | `--shot=C:/x.png --shot_delay=S --shot_quit`, `--shot_tp` | Save a screenshot after S seconds (optionally third person) |
 | `--shot_at=M`, `--shot_turn=R` | Before the screenshot, move to M metres along the route, facing along it (plus R radians) |
+
+## PvP: free-for-all
+
+A pub-shooter mode: everyone for themselves, first to **30 kills** or the most kills after **10 minutes**, then an automatic rematch on the same map 15 s later.
+
+* **Start it:** **P · PVP LOBBY** on the menu. Pick a map, set your class, then **HOST PVP ON STEAM** (invite friends from the lobby), **HOST PVP BY IP**, or **PRACTICE SOLO** to walk the map alone. In the lobby the host clicks **START FREE-FOR-ALL**.
+* **Class builds:** **CLASS BUILD** in the PvP lobby. Pick a ready-made class or **Custom**, then choose a primary, a sidearm, a lethal (frag or none) and one perk from each tier. Your build is saved and every life starts with it.
+
+| Class | Loadout | Perks |
+| --- | --- | --- |
+| Assault | Pulse carbine, VK-9, frag | Scavenger, Steady Aim, Toughness |
+| Rusher | Wasp PDW, VK-9, frag | Lightweight, Quickdraw, Marathon |
+| Marksman | Longwatch rail rifle, Hammer Magnum | Lightweight, Quickdraw, Ghost |
+| Breacher | Breacher shotgun, Hammer Magnum, frag | Flak Jacket, Fast Hands, Marathon |
+| Gunslinger | Twin Wasps, Twin Hammers, frag | Scavenger, Fast Hands, Toughness |
+
+| Tier | Perks |
+| --- | --- |
+| 1 | **Lightweight** (move 10% faster) · **Scavenger** (kills refill your ammo) · **Flak Jacket** (half explosive damage) |
+| 2 | **Quickdraw** (aim 40% faster) · **Fast Hands** (reload and swap 40% faster) · **Steady Aim** (tighter hip fire, 25% less recoil) |
+| 3 | **Ghost** (never on enemy radar) · **Marathon** (unlimited sprint, longer tactical sprint) · **Toughness** (no flinch when shot, health returns sooner) |
+
+* **Killstreaks** (kills without dying): **3 UAV** (every enemy on your radar for 25 s) · **5 Overclock** (faster fire rate and reloads for 20 s) · **7 Aegis Plating** (40% less damage until you die).
+* **Radar:** enemies show as red dots for 2 s after they fire (unless they run Ghost), or all the time while your UAV is up.
+* **Rules:** 100 health that fully regenerates after a few seconds out of fire, headshots ×1.5, knife = one hit, frags hurt everyone (yourself too), 3 s respawn at the spawn furthest from enemies, 2 s spawn protection (it ends if you shoot). Suicides cost a kill unless someone hurt you in the last 5 s; then they get the kill.
+* **HUD:** clock, your score, the leader, active streaks; kill feed (top right); medals (double / triple / fury / frenzy kill, headshot); hold **Tab** for the scoreboard (kills, deaths, K/D, best streak).
+* **Hollow Star** (`scripts/level/ship_builder.gd`, the default map): a derelict carrier in high orbit, 96 × 64 m, with a starfield and the planet outside its windows. It's an original layout built on the habits good arena-shooter maps share:
+  * three lanes with different ranges: the **Observation Gallery** (north: long window, pillars every 8 m to break the long sightlines), the **Hangar** (centre: a docked shuttle blocking the straight line across, catwalks and a bridge over the shuttle for high ground that is exposed from every side, one ramp at opposite ends) and the **Maintenance Tunnels** (south: a 3.3 m ceiling, two parallel corridors with three crossings, red emergency light, staggered crates);
+  * two spawn decks, the **Bridge** (west: raised command dais, viewport) and the **Reactor** (east: a glowing core to fight round), each joined to all three lanes;
+  * side rooms (the **Cargo Hold** and **Medbay**, with glass partitions) for rotating and flanking without crossing the middle;
+  * a waist-high slit window from the Gallery into the Hangar: a risky shortcut sightline;
+  * rotational symmetry, so both halves play the same.
+* **Kappa Relay** (`scripts/level/arena_builder.gd`): an 84 × 84 m relay station on a plateau at dusk, with three lanes:
+  * a raised central plaza with ramps on every side, corner cover and a hologram mast;
+  * two two-storey habs in opposite corners, with inside ramps and upper windows over the plaza;
+  * a container yard under a gantry crane;
+  * a neon-lit covered arcade;
+  * two sniper perches.
+
+  Every walkable surface is a smooth ramp or flat slab, edges are trimmed with neon, and floodlights cast long evening shadows.
+
+## Playing over Steam
+
+The game uses [GodotSteam](https://godotsteam.com/) 4.24 (GDExtension, MIT, in `addons/godotsteam/`) with Steam's free test App ID **480** ("Spacewar"). Any Steam account can use it, with no store page and no fee. Friends see you as "Playing Spacewar".
+
+1. Everyone starts **Steam** first, then the game.
+2. The host clicks **HOST ON STEAM**, then **INVITE STEAM FRIENDS** (or friends right-click the host in their Steam friends list → **Join Game**).
+3. Accepting the invite opens the game straight into the lobby; traffic goes through Steam's relay, so nobody forwards ports. The host then starts the campaign or a free-for-all.
+
+**Your Steam login:** the game never sees or stores a password or token. GodotSteam asks the Steam client that's already running on your PC who is signed in, which is why you're "logged in" automatically. Start with `--nosteam` to play without it.
+
+**Releasing on Steam properly** (your own store page, achievements, the game's own name in friends lists) needs a Steamworks account and the one-off Steam Direct fee. Then set `STEAM_APP_ID` in `autoload/platform.gd` to your App ID and upload the export with SteamPipe.
 
 ## Sharing a playtest build with friends
 
@@ -77,7 +133,9 @@ The game opens on a title screen: the flickering DARK MATTER title split into cy
 
 **Armory** (MMORPG-style character creator): male or female body, six sculpted faces (Blender), skin tone, eye colour (including glowing Cyber Cyan and Infected Red), markings (scar, war paint, cyber lines, freckles), fifteen hairstyles (long, bob, high ponytail, twin tails, pixie, buns, crown braid, crop, undercut, man bun, spiked, slick back, mohawk, long, shaved), hair colour and facial hair. The camera zooms onto the face while you edit it. Then the armour: five sets (Ranger, Vanguard, Wolf, Shade, Synchro) mixed per piece, paint, trim and visor colours. Female armour is moulded Warframe-style (sculpted bust plates, waist taper, faulds, glow lines). Helmets hide all hair.
 
-**Gunsmith:** a camo for every gun, including the cave prototypes and the three wonder weapons (melee weapons keep their own finish): gold, diamond, damascus, carbon, red, blue and orange tiger, digital, dark matter and more.
+**Animated skins** (marked ✦): guns and armour can wear moving, glowing finishes drawn by `shaders/animated_skin.gdshader`: circuit traces with light pulses running along them, flowing molten cracks, rising flames, drifting galaxy nebulae with twinkling stars, rippling aurora, a dark-matter vortex, crackling plasma arcs and a flickering hologram with scanlines. The pattern is projected in the object's own space, so it sticks to the gun or body as it moves. The armour versions are the ✦ entries in the Armory's camo list.
+
+**Gunsmith:** 40+ camos for every gun, including the cave prototypes and the three wonder weapons (melee weapons keep their own finish). The list scrolls. Classics in several colourways: woodland, digital, tiger, hex, carbon, damascus, gold, rose gold, diamond, dark matter. Plus new finishes, some of which glow: neon circuit, molten / plasma lava, galaxy, nebula, dragon scale, chrome, black chrome, marble, aurora, hellfire and blue flame, splinter, zebra and candy stripe.
 
 ## Difficulty
 
@@ -97,12 +155,14 @@ Every key below can be **rebound** in **08 CONTROLS** on the menu (click an acti
 | Action | Key |
 | --- | --- |
 | Move / sprint (uses stamina) / jump | W A S D / Shift / Space |
+| **Tactical sprint** | Double-tap Shift while moving forward (a faster burst, ~2.6 s) |
+| **Mantle** (climb onto a ledge 0.5-2 m high) | Jump into it, or hold Space against it in the air |
 | Crouch, or **slide** while running | C or Ctrl (pressing it just before landing also works) |
 | Slide-cancel (keep your speed) | Jump during a slide (speed boost), or crouch / sprint |
 | Shoot / aim down sights | Left click / Right click |
 | **Melee** (knife slash) | G |
 | Reload | R (guns also reload themselves when empty) |
-| **Infrared sight** (thermal vision, battery-limited) | Y |
+| **Infrared sight** (thermal vision; stays on until you turn it off) | Y |
 | **Build a barricade** | B (uses a barricade kit) |
 | First / third person | T |
 | Flashlight on / off | L |
@@ -117,6 +177,10 @@ Every key below can be **rebound** in **08 CONTROLS** on the menu (click an acti
 **Flying the gunship** (press E at the cockpit door): the mouse steers (the gunship turns to follow your view), W/S forward/back, A/D strafe, Space climb, C/Ctrl descend, Shift boost, left click fires the chin chaingun, **right click fires a missile** (12 on the wing rails; the pods empty as you fire), T switches between the cockpit and a chase camera, E leaves the seat once you've landed (the doors stay shut in flight). Everyone else presses E at the cabin to ride as a door gunner. It flies at a steady 36 km/h (61 with boost). The pilot gets a green helmet display: gun reticle, horizon and pitch ladder, a heading tape, speed, altitude and climb rate, a flight-path marker, and landing cues. In the cockpit view the canopy glass is hidden from the inside so nothing hazes the view.
 
 **Waymarker and minimap:** a pulsing diamond with a label and distance always shows what to do next: open the door / lower the ramp, get on the war rig, climb the ice face, break the ice seal, the next stretch of route with the metres left, the stairwell, the gunship, the beacon, and in the final stand the nearest infected. Off screen it sticks to the edge with an arrow. A round **minimap** (top right) turns with you and shows the route, the waymarker, infected (red; specials orange, bosses big), teammates, the war rig, power-ups, the wonder case and recorders.
+
+**Movement:** coyote time (you can still jump just after running off an edge), jump buffering (a jump pressed just before landing still happens), more air control, a small camera dip on landing, automatic step-up over kerbs, debris and sills up to 35 cm, and constant speed on ramps.
+
+**Gunplay:** each burst has a learnable recoil pattern (the kick climbs over the first eight shots and drifts right then left), and the sights settle most of the way back when you release the trigger. The first shot of a burst is twice as accurate. Reloads hold the gun steady in a canted pose while the hands work, the gun body jolts on each beat (mag out, mag slapped home, slide racked, shell thumbed in, cylinder flicked shut), and the empty magazine tumbles out of view while the hand fetches a fresh one.
 
 Health slowly regenerates up to 60 when you avoid damage for a few seconds. Trauma kits heal the rest. Stims give +40 health and 6 seconds of unlimited stamina.
 
@@ -189,6 +253,7 @@ Set `HARROW_EXPORT=0` to build without exporting. `common.py` holds the shared h
 | --- | --- | --- |
 | `gunship.py` | `gunship.glb` | Vesper's gunship Corvid: armoured hull (boolean-cut cabin and doors), tandem open cockpit, wire-frame glazing, wing pods, chin turret, 4 rail missiles, 5-blade rotor and tail rotor as separate parts the game spins |
 | `characters.py` | `zombie_kit.glb`, `armor_kit.glb` | Parts that attach to the procedural rig (below): gaunt skulls, a fanged jaw, sinewy arms, hooked claws, ribs and a spine ridge for the infected; helmet, visor, cuirass, pauldrons, gauntlets, knee pads and pack for survivors |
+| `bodies.py` | `body_kit.glb` | Sculpted body shells that replace the infected's lathed tubes: three torsos with torn shirts (pecs, shoulder blades, cloth folds, ragged hems, hanging tatters, skin and wounds showing through the tears, exposed ribs), belted cargo trousers, creased trouser legs (one variant torn off at the calf), and laced boots with a sole and toe cap. Survivors get the boots too |
 | `props.py` | `palms.glb`, `rocks.glb`, `wrecks.glb`, `bloom.glb`, `lifeguard.glb` | Palm trees, weathered sandstone rocks, three wrecked cars, glowing Bloom growths (metaballs) and a lifeguard tower |
 | `weapons.py` | `weapons.glb` | Every gun (pistol, revolver, PDW, both shotguns, carbine with ACOG, sniper, rocket launcher) with moving parts as separate nodes (`<gun>__mag`, `__slide`, `__bolt`, `__pump`, `__cylinder`...), plus the knife, gloved hands (grip, support and pointing poses), a bracer, a 12-gauge shell and a speedloader |
 | `cars.py` | `cars.glb` | Sedan, hatchback and pickup, each with a separately pivoted hood so it can blow open; paint is recoloured per car and charred when it explodes |
@@ -201,7 +266,7 @@ Set `HARROW_EXPORT=0` to build without exporting. `common.py` holds the shared h
 
 The techniques: lofted superellipse sections for hulls and limbs (`|x/a|^p + |y/b|^p = 1`; p = 2 is an ellipse, larger p is boxier), Exact booleans for cut-outs, a wireframe modifier for window frames, metaballs for organic growths, displacement noise for rocks, and smooth-by-angle shading.
 
-**How the kits stay animated:** each kit part is modelled in its joint's local space (a skull around the head joint, a forearm hanging down from the elbow) and is simply parented to that joint in `humanoid.gd`, so all the procedural animation (gait, reach, jaw, ragdoll-ish deaths) moves it with no skeleton or animation files. Materials named `Skin`, `Armor` and `Visor` in the glb are swapped at run time for the body's own colours, so every infected and survivor still looks different. Each mesh is loaded once and shared by every body.
+**How the kits stay animated:** each kit part is modelled in its joint's local space (a skull around the head joint, a forearm hanging down from the elbow) and is simply parented to that joint in `humanoid.gd`, so all the procedural animation (gait, reach, jaw, ragdoll-ish deaths) moves it with no skeleton or animation files. Materials named `Skin`, `Shirt`, `Pants`, `Shoes`, `Armor` and `Visor` in the glb are swapped at run time for the body's own colours, so every infected and survivor still looks different. Each mesh is loaded once and shared by every body.
 
 ### Replacing whole characters
 
@@ -238,7 +303,7 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 
 **`net.gd` (Net)** handles hosting, joining and the player list. Hosting makes an `ENetMultiplayerPeer` server on port 24680; joining makes a client. Solo play uses `OfflineMultiplayerPeer`, which makes this instance a one-player server, so solo and co-op run exactly the same code. `players` maps peer id → name and colour index. `sender_id()` wraps `multiplayer.get_remote_sender_id()` (it returns 1 for calls you make to yourself) so RPC handlers can check who's asking.
 
-**`platform.gd` (Platform)** is the seam for Steam. The rest of the game asks it for the player name and to unlock achievements. Without the GodotSteam plugin it returns your settings name and does nothing, so adding Steam later only touches this file and `net.gd`.
+**`platform.gd` (Platform)** wraps Steam (GodotSteam). It starts Steam with App ID 480, runs its callbacks, reads `+connect_lobby` from a Steam invite launch, and gives the player name (your callsign; the Steam name only if you never set one). Without Steam (not running, `--nosteam`, or the addon removed) everything falls back to direct IP. **`net.gd` (Net)** has two transports: ENet over UDP 24680, and Steam (`steam_host` opens a friends-only lobby and a `SteamMultiplayerPeer` host; `steam_join` joins a lobby and connects to its owner; `join_requested` handles "Join Game" from the friends list; `steam_invite` opens the overlay's invite dialog).
 
 **`sfx.gd` (Sfx)** makes every sound effect from maths at startup; the only audio files are the voiceovers. A sound is an array of samples at 22,050 per second, turned into an `AudioStreamWAV`. The building blocks:
 * **Noise** (`randf()*2-1`) for hiss, rain, explosions; **sine** `sin(2π·f·t)` for tones; **envelopes** such as `exp(-k·t)` for a sharp attack and fading tail.
@@ -280,7 +345,7 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 * **Rooftop rescues** (`_tick_rescue`, host): roof n's infected (5 + players, a stalker from roof 2) spawn when the gunship gets within 90 m. Once they're dead and the gunship is grounded within 8 m of the roof's pad, the survivors board (`_rescue_board`): each runs to `heli.door_point()` at 3.8 m/s, then is re-parented to a cabin seat so it flies with the gunship. Mercy General only counts as the destination once every roof is done (`rescues_done`).
 * **Swarms** (`_start_swarm`/`_tick_swarm`): a roar from 70 m ahead, a camera shake, then `count` fast runners (+4 per extra player) from spawn points 20-70 m ahead and `drops` more spawned at the roofline just in front of building facades 8-50 m ahead (`info["roof_points"]`), so they fall into the street. One spawns every 0.12 s, capped at 70 alive.
 * **Atmosphere:** `_add_motes` hangs a world-space particle box (32 × 12 × 32 m, re-centred on the camera each frame, so you move through it) of ash by night or dust by day; a colour ramp makes about 1 in 8 a glowing teal spore, and they fade out within 2.5 m of the lens. `_tick_glimpse` (night only, every 45-90 s): a dark, slightly-too-tall figure appears 20-35 m ahead at the street's edge, only where it's in view but off-centre (`0.55 < forward·to < 0.95`) and in line of sight, and vanishes when you look straight at it (`forward·to > 0.985`, about 10°) or after 1.5-3 s. Nobody else sees it. `_tick_creep` plays a random creep sound 14-30 m away every 18-40 s.
-* **Infrared** (Y, `toggle_thermal`): the post pass maps the picture to a white-hot heat palette, fog and smog thin out, and every enemy and teammate gets the glowing `thermal.gdshader` overlay. It runs on a battery: about 16 s of use, recharging in 10 s while off.
+* **Infrared** (Y, `toggle_thermal`): the post pass maps the picture to a white-hot heat palette, fog and smog thin out, and every enemy and teammate gets the glowing `thermal.gdshader` overlay. No battery: it stays on as long as you like.
 * **Navigation bake:** the moving helicopter and Mercy General's stairwell door are left out of the bake (their collision layer is cleared for the moment the geometry is gathered). The navmesh always contains the doorway, and the closed door just blocks bodies, so opening it needs no rebake.
 
 **`level_builder.gd`** builds the map from the chapter data, deterministically from the seed.
@@ -296,6 +361,7 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 * `_shutter()` is Depot 9's gate; `_place_wrecks()` the truck chapter's car piles.
 
 **`director.gd`** (host) decides when and where enemies appear, the core of the pacing.
+* **Where:** `level.spawn_point_for_director` picks a point min-max metres from the nearest survivor that nobody can see, then `_valid_spawn` snaps it onto the navmesh and rejects it if the snap moved it more than 2 m (inside a wall, over a drop), if it's 3 m off in height (the crevasse floor), more than 9 m above or below the survivor, or if the navmesh path to the survivor is missing or a huge detour (longer than 2.2× the straight line). If no street point fits (the team is up the ice cliff, on an office floor or in a cave), it samples the navmesh in a ring round a survivor instead. So infected always appear where they can actually reach you.
 * Wanderers keep a population ahead of the team.
 * A horde comes every ~2 minutes. Its members spawn one every 0.18 s, which spreads the cost over many frames.
 * A special enemy comes every 25-45 s, picked from the chapter's weighted `specials` table: add up the weights, roll a number in that range, and walk the table until the running total passes it.
@@ -313,7 +379,7 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 * the heading eases toward where the pilot looks (`1 - e^(-1.6·dt)` per tick);
 * the nose dips with forward speed and banks with sideways speed and turning.
 
-`test_move()` checks each step against the world. On contact the motion *slides* along the surface (`v - (v·n)·n` removes the part pointing into it), and a short downward test detects landing. Invisible waist-high walls in the doors are only active in the air. Other machines smoothly chase the replicated position, heading and tilt. The nose gun is a host raycast along the pilot's crosshair direction; everyone draws the tracers. The cockpit is built for the view out: a raked windscreen, a chin window, thin pillars, a dash kept below knee height. From the pilot's eye (pushed forward, right behind the glass) nothing solid blocks roughly 55° above to 55° below the horizon. `set_cockpit_view()` hides the glass panes while you look from inside, so there's no haze or glare. `est_vel` estimates velocity from frame-to-frame movement on every machine; the helmet display uses it. The chase camera sits behind and above, and is pulled in by a raycast if a building is in the way. **Missiles** (right click, `request_missile`): a 0.55 s cooldown, launched from alternating rails at `aim·60 + gunship velocity` m/s; one of the four visible rail missiles disappears per quarter of the 12 spent. A small autopilot (a proportional-derivative steer toward `level.heli_goal()`: aim for the offset, damped by velocity) drives the automated test. It hovers 22 m off and 12 m above a rescue roof, strafes until it's clear, lands, waits for the boarders, then moves on.
+`test_move()` checks each step against the world. On contact the motion *slides* along the surface (`v - (v·n)·n` removes the part pointing into it), and a short downward test detects landing. Invisible waist-high walls in the doors are only active in the air. **Tilt:** the body leans with both its speed and the stick: pitch = `0.022·v_fwd + 0.035·a_fwd` (nose dips hard as you push forward, rears up up to ~24° when you brake or reverse), roll = `-0.05·v_side - 0.05·a_side - 0.3·turn` (banks into strafes and turns, up to ~29°), eased in at `1 - e^(-3.5 dt)`. Other machines smoothly chase the replicated position, heading and tilt. The nose gun is a host raycast along the pilot's crosshair direction; everyone draws the tracers. The cockpit is built for the view out: a raked windscreen, a chin window, thin pillars, a dash kept below knee height. From the pilot's eye (pushed forward, right behind the glass) nothing solid blocks roughly 55° above to 55° below the horizon. `set_cockpit_view()` hides the glass panes while you look from inside, so there's no haze or glare. `est_vel` estimates velocity from frame-to-frame movement on every machine; the helmet display uses it. The chase camera sits behind and above, and is pulled in by a raycast if a building is in the way. **Missiles** (right click, `request_missile`): a 0.55 s cooldown, launched from alternating rails at `aim·60 + gunship velocity` m/s; one of the four visible rail missiles disappears per quarter of the 12 spent. A small autopilot (a proportional-derivative steer toward `level.heli_goal()`: aim for the offset, damped by velocity) drives the automated test. It hovers 22 m off and 12 m above a rescue roof, strafes until it's clear, lands, waits for the boarders, then moves on.
 
 **`barricade.gd`** is the B barricade: a `StaticBody3D` box on the world layer (3.2 × 1.25 m) with planks, posts and a scrap sheet. The navigation mesh is not rebaked when one goes up, so enemies keep pathing straight into it and attack it instead of calmly walking around. Planks fall away as health drops: plank i disappears below `(i+1)/(n+1)` of max health.
 
@@ -409,12 +475,13 @@ prototypes/          The earlier 2D top-down and 3D arena versions (not used by 
 
 **`tools/character_preview.gd`** lines up every character for inspection (`--close --shot` for close-up screenshots). **`tools/gen_voices.py`** collects every spoken line (cutscenes, outros, radio events and boss intros from `data/`, and `show_line`/`_radio` calls with literal text in `scripts/`), maps each speaker to a Windows voice with its own pitch and rate (NARRATOR Richard, COMMAND/RADIO David, MARIGOLD Linda, ROOK Mark, VESPER Zira, MAREN LOG Zira pitched down, SURVIVOR Mark pitched up, bosses Richard deep), and calls **`tools/tts.ps1`**, which renders SSML with the offline Windows speech synthesiser. It only records missing lines and deletes WAVs no line uses any more. Re-run it after editing any dialogue: `python tools/gen_voices.py`.
 
-## Porting to Steam later
+## Steam release checklist
 
-1. Install [GodotSteam](https://godotsteam.com/) (GDExtension) and add a `steam_appid.txt` with your App ID.
-2. `autoload/platform.gd` already detects Steam. Player names and achievements switch over automatically.
-3. In `autoload/net.gd`, replace `ENetMultiplayerPeer` with `SteamMultiplayerPeer` and invite friends through Steam lobbies. The comment there marks the place.
-4. Export: **Project > Export > Add > Windows Desktop**, then upload the build with Steamworks SteamPipe.
+GodotSteam is already installed and wired up (see [Playing over Steam](#playing-over-steam)). For a real store release:
+
+1. Pay the Steam Direct fee and create the app in Steamworks.
+2. Set `STEAM_APP_ID` in `autoload/platform.gd` to your App ID. Achievements are reported automatically once it isn't 480.
+3. Export: **Project > Export > Windows Desktop**. The GodotSteam DLLs (`libgodotsteam…dll`, `steam_api64.dll`) are copied next to the exe automatically. Upload the folder with SteamPipe.
 
 ## Credits
 

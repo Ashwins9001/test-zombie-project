@@ -37,6 +37,10 @@ const ZOMBIE_KIT := "res://assets/models/zombie_kit.glb"
 const ARMOR_KIT := "res://assets/models/armor_kit.glb"
 const HEADS := "res://assets/models/heads.glb"
 const ARMOR_SETS := "res://assets/models/armor_sets.glb"
+const BODY_KIT := "res://assets/models/body_kit.glb" # tools/blender/bodies.py
+var _feet: Array = [] # the placeholder box feet, swapped for Blender boots
+var _body_kit := false
+var _belly := false
 var _hair_mi: MeshInstance3D
 
 var hips: Node3D
@@ -200,7 +204,7 @@ func build(cfg: Dictionary) -> void:
 		var kn := _pivot(hp, Vector3(0, -0.45, 0))
 		_mesh(kn, _sphere(0.052), Vector3.ZERO, Vector3.ONE * lw, pants)
 		_mesh(kn, _lathe([[0.0, 0.06, 0.062], [-0.1, 0.062, 0.07], [-0.3, 0.048, 0.05], [-0.44, 0.038, 0.04]], true), Vector3.ZERO, Vector3.ONE * (0.92 if female else 1.0), pants)
-		_mesh(kn, _box(Vector3(0.11, 0.08, 0.27)), Vector3(0, -0.45, -0.05), Vector3.ONE, shoes)
+		_feet.append(_mesh(kn, _box(Vector3(0.11, 0.08, 0.27)), Vector3(0, -0.45, -0.05), Vector3.ONE, shoes))
 		if side < 0.0:
 			l_hip = hp
 			l_knee = kn
@@ -209,7 +213,10 @@ func build(cfg: Dictionary) -> void:
 			r_knee = kn
 
 	if is_zombie and cfg.get("kit", true):
+		_apply_body_kit(int(cfg.get("rng_seed", 0)), skin, shirt, pants, shoes, cfg.get("belly", false))
 		_apply_zombie_kit(int(cfg.get("rng_seed", 0)))
+	elif not is_zombie:
+		_apply_boots(shoes)
 	if cfg.has("armor_slots") and not kit(ARMOR_SETS).is_empty():
 		_build_armor_slots(cfg["armor_slots"], cfg["armor"], cfg.get("trim", null), cfg.get("visor", null), bool(cfg.get("hide_hair", false)))
 	elif cfg.has("armor") and String(cfg.get("armor_set", "ranger")) != "ranger" and not kit(ARMOR_SETS).is_empty():
@@ -447,14 +454,15 @@ func _build_rot(veins: Material, skin: Material, seed_value: int) -> void:
 			var v := _mesh(el, _capsule(0.008, 0.2), Vector3(rng.randf_range(-0.03, 0.03), -0.13, -0.045), Vector3.ONE, veins)
 			v.rotation.z = rng.randf_range(-0.3, 0.3)
 	_mesh(neck, _capsule(0.01, 0.12), Vector3(0.03, 0.04, -0.045), Vector3.ONE, veins)
-	# Exposed ribs through a torn shirt.
-	if rng.randf() < 0.6:
+	# Exposed ribs through a torn shirt (the sculpted Blender torso has its own).
+	if rng.randf() < 0.6 and not _body_kit:
 		var side := -1.0 if rng.randf() < 0.5 else 1.0
 		_mesh(spine, _box(Vector3(0.14, 0.18, 0.02)), Vector3(side * 0.08, 0.32, -0.135 * bulk), Vector3.ONE, wound)
 		for i in 4:
 			_mesh(spine, _capsule(0.008, 0.11), Vector3(side * 0.08, 0.26 + i * 0.04, -0.142 * bulk), Vector3.ONE, bone).rotation.z = PI / 2.0 + side * 0.25
 	# Blood down the chest from the mouth.
-	_mesh(spine, _capsule(0.012, 0.24), Vector3(rng.randf_range(-0.04, 0.04), 0.42, -0.148 * bulk), Vector3.ONE, wound)
+	if not _body_kit:
+		_mesh(spine, _capsule(0.012, 0.24), Vector3(rng.randf_range(-0.04, 0.04), 0.42, -0.148 * bulk), Vector3.ONE, wound)
 	# Fungal stalks bursting out of the back and head.
 	for i in rng.randi_range(2, 5):
 		var stalk := _mesh(spine, _capsule(0.025, rng.randf_range(0.15, 0.35)), Vector3(rng.randf_range(-0.15, 0.15), rng.randf_range(0.25, 0.55), 0.13 * bulk), Vector3.ONE, skin)
@@ -559,8 +567,50 @@ func _apply_zombie_kit(seed_value: int) -> void:
 		_strip(side[2])
 		_kit_part(side[2], k, "Claw_0", map, mirror * 1.15)
 	_kit_part(spine, k, "SpineRidge_0", map, Vector3(bulk, 1.0, bulk))
-	if absi(seed_value) % 2 == 0:
+	if absi(seed_value) % 2 == 0 and not _belly:
 		_kit_part(spine, k, "Ribs_0", map, Vector3(bulk, 1.0, bulk))
+
+
+## Zombies: sculpted torso (torn shirt, tatters, wounds), belted trousers,
+## creased trouser legs with ragged cuffs and real boots from body_kit.glb,
+## in place of the lathed tubes. Each takes this body's own materials.
+func _apply_body_kit(seed_value: int, skin: Material, shirt: Material, pants: Material, shoes: Material, belly: bool) -> void:
+	var k := kit(BODY_KIT)
+	if k.is_empty():
+		return
+	var map := {"Skin": skin, "Shirt": shirt, "Pants": pants, "Shoes": shoes}
+	var w := Vector3(bulk, 1.0, bulk)
+	_body_kit = true
+	_belly = belly
+	if not female:
+		_strip(spine)
+		_kit_part(spine, k, "Z_Torso_%d" % (int(absi(seed_value) / 3.0) % 3), map, w)
+		if belly:
+			_mesh(spine, _sphere(0.3), Vector3(0, 0.2, -0.12), Vector3(1.1, 1.0, 1.0), skin)
+		_strip(hips)
+		_kit_part(hips, k, "Z_Pelvis_0", map, w)
+	for pair in [[l_hip, l_knee, -1.0], [r_hip, r_knee, 1.0]]:
+		var lw := Vector3(0.95, 1.0, 0.95) if female else Vector3(bulk, 1.0, bulk)
+		_strip(pair[0])
+		_kit_part(pair[0], k, "Z_Thigh_0", map, lw * Vector3(pair[2], 1.0, 1.0))
+		_strip(pair[1])
+		_kit_part(pair[1], k, "Z_Shin_%d" % (int(absi(seed_value) / 7.0) % 2), map, lw * Vector3(pair[2], 1.0, 1.0))
+		_kit_part(pair[1], k, "Boot_0", map, Vector3(pair[2], 1.0, 1.0))
+	_feet.clear()
+
+
+## Survivors: modelled boots instead of the box feet.
+func _apply_boots(shoes: Material) -> void:
+	var k := kit(BODY_KIT)
+	if k.is_empty() or _feet.size() != 2:
+		return
+	for i in 2:
+		var f: MeshInstance3D = _feet[i]
+		var knee := f.get_parent() as Node3D
+		meshes.erase(f)
+		f.free()
+		_kit_part(knee, k, "Boot_0", {"Shoes": shoes}, Vector3(-1.0 if i == 0 else 1.0, 1.0, 1.0))
+	_feet.clear()
 
 
 static func Mat_flat(c: Color, rough: float, metal: float) -> StandardMaterial3D:

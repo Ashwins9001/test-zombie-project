@@ -43,7 +43,7 @@ func _ready() -> void:
 			get_viewport().get_texture().get_image().save_png(String(Game.cmd["shot"]))
 			get_tree().quit())
 	if Game.cmd.has("close"): # --close: camera up close on the zombie faces
-		cam.position = Vector3(1.3, 1.6, 2.0)
+		cam.position = Vector3(float(Game.cmd.get("cx", 1.3)), float(Game.cmd.get("cy", 1.6)), float(Game.cmd.get("cz", 2.0)))
 		cam.fov = 35
 	var jackets := [Color(0.24, 0.26, 0.17), Color(0.36, 0.1, 0.09)]
 	var visors := [Color(0.35, 0.9, 1.0), Color(1.0, 0.55, 0.2)]

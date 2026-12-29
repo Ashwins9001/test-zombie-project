@@ -64,7 +64,30 @@ const VISORS := [
 const SLOTS := ["helmet", "chest", "back", "shoulders", "arms", "legs"]
 const SLOT_NAMES := {"helmet": "HELMET", "chest": "CHEST", "back": "BACK", "shoulders": "SHOULDERS", "arms": "ARMS", "legs": "LEGS"}
 const BODIES := ["male", "female"]
-const CAMOS := ["None", "Woodland", "Digital", "Tiger Stripe", "Urban", "Arctic", "Hex Grid", "Blood Spatter"]
+const CAMOS := ["None", "Woodland", "Digital", "Tiger Stripe", "Urban", "Arctic", "Hex Grid", "Blood Spatter",
+	"Neon Circuit ✦", "Molten ✦", "Galaxy ✦", "Hellfire ✦", "Aurora ✦", "Vortex ✦", "Arc Plasma ✦", "Hologram ✦"]
+## Armour camos from index 8 on are animated: [shader mode, colour a, colour b].
+const ANIM_ARMOR := [["circuit", Color(0.2, 0.95, 1.0), Color(0.1, 0.3, 0.5)], ["lava", Color(1.0, 0.45, 0.08), Color(0.1, 0.03, 0.02)],
+	["galaxy", Color(0.55, 0.25, 0.95), Color(0.1, 0.6, 1.0)], ["flames", Color(1.0, 0.5, 0.05), Color(0.06, 0.03, 0.03)],
+	["aurora", Color(0.1, 0.95, 0.6), Color(0.6, 0.2, 1.0)], ["void", Color(0.6, 0.3, 1.0), Color(0.05, 0.02, 0.1)],
+	["plasma", Color(0.4, 0.8, 1.0), Color(0.05, 0.1, 0.2)], ["holo", Color(0.3, 0.9, 1.0), Color(0.1, 0.3, 0.4)]]
+const ANIM_MODES := {"circuit": 0, "lava": 1, "flames": 2, "galaxy": 3, "aurora": 4, "void": 5, "plasma": 6, "holo": 7}
+static var _anim_cache := {}
+
+
+## An animated finish (shaders/animated_skin.gdshader), shared per look.
+static func animated_material(kind: String, a: Color, b: Color, scl: float) -> ShaderMaterial:
+	var key := "%s|%s|%s|%s" % [kind, a, b, scl]
+	if _anim_cache.has(key):
+		return _anim_cache[key]
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/animated_skin.gdshader")
+	m.set_shader_parameter("mode", int(ANIM_MODES.get(kind, 0)))
+	m.set_shader_parameter("color_a", a)
+	m.set_shader_parameter("color_b", b)
+	m.set_shader_parameter("scale", scl)
+	_anim_cache[key] = m
+	return m
 ## Gunsmith camos, per weapon. [name, pattern, colours..., finish]
 ## pattern: camo kind (as above) or "gold" / "diamond" / "damascus" / "carbon"
 const GUN_CAMOS := [
@@ -83,6 +106,40 @@ const GUN_CAMOS := [
 	["Gold", "gold", Color(1.0, 0.76, 0.3)],
 	["Diamond", "diamond", Color(0.8, 0.92, 1.0)],
 	["Dark Matter", "void", Color(0.5, 0.3, 1.0)],
+	# ---- more colourways of the classics
+	["Jungle Digital", 2, Color(0.25, 0.4, 0.2)],
+	["Night Digital", 2, Color(0.12, 0.14, 0.2)],
+	["Green Tiger", "tiger", Color(0.25, 0.65, 0.15), Color(0.03, 0.05, 0.02)],
+	["Purple Tiger", "tiger", Color(0.5, 0.15, 0.8), Color(0.04, 0.01, 0.06)],
+	["Crimson Hex", 6, Color(0.6, 0.06, 0.08)],
+	["Cobalt Hex", 6, Color(0.1, 0.3, 0.8)],
+	["Red Carbon", "carbon", Color(0.35, 0.04, 0.05)],
+	["Rose Gold", "gold", Color(0.95, 0.6, 0.55)],
+	["Obsidian", "damascus", Color(0.12, 0.1, 0.14)],
+	# ---- new finishes
+	# Animated (shaders/animated_skin.gdshader): these move and glow.
+	["Neon Circuit ✦", "anim_circuit", Color(0.2, 0.95, 1.0)],
+	["Magenta Circuit ✦", "anim_circuit", Color(1.0, 0.25, 0.75)],
+	["Molten ✦", "anim_lava", Color(1.0, 0.45, 0.08)],
+	["Blue Magma ✦", "anim_lava", Color(0.3, 0.6, 1.0)],
+	["Galaxy ✦", "anim_galaxy", Color(0.55, 0.25, 0.95), Color(0.1, 0.6, 1.0)],
+	["Nebula Rose ✦", "anim_galaxy", Color(1.0, 0.3, 0.55), Color(0.95, 0.65, 0.2)],
+	["Aurora ✦", "anim_aurora", Color(0.1, 0.95, 0.6), Color(0.6, 0.2, 1.0)],
+	["Hellfire ✦", "anim_flames", Color(1.0, 0.5, 0.05), Color(0.06, 0.03, 0.03)],
+	["Blue Flame ✦", "anim_flames", Color(0.2, 0.6, 1.0), Color(0.02, 0.03, 0.06)],
+	["Vortex ✦", "anim_void", Color(0.6, 0.3, 1.0)],
+	["Arc Plasma ✦", "anim_plasma", Color(0.4, 0.8, 1.0)],
+	["Hologram ✦", "anim_holo", Color(0.3, 0.9, 1.0)],
+	["Gold Hologram ✦", "anim_holo", Color(1.0, 0.75, 0.3)],
+	["Dragon Scale", "dragon", Color(0.15, 0.55, 0.3), Color(0.9, 0.75, 0.3)],
+	["Ember Scale", "dragon", Color(0.55, 0.08, 0.05), Color(1.0, 0.55, 0.15)],
+	["Chrome", "chrome", Color(0.85, 0.87, 0.9)],
+	["Black Chrome", "chrome", Color(0.15, 0.15, 0.17)],
+	["White Marble", "marble", Color(0.92, 0.91, 0.88), Color(0.35, 0.35, 0.38)],
+	["Jade Marble", "marble", Color(0.25, 0.6, 0.45), Color(0.9, 0.95, 0.9)],
+	["Splinter", "splinter", Color(0.55, 0.5, 0.38), Color(0.2, 0.22, 0.16)],
+	["Zebra", "zebra", Color(0.95, 0.95, 0.95), Color(0.05, 0.05, 0.05)],
+	["Candy Stripe", "candy", Color(1.0, 0.3, 0.6), Color(0.3, 0.9, 1.0)],
 ]
 
 ## Face and hair: sculpted Blender heads, hairstyles, facial hair and
@@ -153,6 +210,10 @@ static func gun_camo_material(index: int) -> Material:
 	if _gun_cache.has(index):
 		return _gun_cache[index]
 	var c: Array = GUN_CAMOS[index]
+	if c[1] is String and String(c[1]).begins_with("anim_"):
+		var am := animated_material(String(c[1]).substr(5), c[2], c[3] if c.size() > 3 else Color(c[2]).darkened(0.6), 9.0)
+		_gun_cache[index] = am
+		return am
 	var m := StandardMaterial3D.new()
 	m.uv1_triplanar = true
 	m.uv1_scale = Vector3(4.0, 4.0, 4.0)
@@ -181,13 +242,30 @@ static func gun_camo_material(index: int) -> Material:
 			"carbon":
 				m.roughness = 0.3
 				m.clearcoat_enabled = true
-			"void":
+			"void", "galaxy", "aurora":
 				m.metallic = 0.6
 				m.roughness = 0.2
 				m.emission_enabled = true
 				m.emission = Color(1, 1, 1)
-				m.emission_energy_multiplier = 1.2
+				m.emission_energy_multiplier = 1.2 if String(pat) == "void" else 0.7
 				m.emission_texture = m.albedo_texture
+			"circuit", "lava", "flames":
+				# Dark body; only the bright lines / cracks / flames glow.
+				m.metallic = 0.5
+				m.roughness = 0.3
+				m.emission_enabled = true
+				m.emission = Color(1, 1, 1)
+				m.emission_energy_multiplier = 2.2
+				m.emission_texture = _glow_mask(String(pat), c[2])
+			"chrome":
+				m.metallic = 1.0
+				m.roughness = 0.04
+			"marble":
+				m.roughness = 0.12
+				m.clearcoat_enabled = true
+			"dragon":
+				m.metallic = 0.7
+				m.roughness = 0.3
 	_gun_cache[index] = m
 	return m
 
@@ -223,6 +301,43 @@ static func _special_texture(kind: String, a: Color, b: Color) -> ImageTexture:
 					var cell := (int(x / 8) + int(y / 8)) % 2
 					var t := fposmod((x if cell == 0 else y) / 8.0, 1.0)
 					c = a.lightened(0.12 * sin(t * PI)) if cell == 0 else a.darkened(0.3).lightened(0.1 * sin(t * PI))
+				"circuit": # dark PCB with glowing traces and pads
+					c = _circuit_px(x, y, a, true)
+				"lava": # black crust, glowing cracks
+					c = _lava_px(n, x, y, a, true)
+				"flames": # licks of fire rising over a dark base
+					c = _flame_px(n, x, y, a, b, true)
+				"galaxy": # deep space with two-colour nebulae and stars
+					var v1 := n.get_noise_2d(x * 0.8, y * 0.8)
+					var v2 := n.get_noise_2d(x * 0.8 + 400.0, y * 0.8 + 200.0)
+					c = Color(0.01, 0.01, 0.03).lerp(a, clampf(v1 * 2.2, 0.0, 1.0)).lerp(b, clampf(v2 * 2.0, 0.0, 0.8))
+					if fposmod(sin(x * 91.3 + y * 17.7) * 43758.5, 1.0) > 0.993:
+						c = Color(1, 1, 1)
+				"aurora": # dark sky with flowing bands of light
+					var v := sin(y * 0.05 + n.get_noise_2d(x * 0.6, y * 0.3) * 6.0)
+					c = Color(0.01, 0.02, 0.05).lerp(a.lerp(b, fposmod(x / 256.0 + v * 0.2, 1.0)), clampf(v * 1.4, 0.0, 1.0))
+				"dragon": # overlapping scales with bright rims
+					var sx := x / 16.0 + (0.5 if int(y / 12) % 2 == 1 else 0.0)
+					var sy := y / 12.0
+					var fx := fposmod(sx, 1.0) - 0.5
+					var fy := fposmod(sy, 1.0)
+					var d := Vector2(fx, (fy - 0.15) * 0.9).length()
+					c = b if absf(d - 0.48) < 0.06 else a.lightened(0.25 * (1.0 - fy)).darkened(0.3 * d)
+				"chrome": # mirror steel with soft horizon banding
+					var v := sin(y * 0.04 + n.get_noise_2d(x, y) * 2.0)
+					c = a.lightened(0.15 * v) if v > 0.0 else a.darkened(0.3 * -v)
+				"marble": # veined stone
+					var v := absf(sin((x + y) * 0.03 + n.get_noise_2d(x * 1.3, y * 1.3) * 8.0))
+					c = b if v < 0.06 else a.darkened(0.08 * (1.0 - v))
+				"splinter": # sharp angular shards
+					var v := n.get_noise_2d(floorf(x / 6.0) * 6.0 * 1.5 + y * 0.2, floorf(y / 3.0) * 3.0 * 0.6)
+					c = b if v > 0.15 else (a.darkened(0.25) if v > -0.05 else a)
+				"zebra": # bold black wavy stripes
+					var v := sin((x + n.get_noise_2d(x * 0.8, y * 0.8) * 40.0) * 0.18)
+					c = b if v > 0.2 else a
+				"candy": # diagonal two-tone stripes with a white pinline
+					var t := fposmod((x + y) / 24.0, 1.0)
+					c = a if t < 0.45 else (Color(1, 1, 1) if t < 0.52 else b)
 				"void": # black with violet nebula veins and a few stars
 					var v := n.get_noise_2d(x, y)
 					c = Color(0.02, 0.01, 0.04).lerp(a, clampf((v - 0.1) * 3.0, 0.0, 1.0))
@@ -230,6 +345,57 @@ static func _special_texture(kind: String, a: Color, b: Color) -> ImageTexture:
 						c = Color(1, 1, 1)
 			img.set_pixel(x, y, c)
 	return ImageTexture.create_from_image(img)
+
+
+## Emission masks: only the glowing parts of circuit / lava / flame skins.
+static func _glow_mask(kind: String, a: Color) -> ImageTexture:
+	var n := FastNoiseLite.new()
+	n.seed = kind.hash()
+	n.frequency = 0.02
+	var S := 256
+	var img := Image.create(S, S, false, Image.FORMAT_RGB8)
+	for y in S:
+		for x in S:
+			var c := Color.BLACK
+			match kind:
+				"circuit":
+					c = _circuit_px(x, y, a, false)
+				"lava":
+					c = _lava_px(n, x, y, a, false)
+				"flames":
+					c = _flame_px(n, x, y, a, Color.BLACK, false)
+			img.set_pixel(x, y, c)
+	return ImageTexture.create_from_image(img)
+
+
+static func _circuit_px(x: int, y: int, a: Color, base: bool) -> Color:
+	var cx := int(x / 32)
+	var cy := int(y / 32)
+	var h := fposmod(sin(cx * 12.99 + cy * 78.23) * 43758.5, 1.0)
+	var lx := x % 32
+	var ly := y % 32
+	var trace := (h < 0.5 and absi(ly - 16) <= 1) or (h >= 0.5 and absi(lx - 16) <= 1) or (h > 0.75 and absi(lx - ly) <= 1)
+	var pad := Vector2(lx - 16, ly - 16).length() < 3.5 and h > 0.3
+	if trace or pad:
+		return a
+	return Color(0.03, 0.05, 0.06) if base else Color.BLACK
+
+
+static func _lava_px(n: FastNoiseLite, x: int, y: int, a: Color, base: bool) -> Color:
+	var v := absf(n.get_noise_2d(x * 1.4, y * 1.4))
+	if v < 0.05:
+		return a.lightened(0.3)
+	if v < 0.1:
+		return a
+	return Color(0.05, 0.04, 0.04).lightened(v * 0.1) if base else Color.BLACK
+
+
+static func _flame_px(n: FastNoiseLite, x: int, y: int, a: Color, b: Color, base: bool) -> Color:
+	var rise := float(y) / 256.0 # flames lick up from the bottom of the texture
+	var v := n.get_noise_2d(x * 1.2, y * 0.5) + (rise - 0.5) * 1.4
+	if v > 0.35:
+		return a.lightened(0.4) if v > 0.6 else a
+	return b if base else Color.BLACK
 
 
 static var _camo_cache := {}
@@ -286,6 +452,9 @@ static func camo_texture(kind: int, base: Color) -> ImageTexture:
 static func skin_material(paint: int, camo: int) -> Material:
 	if camo <= 0:
 		return paint_material(paint)
+	if camo >= 8 and camo - 8 < ANIM_ARMOR.size():
+		var an: Array = ANIM_ARMOR[camo - 8]
+		return animated_material(String(an[0]), an[1], an[2], 4.0)
 	var p: Array = PAINTS[paint]
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = camo_texture(camo, p[1])

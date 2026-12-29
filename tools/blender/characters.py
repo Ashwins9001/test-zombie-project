@@ -116,7 +116,7 @@ def build_zombie_kit():
     for i in range(6):
         x = -0.028 + i * 0.011
         parts.append(cylinder("Fang", col, (x, -0.025, -0.095), (x, 0.002 + (i % 2) * 0.01, -0.097), 0.005, 0.0, BONE, verts=6))
-    parts.append(box("Drool", col, (0.012, -0.085, -0.09), (0.02, 0.07, 0.006), GORE))
+    parts.append(cylinder("Drool", col, (0.012, -0.06, -0.092), (0.016, -0.11, -0.088), 0.005, 0.0015, GORE, verts=6))
     join(parts, "Jaw_0")
 
     # Rib cage pushing out of the chest (spine pivot).

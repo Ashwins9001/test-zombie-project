@@ -14,9 +14,13 @@ extends Node
 ## Solo play uses exactly the same code with an OfflineMultiplayerPeer, which
 ## makes this instance the server of a one-player game.
 ##
-## STEAM: to use Steam networking instead of direct IP, replace the
-## ENetMultiplayerPeer in host()/join() with GodotSteam's SteamMultiplayerPeer
-## (create_host / create_client with a lobby). Everything else stays the same.
+## Two transports, same game code:
+##   * Direct IP (ENetMultiplayerPeer, UDP port 24680): LAN, Tailscale or a
+##     forwarded port.
+##   * Steam (GodotSteam's SteamMultiplayerPeer): the host opens a friends-only
+##     Steam lobby, friends join it from the Steam overlay / friends list or an
+##     invite, and traffic goes through Steam's relay network, so nobody has to
+##     forward ports. See steam_host() / steam_join().
 
 signal players_changed
 signal connected_to_host
@@ -31,6 +35,11 @@ var players := {}
 var local_name := "Survivor"
 var local_armor: Dictionary = {} # Armory loadout (data/armory.gd), sent to the host on join
 var is_online := false
+var is_steam := false
+var lobby_id := 0 # the Steam lobby we're in (0 = none)
+
+signal steam_lobby_ready(lobby: int) # host: the lobby is open, friends can be invited
+signal steam_joining(lobby: int) # a Steam join started (invite, overlay or launch)
 
 
 func _ready() -> void:
@@ -39,6 +48,121 @@ func _ready() -> void:
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
+	_connect_steam.call_deferred()
+
+
+# ---------------------------------------------------------------- Steam
+
+func steam_available() -> bool:
+	return Platform.steam_running and ClassDB.class_exists("SteamMultiplayerPeer")
+
+
+func _connect_steam() -> void:
+	if not steam_available():
+		return
+	var st = Platform.steam
+	st.connect("lobby_created", _on_lobby_created)
+	st.connect("lobby_joined", _on_lobby_joined)
+	st.connect("join_requested", _on_join_requested)
+
+
+## Host over Steam: open a friends-only lobby. The game peer is created once
+## Steam confirms the lobby (_on_lobby_created).
+func steam_host() -> Error:
+	if not steam_available():
+		return ERR_UNAVAILABLE
+	_reset_peer()
+	Platform.steam.createLobby(1, MAX_PLAYERS) # 1 = LOBBY_TYPE_FRIENDS_ONLY
+	return OK
+
+
+func _on_lobby_created(result: int, new_lobby: int) -> void:
+	if result != 1: # Steam.RESULT_OK
+		connection_failed.emit("Steam could not create a lobby (error %d)." % result)
+		return
+	lobby_id = new_lobby
+	var st = Platform.steam
+	st.setLobbyJoinable(lobby_id, true)
+	st.setLobbyData(lobby_id, "game", "dark_matter")
+	st.setLobbyData(lobby_id, "name", "%s's squad" % local_name)
+	st.setRichPresence("connect", "+connect_lobby %d" % lobby_id)
+	var peer = ClassDB.instantiate("SteamMultiplayerPeer")
+	var err: Error = peer.create_host(0)
+	if err != OK:
+		connection_failed.emit("Steam networking failed to start (%d)." % err)
+		return
+	_relay(peer)
+	multiplayer.multiplayer_peer = peer
+	is_online = true
+	is_steam = true
+	players = {1: {"name": local_name, "index": 0, "armor": local_armor}}
+	players_changed.emit()
+	print("[Net] Steam lobby %d open" % lobby_id)
+	steam_lobby_ready.emit(lobby_id)
+
+
+## Join a friend's Steam lobby (from an invite, the overlay or +connect_lobby).
+func steam_join(target_lobby: int) -> Error:
+	if not steam_available():
+		return ERR_UNAVAILABLE
+	_reset_peer()
+	steam_joining.emit(target_lobby)
+	Platform.steam.joinLobby(target_lobby)
+	return OK
+
+
+func _on_lobby_joined(joined: int, _permissions: int, _locked, response: int) -> void:
+	if response != 1: # CHAT_ROOM_ENTER_RESPONSE_SUCCESS
+		var why := {2: "the lobby no longer exists", 4: "the lobby is full", 3: "you're not allowed in", 5: "of an error"}
+		connection_failed.emit("Couldn't join the Steam lobby: %s." % why.get(response, "error %d" % response))
+		return
+	lobby_id = joined
+	var st = Platform.steam
+	var owner := int(st.getLobbyOwner(joined))
+	if owner == Platform.steam_id():
+		return # our own lobby (the host joins it automatically)
+	if String(st.getLobbyData(joined, "game")) not in ["", "dark_matter"]:
+		connection_failed.emit("That lobby is a different game.")
+		st.leaveLobby(joined)
+		lobby_id = 0
+		return
+	var peer = ClassDB.instantiate("SteamMultiplayerPeer")
+	var err: Error = peer.create_client(owner, 0)
+	if err != OK:
+		connection_failed.emit("Steam networking failed to connect (%d)." % err)
+		return
+	_relay(peer)
+	multiplayer.multiplayer_peer = peer
+	is_online = true
+	is_steam = true
+	st.setRichPresence("connect", "+connect_lobby %d" % joined)
+	print("[Net] Joined Steam lobby %d, connecting to host %d" % [joined, owner])
+
+
+func _relay(peer) -> void:
+	if "server_relay" in peer:
+		peer.server_relay = true
+
+
+## A friend clicked "Join Game" on us in the Steam friends list / overlay.
+func _on_join_requested(target_lobby: int, _friend: int) -> void:
+	if get_node("/root/Game").in_campaign:
+		return # finish (or quit) the current game first
+	steam_join(target_lobby)
+
+
+## Open the Steam overlay's invite dialog for our lobby.
+func steam_invite() -> void:
+	if steam_available() and lobby_id != 0:
+		Platform.steam.activateGameOverlayInviteDialog(lobby_id)
+
+
+func _leave_lobby() -> void:
+	if lobby_id != 0 and steam_available():
+		Platform.steam.leaveLobby(lobby_id)
+		Platform.steam.clearRichPresence()
+	lobby_id = 0
+	is_steam = false
 
 
 func start_solo() -> void:
@@ -75,6 +199,7 @@ func join(address: String, port: int = DEFAULT_PORT) -> Error:
 
 
 func leave() -> void:
+	_leave_lobby()
 	_reset_peer()
 	is_online = false
 	players.clear()

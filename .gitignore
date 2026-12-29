@@ -5,3 +5,7 @@
 # Exported builds
 /build/
 *.pck
+
+# Never commit Steam test/dev files
+steam_appid.txt
+*.vdf

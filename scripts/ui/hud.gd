@@ -461,10 +461,8 @@ func _update_local(p, delta: float) -> void:
 		parts.append("[F] FIREBOMB")
 	if p.armor:
 		parts.append("PLATING")
-	# Infrared battery: [Y] IR followed by a 10-segment gauge.
-	var bat: float = level.thermal_battery
-	var segs := int(round(bat * 10.0))
-	parts.append("[Y] IR %s%s%s" % ["|".repeat(segs), ".".repeat(10 - segs), " ON" if level.thermal_on else ""])
+	# Infrared: unlimited, just on or off.
+	parts.append("[Y] IR %s" % ("ON" if level.thermal_on else "OFF"))
 	items_label.text = "   ".join(parts)
 
 	var ads: float = p.view_model.ads_amount() if p.view_model else 0.0

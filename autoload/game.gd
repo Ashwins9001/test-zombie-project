@@ -21,6 +21,8 @@ const SHOP_SCENE := "res://scenes/shop.tscn"
 const SETTINGS_PATH := "user://settings.cfg"
 
 var in_campaign := false
+var mode := "campaign" # or "pvp" (free-for-all, data/pvp.gd)
+var pvp_map := 0 # index into PvP.MAPS
 var chapter_index := 0
 var showing_ending := false
 var money := 0
@@ -116,6 +118,7 @@ func start_campaign(from_chapter: int = 0) -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _begin_campaign(from_chapter: int, diff: int = 1) -> void:
+	mode = "campaign"
 	difficulty = diff
 	reset_loadout()
 	in_campaign = true
@@ -127,6 +130,47 @@ func _load_chapter(index: int) -> void:
 	chapter_index = index
 	_snapshot = {"money": money, "loadout": loadout.duplicate(true)}
 	get_tree().change_scene_to_file(LEVEL_SCENE)
+
+
+# ---------------------------------------------------------------- PvP
+
+## The class this player picked (one of PvP.CLASSES, or the saved custom one).
+func pvp_class() -> Dictionary:
+	var PvP = load("res://data/pvp.gd")
+	var i := int(settings.get("pvp_class", 0))
+	if i >= 0 and i < PvP.CLASSES.size():
+		return PvP.CLASSES[i]
+	var c: Dictionary = settings.get("pvp_custom", {})
+	if c.is_empty():
+		return PvP.CLASSES[0]
+	return c
+
+
+## Host: start (or restart) a free-for-all match for everyone in the lobby.
+func start_pvp(map_index: int = -1) -> void:
+	if map_index < 0:
+		map_index = int(settings.get("pvp_map", 0)) if map_index == -1 else pvp_map
+	if multiplayer.is_server():
+		_begin_pvp.rpc(map_index)
+
+
+@rpc("authority", "call_local", "reliable")
+func _begin_pvp(map_index: int = 0) -> void:
+	pvp_map = map_index
+	mode = "pvp"
+	difficulty = 1
+	in_campaign = true
+	showing_ending = false
+	pvp_loadout()
+	get_tree().paused = false
+	get_tree().change_scene_to_file(LEVEL_SCENE)
+
+
+## Every life in PvP starts from the class build.
+func pvp_loadout() -> void:
+	var c := pvp_class()
+	loadout = {"primary": String(c["primary"]), "secondary": String(c["secondary"]), "special": "", "special_ammo": 0.0,
+		"medkit": 0, "pills": 0, "grenade": 1 if String(c.get("lethal", "none")) == "frag" else 0, "molotov": 0, "armor": false}
 
 
 func server_chapter_complete(alive_peers: Array) -> void:
@@ -204,6 +248,7 @@ func _add_money(amount: int) -> void:
 
 func quit_to_menu(message: String = "") -> void:
 	in_campaign = false
+	mode = "campaign"
 	showing_ending = false
 	menu_message = message
 	Net.leave()

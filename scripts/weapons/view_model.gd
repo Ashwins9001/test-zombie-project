@@ -104,6 +104,16 @@ var _l_upper: MeshInstance3D
 var _held := {} # item name -> MeshInstance3D carried in the left hand
 var _reload_keys: Array = []
 var _spent := false # rocket fired: no warhead until the reload
+# Reload "physics": a damped spring the gun body rides on. Each reload beat
+# (mag out, mag slapped home, slide racked, shell thumbed in) kicks it, so
+# the weapon reacts to the hands instead of floating on a curve.
+var _jolt_p := Vector3.ZERO
+var _jolt_r := Vector3.ZERO
+var _jolt_pv := Vector3.ZERO
+var _jolt_rv := Vector3.ZERO
+var _mag_dropped := false
+var _drops: Array = [] # [node, velocity, spin, age] of spent mags falling out of view
+var ads_time := 0.18
 var _knife_sleeve: MeshInstance3D # re-aimed every frame from the wrist to an off-screen shoulder
 var _arm_sleeve: MeshInstance3D
 
@@ -172,6 +182,7 @@ func on_reload(duration: float) -> void:
 	_reload_sounds = 0
 	_inspect = -1.0
 	_reload_keys = _reload_track(weapon_id) if _lh else []
+	_mag_dropped = false
 
 
 func cancel_reload() -> void:
@@ -414,7 +425,7 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 	_sprint = move_toward(_sprint, 1.0 if sprinting and not aiming else 0.0, delta * 6.0)
 	_slide = move_toward(_slide, 1.0 if sliding else 0.0, delta * 7.0)
 	_crouch = move_toward(_crouch, 1.0 if crouching else 0.0, delta * 6.0)
-	_ads = move_toward(_ads, 1.0 if aiming else 0.0, delta / 0.18) # 0.18 s to raise the sights
+	_ads = move_toward(_ads, 1.0 if aiming else 0.0, delta / ads_time) # 0.18 s to raise the sights (Quickdraw: faster)
 	_retract = lerpf(_retract, clampf(1.0 - (wall_dist - 0.4) / 0.6, 0.0, 1.0), delta * 10.0)
 	_sway = _sway.lerp(Vector2.ZERO, delta * 8.0)
 	_sway = _sway.clamp(Vector2(-0.08, -0.08), Vector2(0.08, 0.08))
@@ -427,7 +438,13 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 	var reload := 0.0
 	if _reload_left > 0.0:
 		_reload_left -= delta
-		reload = sin(clampf(1.0 - _reload_left / _reload_total, 0.0, 1.0) * PI)
+		var rt := clampf(1.0 - _reload_left / _reload_total, 0.0, 1.0)
+		if _reload_keys.is_empty():
+			reload = sin(rt * PI)
+		else:
+			# Hand-animated: snap into the reload pose, hold it steady while the
+			# hands work, then bring the gun back up at the end.
+			reload = smoothstep(0.0, 0.12, rt) * (1.0 - smoothstep(0.88, 1.0, rt))
 		if gun2:
 			reload *= 0.15 # akimbo guns animate their own reload below
 	# A hand-animated reload tilts the gun up and rolls it towards you so you
@@ -482,6 +499,16 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 	# Melee: the gun is shoved down and right, out of the knife's way.
 	if not _reload_keys.is_empty():
 		position += Vector3(-0.08, 0.0, 0.03) * reload
+		# Cant the gun to show the magazine well while the mag is swapped,
+		# then level it for the rack.
+		var rt2 := clampf(1.0 - _reload_left / _reload_total, 0.0, 1.0) if _reload_total > 0.0 else 0.0
+		var well := smoothstep(0.05, 0.18, rt2) * (1.0 - smoothstep(0.66, 0.78, rt2))
+		rotation += Vector3(0.08, -0.12, 0.28) * well
+		position += Vector3(0.02, 0.025, 0.0) * well
+	_tick_jolt(delta)
+	_tick_drops(delta)
+	position += _jolt_p * 0.08
+	rotation += _jolt_r * 0.08
 	position += Vector3(0.14, -0.45, 0.04) * melee_dip
 	rotation += Vector3(-0.35, 0.0, 0.35) * melee_dip
 	_update_knife(delta, melee_k)
@@ -567,8 +594,8 @@ func _animate_specials(delta: float) -> void:
 # ---------------------------------------------------------------- model building
 
 func _build(id: String) -> void:
-	var dark_metal := Mat.surface("rusty_metal_02", 0.6, Color(0.32, 0.32, 0.34), 0.7, 0.85)
-	var polymer := Mat.surface("concrete_wall_008", 0.3, Color(0.13, 0.13, 0.13), 0.85)
+	var dark_metal: Material = Mat.surface("rusty_metal_02", 0.6, Color(0.32, 0.32, 0.34), 0.7, 0.85)
+	var polymer: Material = Mat.surface("concrete_wall_008", 0.3, Color(0.13, 0.13, 0.13), 0.85)
 	var wood := Mat.surface("weathered_planks", 0.5, Color(0.65, 0.42, 0.25), 0.8)
 	var steel := Mat.flat(Color(0.5, 0.5, 0.52), 0.3, 1.0)
 	if gun_loadout != null:
@@ -1204,6 +1231,84 @@ func has_part_sounds() -> bool:
 	return parts.has("mag") or parts.has("cylinder") or (_lh != null and not parts.is_empty())
 
 
+## A reload beat hits the gun: push the spring. pos in metres/s, rot in rad/s.
+func _jolt(pos: Vector3, rot: Vector3) -> void:
+	_jolt_pv += pos
+	_jolt_rv += rot
+
+
+## The gun's reaction to each reload sound: the beat names are shared by
+## every weapon, so one table covers pistols to launchers.
+func _jolt_for(sound: String) -> void:
+	match sound:
+		"mag_out":
+			_jolt(Vector3(0.0, 0.25, 0.0), Vector3(0.9, 0.0, -0.6))
+		"mag_in":
+			_jolt(Vector3(0.0, 0.55, 0.1), Vector3(2.6, 0.0, 0.9)) # slapped home: the gun jumps up
+		"slide_back", "pump_back":
+			_jolt(Vector3(0.05, 0.0, 0.5), Vector3(-1.2, 0.5, -1.4))
+		"slide_fwd", "pump_fwd":
+			_jolt(Vector3(-0.05, 0.1, -0.45), Vector3(1.4, -0.3, 1.0))
+		"bolt_up":
+			_jolt(Vector3.ZERO, Vector3(0.0, 0.0, -1.2))
+		"shell_in":
+			_jolt(Vector3(0.0, 0.12, 0.08), Vector3(0.7, 0.0, 0.2))
+		"cyl_open":
+			_jolt(Vector3(0.0, 0.0, 0.0), Vector3(0.0, 0.0, 2.0))
+		"cyl_close":
+			_jolt(Vector3(0.05, 0.1, 0.0), Vector3(0.6, 0.0, -2.6)) # flicked shut
+		"shells_out":
+			_jolt(Vector3(0.0, 0.3, 0.0), Vector3(-2.2, 0.0, 0.0)) # muzzle up, brass falls out
+		"rocket_load":
+			_jolt(Vector3(0.0, -0.15, 0.25), Vector3(-0.8, 0.0, 0.0))
+
+
+func _tick_jolt(delta: float) -> void:
+	# Stiff, slightly under-damped spring: a quick bounce that settles in ~0.3 s.
+	var k := 260.0
+	var c := 22.0
+	var steps := maxi(1, int(ceil(delta / 0.008)))
+	var h := delta / steps
+	for i in steps:
+		_jolt_pv += (-_jolt_p * k - _jolt_pv * c) * h
+		_jolt_rv += (-_jolt_r * k - _jolt_rv * c) * h
+		_jolt_p += _jolt_pv * h
+		_jolt_r += _jolt_rv * h
+
+
+## The empty magazine falls away out of the bottom of the screen, tumbling,
+## while the hand goes to the belt for a fresh one.
+func _drop_mag() -> void:
+	if display or not parts.has("mag") or not (parts["mag"] is MeshInstance3D):
+		return
+	var src: MeshInstance3D = parts["mag"]
+	var m := MeshInstance3D.new()
+	m.mesh = src.mesh
+	for i in src.get_surface_override_material_count():
+		m.set_surface_override_material(i, src.get_surface_override_material(i))
+	m.material_override = src.material_override
+	_layer(m)
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(m)
+	m.global_transform = src.global_transform
+	_drops.append([m, Vector3(randf_range(-0.15, 0.05), -0.6, 0.15), Vector3(randf_range(-4, 4), randf_range(-2, 2), randf_range(-6, 6)), 0.0])
+
+
+func _tick_drops(delta: float) -> void:
+	for i in range(_drops.size() - 1, -1, -1):
+		var d: Array = _drops[i]
+		var m: MeshInstance3D = d[0]
+		d[3] = float(d[3]) + delta
+		d[1] = (d[1] as Vector3) + Vector3.DOWN * 9.0 * delta
+		if not is_instance_valid(m) or float(d[3]) > 0.9:
+			if is_instance_valid(m):
+				m.queue_free()
+			_drops.remove_at(i)
+			continue
+		m.position += (d[1] as Vector3) * delta
+		m.rotation += (d[2] as Vector3) * delta
+
+
 func _bump(x: float, a: float, b: float) -> float:
 	return sin(PI * clampf((x - a) / maxf(b - a, 0.001), 0.0, 1.0))
 
@@ -1237,7 +1342,13 @@ func _animate_parts(delta: float, off: Dictionary) -> void:
 			var key: Array = _reload_keys[_reload_sounds]
 			if key.size() > 4 and String(key[4]) != "" and not display:
 				Sfx.play_ui(String(key[4]), -4.0, 0.04)
+				_jolt_for(String(key[4]))
 			_reload_sounds += 1
+		# Magazine guns: the old mag is let go just after it clears the well,
+		# and the one that comes back with the hand is a fresh one.
+		if parts.has("mag") and not _mag_dropped and r >= 0.22:
+			_mag_dropped = true
+			_drop_mag()
 		reloading = false # the built-in part motions below stay out of it
 	elif reloading and not display:
 		_reload_part_sounds(r)
@@ -1305,6 +1416,8 @@ func _animate_parts(delta: float, off: Dictionary) -> void:
 		if off.has(part):
 			p += off[part][0]
 			rot += off[part][1]
+		if part == "mag" and tracked and r >= 0.22 and r < 0.4:
+			vis = false # dropped: the hand is still on its way back with the new one
 		if not _rest.has(part) or not (parts[part] is MeshInstance3D):
 			continue # spinning rings / cogs on the wonder weapons animate themselves
 		var rest: Transform3D = _rest[part]
@@ -1322,6 +1435,7 @@ func _reload_part_sounds(r: float) -> void:
 		marks.resize(2)
 	while _reload_sounds < marks.size() and r >= float(marks[_reload_sounds][0]):
 		Sfx.play_ui(String(marks[_reload_sounds][1]), -5.0, 0.04)
+		_jolt_for(String(marks[_reload_sounds][1]))
 		_reload_sounds += 1
 
 

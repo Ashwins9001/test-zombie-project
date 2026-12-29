@@ -48,6 +48,31 @@ const EXHAUSTED_UNTIL := 30.0
 const LAYER_WORLD := 1
 const LAYER_PLAYERS := 2
 const LAYER_ZOMBIES := 4
+const PvP = preload("res://data/pvp.gd")
+# Movement feel (all modes).
+const COYOTE_TIME := 0.12 # you can still jump this long after running off a ledge
+const JUMP_BUFFER := 0.12 # a jump pressed this long before landing still happens
+const TAC_SPRINT_SPEED := 9.6 # double-tap sprint: a short, faster burst
+const TAC_SPRINT_TIME := 2.6
+const MANTLE_MIN := 0.55 # ledges between these heights (above your feet) can be vaulted / climbed
+const MANTLE_MAX := 1.95
+var _coyote := 0.0
+var _jump_buf := 0.0
+var _tac_t := 0.0 # tactical sprint time left
+var _tac_cd := 0.0
+var _sprint_tap := 0.0 # time since the last sprint tap (double-tap detection)
+var _mantle_t := -1.0
+var _mantle_from := Vector3.ZERO
+var _mantle_to := Vector3.ZERO
+var _was_floor := true
+var _fall_speed := 0.0
+var land_dip := 0.0 # camera dip on landing
+# Gunplay: recoil climbs over a burst and mostly recovers when you let go.
+var _burst := 0
+var _burst_t := 0.0
+var _recoil_debt := 0.0 # pitch kicked up by the current burst, recovered after
+var _pvp_killer := 0
+var _pvp_weapon := ""
 const REVIVE_TIME := 4.0
 const SELF_REVIVE_TIME := 5.0
 const HEAL_TIME := 3.0
@@ -195,7 +220,8 @@ func _ready() -> void:
 	collision_layer = LAYER_PLAYERS
 	collision_mask = LAYER_WORLD | LAYER_ZOMBIES
 	floor_max_angle = deg_to_rad(50)
-	floor_snap_length = 0.3
+	floor_snap_length = 0.45
+	floor_constant_speed = true # same speed up and down ramps
 
 	collision = CollisionShape3D.new()
 	capsule = CapsuleShape3D.new()
@@ -268,6 +294,8 @@ func _ready() -> void:
 
 
 func _setup_local() -> void:
+	if level and level.pvp:
+		_apply_pvp_perks()
 	camera = Camera3D.new()
 	camera.fov = _base_fov()
 	camera.near = 0.02
@@ -293,6 +321,8 @@ func _setup_local() -> void:
 
 
 func _load_loadout() -> void:
+	if view_model:
+		view_model.ads_time = 0.11 if perks.has("quickdraw") else 0.18
 	var lo: Dictionary = Game.loadout
 	slots = [lo["primary"], lo["secondary"], lo.get("special", "")]
 	armor = lo["armor"]
@@ -506,6 +536,12 @@ func _local_physics(delta: float) -> void:
 			elif Input.is_action_pressed("crouch"):
 				velocity.y = maxf(velocity.y - 9.0 * delta, -4.0)
 	fire_cooldown -= delta
+	_burst_t -= delta
+	if _burst_t <= 0.0 and _recoil_debt > 0.0001:
+		# Let go of the trigger and the sights settle most of the way back.
+		var rec := _recoil_debt * minf(1.0, delta * 9.0)
+		head.rotation.x = clampf(head.rotation.x - rec * 0.7, deg_to_rad(-88), deg_to_rad(88))
+		_recoil_debt -= rec
 	shove_cooldown -= delta
 	melee_cooldown -= delta
 	_beam_hold -= delta
@@ -543,7 +579,12 @@ func _local_physics(delta: float) -> void:
 
 	# Arcade-style health regeneration up to REGEN_CAP.
 	_since_hurt += delta
-	if not downed and _since_hurt > REGEN_AFTER and health < REGEN_CAP:
+	if level.pvp:
+		# PvP: full health comes back quickly after a few seconds out of fire.
+		var wait := 2.6 if perks.has("toughness") else 3.8
+		if _since_hurt > wait and health < 100.0:
+			health = minf(100.0, health + 40.0 * delta)
+	elif not downed and _since_hurt > REGEN_AFTER and health < REGEN_CAP:
 		health = minf(REGEN_CAP, health + REGEN_RATE * Game.difficulty_value("regen") * delta)
 
 	# --- movement
@@ -604,31 +645,73 @@ func _local_physics(delta: float) -> void:
 					crouched = false
 				var wants_sprint := can_act and Input.is_action_pressed("sprint") and input.y < -0.1
 				sprinting = wants_sprint and not aiming and not crouched and not exhausted and heal_progress <= 0.0 and _sprint_block <= 0.0
+				# Tactical sprint: double-tap sprint while moving forward.
+				_sprint_tap += delta
+				_tac_cd -= delta
+				if can_act and Input.is_action_just_pressed("sprint"):
+					if _sprint_tap < 0.3 and _tac_cd <= 0.0 and input.y < -0.1 and (stamina > 20.0 or perks.has("marathon")):
+						_tac_t = TAC_SPRINT_TIME * (1.4 if perks.has("marathon") else 1.0)
+						_tac_cd = 5.0
+						Sfx.play_ui("cloth", -8.0, 0.1)
+					_sprint_tap = 0.0
+				if not sprinting:
+					_tac_t = 0.0
+				_tac_t -= delta
 				target_speed = WALK_SPEED
 				if sprinting:
 					target_speed = SPRINT_SPEED
+					if _tac_t > 0.0:
+						target_speed = TAC_SPRINT_SPEED * (1.05 if perks.has("marathon") else 1.0)
 				elif crouched:
 					target_speed = CROUCH_SPEED
 				if aiming:
 					target_speed *= ADS_SPEED_MULT
 				if heal_progress > 0.0:
 					target_speed *= 0.35
-				target_speed *= serum_mult("adrenal") * (1.15 if perks.has("swiftness") else 1.0)
+				target_speed *= serum_mult("adrenal") * (1.15 if perks.has("swiftness") else 1.0) * (1.1 if perks.has("lightweight") else 1.0)
 				if level.chapter.has("flood") and global_position.y < float(level.chapter["flood"]) - 0.1:
 					target_speed *= 0.82 # wading through the flood
-				var accel := 12.0 if is_on_floor() else 2.5
+				var accel := 12.0 if is_on_floor() else 4.0 # a bit more air control
 				if _momentum_t > 0.0 and horiz.length() > target_speed:
 					accel = 2.0 # keep slide-cancel momentum for a moment
 				velocity.x = lerpf(velocity.x, wish.x * target_speed, accel * delta)
 				velocity.z = lerpf(velocity.z, wish.z * target_speed, accel * delta)
-				if can_act and is_on_floor() and Input.is_action_just_pressed("jump"):
+				# Jumping forgives a late press (coyote time after leaving a ledge)
+				# and an early one (buffered until you land).
+				if is_on_floor():
+					_coyote = COYOTE_TIME
+				else:
+					_coyote -= delta
+				_jump_buf -= delta
+				if can_act and Input.is_action_just_pressed("jump"):
+					_jump_buf = JUMP_BUFFER
+					if _try_mantle():
+						_jump_buf = 0.0
+				if _jump_buf > 0.0 and _coyote > 0.0 and _mantle_t < 0.0:
+					_jump_buf = 0.0
+					_coyote = 0.0
 					if crouched and _can_stand():
 						crouched = false
 					velocity.y = JUMP_VELOCITY
 					_spend_stamina(JUMP_COST)
+				elif not is_on_floor() and can_act and Input.is_action_pressed("jump") and velocity.y < 1.5 and _mantle_t < 0.0:
+					_try_mantle() # hold jump into a ledge to climb it
 	_update_stamina(delta, sprinting)
 	_update_collision_height(delta)
-	move_and_slide()
+	if _mantle_t >= 0.0:
+		_mantle_tick(delta)
+	else:
+		if not is_on_floor():
+			_fall_speed = maxf(_fall_speed, -velocity.y)
+		_step_up(delta)
+		move_and_slide()
+		if is_on_floor() and not _was_floor:
+			land_dip = clampf(_fall_speed / 14.0, 0.0, 1.0) * 0.12
+			if _fall_speed > 6.0:
+				Sfx.play_ui("footstep", -12.0, 0.1)
+			_fall_speed = 0.0
+		_was_floor = is_on_floor()
+	land_dip = move_toward(land_dip, 0.0, delta * 0.6)
 	move_speed = Vector2(velocity.x, velocity.z).length()
 
 	var target_eye := EYE_HEIGHT
@@ -638,7 +721,7 @@ func _local_physics(delta: float) -> void:
 		target_eye = SLIDE_EYE
 	elif crouched:
 		target_eye = CROUCH_EYE
-	head.position.y = lerpf(head.position.y, target_eye, delta * 10.0)
+	head.position.y = lerpf(head.position.y, target_eye - land_dip, delta * 10.0)
 
 	# Footsteps
 	if is_on_floor() and move_speed > 1.0 and not sliding:
@@ -840,8 +923,8 @@ func _update_stamina(delta: float, sprinting: bool) -> void:
 		stamina = MAX_STAMINA
 		exhausted = false
 		return
-	if sprinting and move_speed > 1.0:
-		stamina = maxf(0.0, stamina - SPRINT_DRAIN * delta * (0.5 if perks.has("endurance") else 1.0))
+	if sprinting and move_speed > 1.0 and not perks.has("marathon"):
+		stamina = maxf(0.0, stamina - SPRINT_DRAIN * delta * (0.5 if perks.has("endurance") else 1.0) * (1.6 if _tac_t > 0.0 else 1.0))
 		_regen_wait = REGEN_DELAY
 	else:
 		_regen_wait -= delta
@@ -865,7 +948,7 @@ func switch_slot(i: int) -> void:
 	weapon_id = slots[i]
 	reload_left = 0.0
 	charge = 0.0
-	fire_cooldown = 0.35
+	fire_cooldown = 0.35 * (0.55 if perks.has("fast_hands") else 1.0)
 	view_model.set_weapon(weapon_id)
 	var w := Catalog.weapon(weapon_id)
 	if String(w["kind"]) in RELOADABLE and ammo[weapon_id][0] <= 0:
@@ -926,7 +1009,7 @@ func start_reload() -> void:
 	if reload_left > 0.0 or float(a[0]) >= float(w["mag"]) - 0.5 or a[1] == 0:
 		return
 	charge = 0.0
-	reload_left = w["reload"] * (0.6 if perks.has("quickhands") else 1.0)
+	reload_left = w["reload"] * (0.6 if perks.has("quickhands") or perks.has("fast_hands") else 1.0) * (0.7 if _overclocked() else 1.0)
 	view_model.on_reload(reload_left)
 	if is_multiplayer_authority() and randf() < 0.35:
 		bark("reload")
@@ -969,7 +1052,9 @@ func _fire() -> void:
 			fire_cooldown = 0.3
 		return
 	a[0] -= 1
-	fire_cooldown = w["rate"]
+	fire_cooldown = w["rate"] * (0.78 if _overclocked() else 1.0)
+	_burst = _burst + 1 if _burst_t > 0.0 else 0
+	_burst_t = float(w["rate"]) + 0.12
 	_sprint_block = 0.3
 	view_model.on_fire()
 	Sfx.play_ui(w["sound"], 1.0 if not w.get("bolt_action", false) else 5.0, 0.04)
@@ -982,14 +1067,23 @@ func _fire() -> void:
 	if weapon_id == "shotgun":
 		get_tree().create_timer(0.35).timeout.connect(func(): Sfx.play_ui("pump", -8.0))
 	var ads: float = view_model.ads_amount()
-	var recoil: float = float(w["recoil"]) * lerpf(1.0, 0.55, ads) * (0.8 if crouched else 1.0)
-	head.rotation.x = clampf(head.rotation.x + recoil, deg_to_rad(-88), deg_to_rad(88))
-	rotate_y(randf_range(-0.4, 0.4) * recoil)
+	var recoil: float = float(w["recoil"]) * lerpf(1.0, 0.55, ads) * (0.8 if crouched else 1.0) * (0.75 if perks.has("steady") else 1.0)
+	# Learnable pattern: the kick climbs over the first shots of a burst and
+	# drifts right-then-left; a little randomness on top.
+	var climb := 1.0 + minf(float(_burst), 8.0) * 0.07
+	var kick := recoil * climb
+	head.rotation.x = clampf(head.rotation.x + kick, deg_to_rad(-88), deg_to_rad(88))
+	_recoil_debt += kick
+	rotate_y((sin(float(_burst) * 0.7) * 0.35 + randf_range(-0.15, 0.15)) * recoil)
 	shake = maxf(shake, minf(recoil * 6.0, 0.5)) # recoil kicks the aim, barely the camera
 
 	var moving := clampf(move_speed / WALK_SPEED, 0.0, 1.0)
 	var spread: float = lerpf(float(w["spread"]), float(w["move_spread"]), moving)
 	spread *= lerpf(float(w.get("hip_penalty", 1.0)), 0.25, ads) # aiming down sights tightens the spread
+	if _burst == 0 and int(w["pellets"]) == 1:
+		spread *= 0.5 # the first shot of a burst goes where you aim
+	if perks.has("steady") and ads < 0.5:
+		spread *= 0.65
 	if crouched and not sliding:
 		spread *= 0.7
 	if sliding:
@@ -1038,12 +1132,27 @@ func _fire_ray(w: Dictionary, spread: float) -> Array:
 	var headshot := false
 	var space := get_world_3d().direct_space_state
 	for i in pierce + 1:
-		var q := PhysicsRayQueryParameters3D.create(from, to, LAYER_WORLD | LAYER_ZOMBIES, exclude)
+		var q := PhysicsRayQueryParameters3D.create(from, to, LAYER_WORLD | LAYER_ZOMBIES | (LAYER_PLAYERS if level.pvp else 0), exclude)
 		var hit := space.intersect_ray(q)
 		if hit.is_empty():
 			break
 		var collider = hit["collider"]
 		end = hit["position"]
+		if level.pvp and collider != null and collider.has_method("pvp_hit"):
+			if collider.dead:
+				exclude.append(collider.get_rid())
+				continue
+			var head_y: float = collider.global_position.y + (collider.head.position.y - 0.2)
+			var is_head_p: bool = end.y > head_y
+			var dist_p := from.distance_to(end)
+			var dmg_p: float = float(w["damage"]) * PvP.DAMAGE_MULT * (PvP.HEADSHOT_MULT if is_head_p else 1.0)
+			if dist_p > max_range * 0.5:
+				dmg_p *= lerpf(1.0, 0.5, (dist_p - max_range * 0.5) / (max_range * 0.5))
+			level.pvp_match.request_damage.rpc_id(1, collider.peer_id, dmg_p, is_head_p, weapon_id)
+			Fx.blood(level.fx_root, end, dir)
+			flesh = true
+			headshot = headshot or is_head_p
+			break
 		if collider != null and collider.has_method("server_hit"):
 			if collider.is_dead():
 				exclude.append(collider.get_rid())
@@ -1072,6 +1181,8 @@ func _fire_ray(w: Dictionary, spread: float) -> Array:
 
 @rpc("authority", "call_remote", "unreliable")
 func _remote_shot(from: Vector3, ends: Array, wid: String) -> void:
+	if level.pvp and level.pvp_match:
+		level.pvp_match.shot_at[peer_id] = Time.get_ticks_msec()
 	var w := Catalog.weapon(wid)
 	Sfx.play_3d(w["sound"], from, 5.0, 0.06, 160.0)
 	_remote_flash = 0.06
@@ -1585,6 +1696,159 @@ func _bark_play(speaker: String, text: String) -> void:
 
 
 @rpc("any_peer", "call_local", "reliable")
+# ---------------------------------------------------------------- PvP
+
+func _overclocked() -> bool:
+	return level != null and level.pvp and level.pvp_match != null and level.pvp_match.overclocked()
+
+
+## Host -> victim (PvP): someone shot / stabbed / fragged you.
+@rpc("any_peer", "call_local", "reliable")
+func pvp_hit(amount: float, attacker: int, head_hit: bool, weapon: String) -> void:
+	if Net.sender_id() != 1 or dead or not is_local:
+		return
+	amount *= level.pvp_match.damage_taken_mult()
+	_since_hurt = 0.0
+	health -= amount
+	damage_flash = 1.0
+	shake = maxf(shake, 1.2 if not perks.has("toughness") else 0.4)
+	if not perks.has("toughness"):
+		head.rotation.x = clampf(head.rotation.x + randf_range(0.01, 0.03), deg_to_rad(-88), deg_to_rad(88)) # flinch
+	Sfx.play_ui("hurt", -6.0)
+	if health <= 0.0:
+		health = 0.0
+		dead = true
+		downed = false
+		sliding = false
+		reload_left = 0.0
+		_pvp_killer = attacker
+		_pvp_weapon = weapon
+		level.pvp_match.on_local_death(attacker, weapon)
+		level.pvp_match.report_death.rpc_id(1, attacker, head_hit, weapon)
+
+
+## Host -> player (PvP): back in, fresh class loadout, at a safe spawn.
+@rpc("any_peer", "call_local", "reliable")
+func pvp_respawn(pos: Vector3, yaw: float) -> void:
+	if Net.sender_id() != 1 or not is_local:
+		return
+	Game.pvp_loadout()
+	dead = false
+	downed = false
+	health = 100.0
+	stamina = MAX_STAMINA
+	exhausted = false
+	_since_hurt = 99.0
+	_apply_pvp_perks()
+	_load_loadout()
+	teleport_to(pos)
+	rotation.y = yaw
+	head.rotation.x = 0.0
+	level.pvp_match.on_local_respawn()
+
+
+func _apply_pvp_perks() -> void:
+	perks.clear()
+	for k in Game.pvp_class().get("perks", []):
+		perks[String(k)] = true
+	if view_model:
+		view_model.ads_time = 0.11 if perks.has("quickdraw") else 0.18
+
+
+## Vault or climb onto a ledge in front of you (chest-high walls, crates,
+## container tops): a short, smooth lift instead of a jump-and-pray.
+func _try_mantle() -> bool:
+	if _mantle_t >= 0.0 or crouched or sliding or downed or dead:
+		return false
+	var fwd := -global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	var space := get_world_3d().direct_space_state
+	var base := global_position
+	# Something solid right in front at knee-to-chest height...
+	var q := PhysicsRayQueryParameters3D.create(base + Vector3.UP * 0.7, base + Vector3.UP * 0.7 + fwd * 0.9, LAYER_WORLD, [get_rid()])
+	var wall := space.intersect_ray(q)
+	if wall.is_empty():
+		q = PhysicsRayQueryParameters3D.create(base + Vector3.UP * 1.4, base + Vector3.UP * 1.4 + fwd * 0.9, LAYER_WORLD, [get_rid()])
+		wall = space.intersect_ray(q)
+		if wall.is_empty():
+			return false
+	# ...with a top we can stand on.
+	var over: Vector3 = (wall["position"] as Vector3) + fwd * 0.45
+	q = PhysicsRayQueryParameters3D.create(Vector3(over.x, base.y + MANTLE_MAX + 0.4, over.z), Vector3(over.x, base.y + 0.3, over.z), LAYER_WORLD, [get_rid()])
+	var top := space.intersect_ray(q)
+	if top.is_empty():
+		return false
+	var h: float = (top["position"] as Vector3).y - base.y
+	if h < MANTLE_MIN or h > MANTLE_MAX or (top["normal"] as Vector3).y < 0.7:
+		return false
+	# Room to stand up there?
+	var shape := SphereShape3D.new()
+	shape.radius = 0.35
+	var sq := PhysicsShapeQueryParameters3D.new()
+	sq.shape = shape
+	sq.collision_mask = LAYER_WORLD
+	sq.transform = Transform3D(Basis(), (top["position"] as Vector3) + Vector3.UP * 1.0)
+	if not space.intersect_shape(sq, 1).is_empty():
+		return false
+	_mantle_from = global_position
+	_mantle_to = (top["position"] as Vector3) + Vector3.UP * 0.05
+	_mantle_t = 0.0
+	velocity = Vector3.ZERO
+	Sfx.play_ui("cloth", -4.0, 0.1)
+	shake = maxf(shake, 0.6)
+	return true
+
+
+## Walk straight over small lips (kerbs, debris, door sills, ramp seams)
+## instead of stopping dead: if moving would hit something, try the same
+## move from STEP_HEIGHT higher and, if that's clear, drop onto the top.
+const STEP_HEIGHT := 0.35
+func _step_up(delta: float) -> void:
+	if not is_on_floor() or velocity.y > 0.5:
+		return
+	var motion := Vector3(velocity.x, 0, velocity.z) * delta
+	if motion.length() < 0.001:
+		return
+	var xf := global_transform
+	if not test_move(xf, motion):
+		return
+	var up := Vector3.UP * STEP_HEIGHT
+	if test_move(xf, up):
+		return
+	var raised := xf.translated(up)
+	var ahead := motion.normalized() * maxf(motion.length(), 0.08)
+	if test_move(raised, ahead):
+		return # a real wall, not a step
+	var col := KinematicCollision3D.new()
+	var moved := raised.translated(ahead)
+	if test_move(moved, -up * 1.05, col):
+		if col.get_normal().y < 0.7:
+			return # landing on a slope too steep to stand on
+		var drop := col.get_travel()
+		var new_pos := moved.origin + drop
+		if new_pos.y - xf.origin.y > 0.03:
+			global_position = Vector3(xf.origin.x, new_pos.y + 0.01, xf.origin.z)
+			land_dip = maxf(land_dip, 0.03) # a small dip so the step is felt, not jarring
+
+
+func _mantle_tick(delta: float) -> void:
+	var dur := 0.32 if (_mantle_to.y - _mantle_from.y) < 1.2 else 0.5
+	_mantle_t += delta / dur
+	var t := clampf(_mantle_t, 0.0, 1.0)
+	# Up first, then over the lip.
+	var up := smoothstep(0.0, 0.7, t)
+	var over := smoothstep(0.35, 1.0, t)
+	global_position = Vector3(lerpf(_mantle_from.x, _mantle_to.x, over), lerpf(_mantle_from.y, _mantle_to.y + 0.15, up) - 0.15 * over, lerpf(_mantle_from.z, _mantle_to.z, over))
+	velocity = Vector3.ZERO
+	if t >= 1.0:
+		_mantle_t = -1.0
+		global_position = _mantle_to
+		var fwd := -global_transform.basis.z
+		velocity = Vector3(fwd.x, 0, fwd.z) * 3.0 # keep moving
+		_was_floor = true
+
+
 func receive_damage(amount: float) -> void:
 	if Net.sender_id() != 1 or dead or (level and level.cinematic) or Game.cmd.has("god"): # --god: dev flag, take no damage
 		return
@@ -1695,6 +1959,16 @@ func _melee() -> void:
 			z.server_knock.rpc_id(1, (to.normalized() + forward).normalized(), 4.5, MELEE_DAMAGE, peer_id)
 			Fx.blood(level.fx_root, z.global_position + Vector3.UP * 1.2, forward)
 			hits += 1
+	if level.pvp:
+		for p in level.get_players():
+			if p == self or p.dead:
+				continue
+			var tp: Vector3 = p.global_position - global_position
+			if absf(tp.y) < 1.5 and Vector2(tp.x, tp.z).length() < MELEE_RANGE + 0.4 and forward.dot(Vector3(tp.x, 0, tp.z).normalized()) > 0.4:
+				level.pvp_match.request_damage.rpc_id(1, p.peer_id, 105.0, false, "melee")
+				Fx.blood(level.fx_root, p.global_position + Vector3.UP * 1.3, forward)
+				hits += 1
+				break
 	if hits > 0:
 		level.hud.show_hit(false)
 		Sfx.play_ui("hit_flesh", -3.0)
