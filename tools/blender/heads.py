@@ -402,6 +402,38 @@ def build_hair(col):
         top = on_skull(sx * 0.06, 0.1, 0.02 + sz * 0.06, 0.012)
         p.append(strand("L", col, [top, top + Vector((sx * 0.035, -0.06, 0.02)), top + Vector((sx * 0.04, -0.13, 0.025)), top + Vector((sx * 0.035, -0.16, 0.02))], 0.022, 0.008, 0.45))
     H["H_LongM"] = join(p, "H_LongM")
+    # ---- v2.2 styles ----
+    # Long Waves (female): long hair in loose S-waves past the shoulders.
+    p = [scalp("Shell", col, base, 0.01)]
+    for k in range(11):
+        a = -1.35 + k * 0.27
+        sx, sz = math.sin(a), math.cos(a)
+        top = on_skull(sx * 0.065, 0.1, -0.01 + sz * 0.08, 0.012)
+        pts = [top]
+        for j in range(1, 6):
+            w = 0.012 * math.sin(j * 1.6 + k)
+            pts.append(top + Vector((sx * (0.03 + 0.006 * j) + w, -0.05 * j, 0.015 + 0.004 * j)))
+        p.append(strand("W", col, pts, 0.022, 0.006, 0.5, twist=0.4))
+    H["H_Waves"] = join(p, "H_Waves")
+    # Side Braid (female): hair gathered over one shoulder in a thick plait.
+    p = [scalp("Shell", col, base, 0.009)]
+    for k in range(10):
+        c = Vector((0.07 + 0.012 * k, 0.04 - 0.034 * k, -0.02 - 0.006 * k))
+        p.append(sphere("Plait", col, tuple(c), 0.024 - 0.0012 * k, HAIR, scale=(1.0, 1.25, 0.9), segs=10))
+    p.append(cylinder("Tie", col, (0.19, -0.3, -0.08), (0.195, -0.315, -0.082), 0.012, 0.012, DARK, verts=10))
+    p.append(strand("Sweep", col, [on_skull(-0.04, 0.11, -0.06), Vector((0.03, 0.2, -0.1)), Vector((0.08, 0.14, -0.08)), Vector((0.09, 0.06, -0.04))], 0.024, 0.01, 0.4))
+    H["H_SideBraid"] = join(p, "H_SideBraid")
+    # Buzz Fade (male): a very short, even buzz with a hard line-up.
+    p = [scalp("Buzz", col, lambda q: hairline(q, 0.08, 0.02, -0.04), 0.004)]
+    H["H_Buzz"] = join(p, "H_Buzz")
+    # Curls (male or female): a crown of tight curls, short at the sides.
+    p = [scalp("Shell", col, lambda q: hairline(q, 0.076, 0.02, -0.04), 0.01)]
+    for k in range(34):
+        a = k * 2.399 # golden angle: an even spread over the crown
+        r = 0.085 * math.sqrt((k + 0.5) / 34)
+        c = on_skull(math.cos(a) * r, 0.13, math.sin(a) * r, 0.018)
+        p.append(sphere("Curl", col, tuple(c), 0.019, HAIR, scale=(1.0, 0.8, 1.0), segs=8))
+    H["H_Curls"] = join(p, "H_Curls")
     # ---- Facial hair (male) ----
     def jaw_pred(lo, hi, wide=1.0):
         return lambda q: q.y < hi and q.y > lo and (q.z < 0.03) and not (abs(q.x) < 0.026 and -0.07 < q.y < -0.048 and q.z < -0.07)
@@ -411,6 +443,14 @@ def build_hair(col):
         shell_region(hn + "_Beard", hn, fv, lambda q: q.y < -0.01 and q.z < 0.035 and abs(q.x) > 0.0 and not (abs(q.x) < 0.024 and -0.069 < q.y < -0.05), 0.007, HAIR, col)
         shell_region(hn + "_Goatee", hn, fv, lambda q: q.z < -0.05 and abs(q.x) < 0.03 and -0.11 < q.y < -0.042 and not (abs(q.x) < 0.024 and -0.069 < q.y < -0.05), 0.005, HAIR, col)
         shell_region(hn + "_Stubble", hn, fv, lambda q: q.y < -0.015 and q.z < 0.035 and not (abs(q.x) < 0.024 and -0.069 < q.y < -0.05), 0.0012, DARK, col)
+        # Boxed beard: a short, squared-off full beard with a crisp cheek line.
+        shell_region(hn + "_Boxed", hn, fv, lambda q: q.y < -0.025 and q.z < 0.02 and not (abs(q.x) < 0.024 and -0.069 < q.y < -0.05), 0.0045, HAIR, col)
+        # Chin strap: a narrow band along the jawline only.
+        shell_region(hn + "_Strap", hn, fv, lambda q: q.y < -0.03 and q.z < 0.03 and (q.y < -0.085 or abs(q.x) > 0.055), 0.004, HAIR, col)
+        # Long beard: the full beard plus a heavy fall below the chin.
+        lb = shell_region(hn + "_LongBeard", hn, fv, lambda q: q.y < -0.01 and q.z < 0.035 and not (abs(q.x) < 0.024 and -0.069 < q.y < -0.05), 0.009, HAIR, col)
+        fall = sphere("Fall", col, (0, -0.15, -0.075), 1.0, HAIR, scale=(0.055, 0.07, 0.04), segs=14)
+        join([lb, fall] if lb else [fall], hn + "_LongBeard")
     return H
 
 

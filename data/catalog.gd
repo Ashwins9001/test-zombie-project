@@ -68,10 +68,66 @@ const WEAPONS := {
 		"spread": 0.002, "move_spread": 0.04, "pellets": 1, "range": 220.0, "recoil": 0.035, "pierce": 5,
 		"ads_fov": 20.0, "scope": true, "hip_penalty": 3.0,
 	},
+	"dmr": {
+		"name": "Vanta Marksman", "slot": 0, "kind": "gun", "model": "dmr", "sound": "shot_magnum",
+		"damage": 72.0, "rate": 0.22, "auto": false, "mag": 20, "reserve": 160, "reload": 2.5,
+		"spread": 0.003, "move_spread": 0.03, "pellets": 1, "range": 160.0, "recoil": 0.03, "pierce": 3,
+		"ads_fov": 40.0, "desc": "Semi-automatic marksman rifle. Fast, accurate, hits like a magnum.",
+	},
+	"lmg": {
+		"name": "Bulwark LMG", "slot": 0, "kind": "gun", "model": "lmg", "sound": "shot_rifle",
+		"damage": 30.0, "rate": 0.075, "auto": true, "mag": 120, "reserve": 480, "reload": 4.2,
+		"spread": 0.022, "move_spread": 0.06, "pellets": 1, "range": 100.0, "recoil": 0.009, "pierce": 2,
+		"ads_fov": 55.0, "desc": "A 120-round drum. Plant your feet and hold the line.",
+	},
+	"machine_pistol": {
+		"name": "Kite Machine Pistol", "slot": 1, "kind": "gun", "model": "machine_pistol", "sound": "shot_smg",
+		"damage": 16.0, "rate": 0.055, "auto": true, "mag": 30, "reserve": -1, "reload": 1.6,
+		"spread": 0.03, "move_spread": 0.04, "pellets": 1, "range": 50.0, "recoil": 0.006, "pierce": 1,
+		"ads_fov": 64.0, "desc": "Full-auto sidearm. Replaces your pistol. Unlimited spare mags.",
+	},
+	# Ripcord Sawcarbine: a carbine with a chain blade under the barrel. Left
+	# click fires; hold right click to rev the blade (no fuel: it never runs dry).
+	"sawcarbine": {
+		"name": "Ripcord Sawcarbine", "slot": 0, "kind": "sawgun", "model": "sawcarbine", "sound": "shot_rifle",
+		"damage": 30.0, "rate": 0.085, "auto": true, "mag": 45, "reserve": 360, "reload": 2.4,
+		"spread": 0.012, "move_spread": 0.04, "pellets": 1, "range": 100.0, "recoil": 0.011, "pierce": 2,
+		"ads_fov": 0.0, "saw_damage": 280.0, "saw_range": 2.2,
+		"desc": "Carbine with a chain blade underneath. Shoot, then hold right click and carve.",
+	},
+	# ---- Heavy melee (primary slot). Short reach, brutal hits; kills tear them apart.
+	"cleaver": {
+		"name": "Butcher Cleaver", "slot": 0, "kind": "melee", "model": "cleaver", "sound": "sword_swing",
+		"damage": 150.0, "mag": 1, "reserve": -1, "auto": true, "range": 2.0, "force": 6.0,
+		"swing": 0.62, "gib": 0.7, "ads_fov": 0.0,
+		"desc": "A heavy cleaver. Fast chops; every third one takes a limb.",
+	},
+	"sledge": {
+		"name": "Breach Sledge", "slot": 0, "kind": "melee", "model": "sledge", "sound": "sword_swing",
+		"damage": 260.0, "mag": 1, "reserve": -1, "auto": true, "range": 2.2, "force": 16.0,
+		"swing": 1.0, "gib": 0.9, "ads_fov": 0.0,
+		"desc": "A demolition sledgehammer. Slow. Nothing gets back up.",
+	},
+	"machete": {
+		"name": "Ash Machete", "slot": 0, "kind": "melee", "model": "machete", "sound": "sword_swing",
+		"damage": 115.0, "mag": 1, "reserve": -1, "auto": true, "range": 1.9, "force": 4.0,
+		"swing": 0.48, "gib": 0.5, "ads_fov": 0.0,
+		"desc": "Light and quick. Cuts through necks.",
+	},
+	# Solace Arc Blade (original design): a single straight amber hard-light
+	# blade on an angular hilt. Left click: melee combo. Right click: throw a
+	# crescent slash-wave that cuts through everything in a line.
+	"arcblade": {
+		"name": "Solace Arc Blade", "slot": 0, "kind": "arcblade", "model": "arcblade", "sound": "sword_swing",
+		"damage": 170.0, "mag": 1, "reserve": -1, "auto": true, "range": 2.3, "force": 9.0,
+		"swing": 0.55, "gib": 0.8, "ads_fov": 0.0,
+		"wave_damage": 140.0, "wave_range": 22.0, "wave_width": 1.8, "wave_cd": 1.3,
+		"desc": "Hard-light blade. Left click to cut; right click to hurl a slash-wave down the street.",
+	},
 	# ---- Heavy starters (primary slot, refillable at ammo piles)
 	"chainsword": {
 		"name": "Revenant Chainsword", "slot": 0, "kind": "chainsword", "model": "chainsword", "sound": "sword_swing",
-		"damage": 110.0, "rate": 0.55, "mag": 1, "reserve": -1, "auto": true, "range": 3.6,
+		"damage": 120.0, "rate": 0.55, "mag": 1, "reserve": -1, "auto": true, "range": 2.6,
 		"saw_damage": 220.0, "force": 6.0, "ads_fov": 0.0,
 		"desc": "A greatsword with a chainsaw edge. Click to cleave, hold right click to rev the chain and grind through them.",
 	},
@@ -116,7 +172,7 @@ const WEAPONS := {
 	"ripsaw": {
 		"name": "Ripsaw", "slot": 2, "kind": "launcher", "model": "ripsaw", "sound": "launcher",
 		"damage": 380.0, "rate": 0.75, "mag": 10, "reserve": 0, "auto": false,
-		"saw_damage": 260.0, "fuel": 100.0, "saw_drain": 9.0,
+		"saw_damage": 260.0, "fuel": 100.0, "saw_drain": 4.0, "saw_regen": 6.0, # the saw refuels while idle
 		"ads_fov": 0.0, "desc": "Left click lobs explosive shells. Hold right click to rev the chainsaw.",
 	},
 	"furnace": {
@@ -133,7 +189,9 @@ const WEAPONS := {
 }
 
 ## Guns on the rack in the chapter 1 shelter. Take one, swap any time.
-const STARTER_WEAPONS := ["chainsword", "smg", "akimbo_smg", "shotgun", "sniper", "rifle", "torch", "helion", "rocket"]
+const STARTER_WEAPONS := ["arcblade", "chainsword", "sawcarbine", "smg", "akimbo_smg", "shotgun", "sniper", "rifle", "dmr", "lmg", "torch", "helion", "rocket", "cleaver", "sledge", "machete", "machine_pistol"]
+## Guns that turn up as random drops (crates, fallen troopers, power-up caches).
+const DROP_WEAPONS := ["smg", "shotgun", "rifle", "dmr", "lmg", "sawcarbine", "auto_shotgun", "sniper", "machine_pistol", "cleaver", "sledge", "machete", "akimbo_smg", "arcblade"]
 ## Specials that can turn up in side alleys and boss arenas.
 const SPECIAL_WEAPONS := ["lance", "ripsaw", "furnace", "breaker"]
 
@@ -180,6 +238,16 @@ const ENEMIES := {
 	"ravager": {"name": "Ravager", "hp": 420.0, "walk": 1.5, "run": 11.0, "damage": 14.0, "attack_rate": 1.4, "scale": 1.35, "reward": 90, "chaser": true},
 	# Leaper: long limbs, red eyes; jumps up onto the rig's bed.
 	"leaper": {"name": "Leaper", "hp": 90.0, "walk": 2.0, "run": 10.5, "damage": 7.0, "attack_rate": 0.8, "scale": 1.05, "reward": 40, "chaser": true},
+	# Hexer: a spellcaster. Keeps its distance and casts a glowing sigil under
+	# you; a second later it erupts (move!). Every few casts it calls a ring of them.
+	"hexer": {"name": "Hexer", "hp": 120.0, "walk": 1.0, "run": 3.2, "damage": 6.0, "attack_rate": 1.0, "scale": 1.05, "reward": 70,
+		"keep_away": 15.0, "cast_rate": 4.5, "cast_damage": 26.0, "cast_radius": 2.8, "cast_delay": 1.15},
+	# Skitter: small, starved and quick; comes in packs inside the hordes.
+	"skitter": {"name": "Skitter", "hp": 40.0, "walk": 2.2, "run": 9.0, "damage": 4.0, "attack_rate": 0.45, "scale": 0.74, "reward": 15, "chaser": true},
+	# Shellback: a hunched brute with a slab of bone plate grown over its
+	# chest and head. Shots from the front barely scratch it: flank it.
+	"shellback": {"name": "Shellback", "hp": 380.0, "walk": 1.2, "run": 4.2, "damage": 16.0, "attack_rate": 1.5, "scale": 1.2, "reward": 80,
+		"front_armor": 0.35},
 	"screamer": {"name": "Screamer", "hp": 70.0, "walk": 1.0, "run": 7.0, "damage": 6.0, "attack_rate": 0.7, "scale": 0.95, "reward": 40},
 	# Bosses
 	"shrieker": {"name": "The Shrieker", "hp": 2400.0, "walk": 2.0, "run": 6.2, "damage": 14.0, "attack_rate": 1.2, "scale": 1.5, "reward": 300,

@@ -169,7 +169,7 @@ func build(cfg: Dictionary) -> void:
 
 
 	for side in [-1.0, 1.0]:
-		var sh := _pivot(spine, Vector3((0.19 if female else 0.235 * bulk) * side, 0.49, 0))
+		var sh := _pivot(spine, Vector3((0.178 if female else 0.24 * bulk) * side, 0.49, 0))
 		var ls := (0.86 if female else lerpf(1.0, bulk, 0.6))
 		# Tapered limbs; the joint fillers sit just inside the segments' round
 		# ends so they only show in the crook of a bent joint, never as balls.
@@ -290,6 +290,12 @@ func _build_sculpted_head(hk: Dictionary, head_id: String, skin: Material, hair:
 				_beard_full = _kit_part(head, hk, head_id + "_Goatee", {"Hair": hair})
 			3:
 				_beard_full = _kit_part(head, hk, head_id + "_Beard", {"Hair": hair})
+			4:
+				_beard_full = _kit_part(head, hk, head_id + "_Boxed", {"Hair": hair})
+			5:
+				_beard_full = _kit_part(head, hk, head_id + "_Strap", {"Hair": hair})
+			6:
+				_beard_full = _kit_part(head, hk, head_id + "_LongBeard", {"Hair": hair})
 
 
 ## The base colour of a noise-textured material (Mat.organic): the middle of its ramp.

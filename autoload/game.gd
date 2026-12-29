@@ -2,7 +2,7 @@ extends Node
 ## Global game state that survives scene changes. Autoloaded as "Game".
 ##
 ## Owns: campaign progress, your money and loadout, settings, and the flow
-##   menu -> chapter (level.tscn) -> shop (shop.tscn) -> next chapter ... -> ending
+##   menu -> chapter (level.tscn) -> next chapter ... -> ending (shop.tscn shows only the ending now)
 ##
 ## Scene changes are driven by the host via RPCs so every peer moves together.
 ## Money and loadout are kept per player on that player's own machine (co-op, so
@@ -36,7 +36,7 @@ var menu_message := "" # shown on the menu after e.g. a disconnect
 var settings := {"mouse_sensitivity": 1.0, "volume": 0.8, "fullscreen": false, "name": "Survivor",
 	"fov": 95.0, "vsync": true, "render_scale": 1.0, "preset": 2,
 	"shadows": true, "volumetric_fog": true, "reflections": true, "ssao": true, "bloom": true,
-	"film_fx": true, "msaa": false, "aniso": true, "brightness": 1.0, "ssil": true,
+	"film_fx": true, "msaa": false, "aniso": true, "brightness": 1.0, "ssil": true, "auto_perf": true,
 	"ink": true, "lofi": true, "smog": true, "difficulty": 1, "binds": {}, "armor": {"set": "ranger", "paint": 0, "trim": 0, "visor": 1}}
 
 ## Graphics presets: [shadows, volumetric_fog, reflections, ssao, bloom, film_fx, msaa, aniso, render_scale]
@@ -55,6 +55,7 @@ var _snapshot := {} # money/loadout at chapter start, restored if the team wipes
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	print("[Dark Matter] ", preload("res://data/version.gd").label())
 	if DisplayServer.get_name() != "headless":
 		DisplayServer.window_set_title("Dark Matter")
 	_parse_args()
@@ -77,8 +78,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func reset_loadout() -> void:
 	money = Catalog.MONEY["start"]
-	loadout = {"primary": "", "secondary": "pistol", "special": "", "special_ammo": 0.0,
+	loadout = {"primary": "", "primary2": "", "primary3": "", "secondary": "pistol", "special": "", "special_ammo": 0.0,
 		"medkit": 0, "pills": 1, "grenade": 0, "molotov": 0, "armor": false}
+	var sp := String(settings.get("start_primary", "")) if settings else ""
+	if sp != "" and Catalog.WEAPONS.has(sp):
+		loadout["primary"] = sp # the Loadout page's "start with" pick
 	stats = {"kills": 0, "specials": 0, "headshots": 0, "downs": 0, "bosses": 0}
 	seen_cutscenes.clear()
 
@@ -95,7 +99,7 @@ const DIFFICULTY_DESC := ["Enemies are weaker and hit softer. Hordes are smaller
 const DIFFICULTY_TABLE := {
 	"enemy_hp": [0.7, 1.0, 1.45, 2.0],
 	"player_damage": [0.55, 1.0, 1.5, 2.2],
-	"horde": [0.7, 1.0, 1.3, 1.7],
+	"horde": [0.8, 1.0, 1.5, 2.0],
 	"regen": [1.3, 1.0, 0.8, 0.5],
 }
 var difficulty := 1
@@ -113,7 +117,8 @@ func is_last_chapter() -> bool:
 func start_campaign(from_chapter: int = 0) -> void:
 	if not multiplayer.is_server():
 		return
-	_begin_campaign.rpc(from_chapter, int(settings.get("difficulty", 1)))
+	var diff := int(cmd.get("difficulty", settings.get("difficulty", 1))) # --difficulty=N: dev override
+	_begin_campaign.rpc(from_chapter, diff)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -190,8 +195,13 @@ func _chapter_complete(alive_peers: Array) -> void:
 	if showing_ending:
 		Platform.unlock_achievement("CAMPAIGN_COMPLETE")
 	shop_ready.clear()
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	get_tree().change_scene_to_file(SHOP_SCENE)
+	if showing_ending: # the finale: shop.tscn shows the ending screen
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		get_tree().change_scene_to_file(SHOP_SCENE)
+		return
+	# No shop between chapters: everyone goes straight on to the next one
+	# (this RPC reaches every peer, so each loads it itself).
+	_load_chapter(chapter_index + 1)
 
 
 func server_restart_chapter() -> void:
@@ -373,14 +383,17 @@ func _setup_input() -> void:
 	_keys("reload", [KEY_R])
 	_keys("interact", [KEY_E])
 	_keys("weapon_primary", [KEY_1])
-	_keys("weapon_secondary", [KEY_2])
-	_keys("weapon_special", [KEY_3])
+	_keys("weapon_primary2", [KEY_2])
+	_keys("weapon_primary3", [KEY_3])
+	_keys("weapon_secondary", [KEY_4])
+	_keys("weapon_special", [KEY_5])
 	_keys("use_medkit", [KEY_H])
 	_keys("use_pills", [KEY_Q])
 	_keys("throw_grenade", [KEY_X])
 	_keys("melee", [KEY_G])
 	_keys("infrared", [KEY_Y])
-	_keys("throw_molotov", [KEY_F])
+	_keys("throw_molotov", [KEY_K])
+	_keys("ability", [KEY_F])
 	_keys("shove", [KEY_Z])
 	_keys("inspect", [KEY_V])
 	_keys("flashlight", [KEY_L])
@@ -396,9 +409,9 @@ func _setup_input() -> void:
 ## Rebindable actions, in the order the Controls screen lists them.
 const REBINDABLE := [["move_forward", "Move forward"], ["move_back", "Move back"], ["move_left", "Move left"], ["move_right", "Move right"],
 	["jump", "Jump"], ["sprint", "Sprint"], ["crouch", "Crouch / slide"], ["shoot", "Shoot"], ["aim", "Aim down sights"],
-	["reload", "Reload"], ["interact", "Use / revive"], ["melee", "Melee"], ["shove", "Shove"], ["weapon_primary", "Primary weapon"],
-	["weapon_secondary", "Sidearm"], ["weapon_special", "Special weapon"], ["use_medkit", "Trauma kit"], ["use_pills", "Combat stim"],
-	["throw_grenade", "Frag grenade"], ["throw_molotov", "Firebomb"], ["barricade", "Build barricade"], ["infrared", "Infrared sight"],
+	["reload", "Reload"], ["interact", "Use / revive"], ["melee", "Melee"], ["shove", "Shove"], ["weapon_primary", "Primary weapon 1"],
+	["weapon_primary2", "Primary weapon 2"], ["weapon_primary3", "Primary weapon 3"], ["weapon_secondary", "Sidearm"], ["weapon_special", "Special weapon"], ["use_medkit", "Trauma kit"], ["use_pills", "Combat stim"],
+	["throw_grenade", "Frag grenade"], ["throw_molotov", "Firebomb"], ["ability", "Class ability"], ["barricade", "Build barricade"], ["infrared", "Infrared sight"],
 	["flashlight", "Flashlight"], ["camera_toggle", "First / third person"], ["inspect", "Inspect weapon"]]
 
 ## Saved binds are {action: "k:<physical keycode>" or "m:<mouse button>"}.
@@ -406,6 +419,9 @@ func apply_binds() -> void:
 	var binds: Dictionary = settings.get("binds", {}) if settings.get("binds", {}) is Dictionary else {}
 	for action in binds.keys():
 		if not InputMap.has_action(action):
+			continue
+		# v2.2 moved sidearm / special to 4 / 5: drop old saved binds still on 2 / 3.
+		if action in ["weapon_secondary", "weapon_special"] and String(binds[action]) in ["k:%d" % KEY_2, "k:%d" % KEY_3]:
 			continue
 		var ev := decode_bind(String(binds[action]))
 		if ev == null:

@@ -134,6 +134,12 @@ func setup(data: Dictionary, lvl) -> void:
 	if _space_drift:
 		_float_base = position.y - 2.5
 	_climb = data.get("climb", false)
+	if data.has("climb_xf"): # its own wall (the office windows), not the Ascent's ice face
+		_climb_xf = data["climb_xf"]
+		_climb_h = float(data.get("climb_h", 4.0))
+		_climb_halfw = float(data.get("climb_halfw", 0.9))
+		_climb_win = int(data.get("climb_win", -1))
+		_climb_own = true
 	if data.get("dormant", false):
 		state = State.DORMANT
 	elif data.get("aggro", false):
@@ -260,6 +266,15 @@ func _build_body() -> void:
 			cfg["bulk"] = 0.72
 			cfg.erase("hair")
 			growths = 3
+		"hexer":
+			cfg["skin"] = Mat.organic(Color(0.5, 0.46, 0.52), 0.25, 0.3, 0.45, 0.4, 512)
+			cfg["shirt"] = Mat.organic(Color(0.22, 0.04, 0.12), 0.4, 0.5, 0.95, 0.0, 513) # a ragged robe
+			cfg["pants"] = cfg["shirt"]
+			cfg["eyes"] = Mat.emissive(Color(1.0, 0.3, 0.75), 5.0)
+			cfg["long_sleeves"] = true
+			cfg["bulk"] = 0.8
+			cfg.erase("hair")
+			growths = 6
 		"berserker":
 			cfg["bulk"] = 1.3
 			cfg["armor"] = Mat.surface("rusty_metal_02", 0.8, Color(0.22, 0.2, 0.2), 0.6, 0.7)
@@ -294,6 +309,25 @@ func _build_body() -> void:
 			cfg["bulk"] = 0.8
 			cfg.erase("hair")
 			growths = 3
+		"skitter": # gaunt and grey, all ribs, white eyes
+			cfg["skin"] = Mat.organic(Color(0.6, 0.6, 0.58), 0.3, 0.5, 0.5, 0.35, 530)
+			cfg["shirt"] = cfg["skin"]
+			cfg["pants"] = Mat.organic(Color(0.2, 0.18, 0.17), 0.6, 0.8, 0.95, 0.0, 531)
+			cfg["eyes"] = Mat.emissive(Color(0.9, 0.95, 1.0), 3.0)
+			cfg["long_sleeves"] = false
+			cfg["bulk"] = 0.62
+			cfg.erase("hair")
+			growths = 1
+		"shellback": # bone plate over the chest and skull
+			cfg["bulk"] = 1.45
+			cfg["skin"] = Mat.organic(Color(0.4, 0.34, 0.32), 0.4, 0.6, 0.5, 0.3, 532)
+			cfg["shirt"] = cfg["skin"]
+			cfg["armor"] = Mat.organic(Color(0.82, 0.78, 0.66), 0.15, 0.3, 0.35, 0.0, 533) # bone
+			cfg["visor"] = Mat.organic(Color(0.75, 0.7, 0.6), 0.15, 0.4, 0.35, 0.0, 534)
+			cfg["eyes"] = Mat.emissive(Color(1.0, 0.55, 0.1), 3.0)
+			cfg["long_sleeves"] = false
+			cfg.erase("hair")
+			growths = 9
 		"matriarch":
 			cfg["bulk"] = 1.3
 			cfg["belly"] = true
@@ -317,7 +351,7 @@ func _build_body() -> void:
 	var hb := Humanoid.new()
 	hb.build(cfg)
 	hb.arms_forward = rng.randf() < 0.55 and zombie_type == "husk"
-	hb.hunch = rng.randf_range(0.1, 0.4) + (0.35 if zombie_type in ["stalker", "screamer", "shrieker", "leaper"] else 0.0)
+	hb.hunch = rng.randf_range(0.1, 0.4) + (0.35 if zombie_type in ["stalker", "screamer", "shrieker", "leaper", "skitter"] else 0.0) + (0.5 if zombie_type == "shellback" else 0.0)
 	hb.head_tilt = rng.randf_range(-0.5, 0.5)
 	hb.limp = rng.randf() if rng.randf() < 0.25 and not is_boss else 0.0
 	hb.scale = Vector3.ONE * scale_f
@@ -426,6 +460,23 @@ func _build_body() -> void:
 			sp2.position = Vector3(0, 0.1 + k2 * 0.08, -0.13)
 			sp2.rotation.x = -0.9
 			hb.spine.add_child(sp2)
+	if zombie_type == "hexer": # burning sigils hover over both hands
+		for side in [-1.0, 1.0]:
+			var orb := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			sm.radius = 0.09
+			sm.height = 0.18
+			orb.mesh = sm
+			orb.material_override = Mat.emissive(Color(1.0, 0.3, 0.75), 6.0)
+			orb.position = Vector3(side * 0.42, 1.05, -0.25)
+			orb.add_to_group("hex_orb")
+			add_child(orb)
+		var hl := OmniLight3D.new()
+		hl.light_color = Color(1.0, 0.3, 0.75)
+		hl.light_energy = 1.4
+		hl.omni_range = 5.0
+		hl.position = Vector3(0, 1.2, -0.2)
+		add_child(hl)
 	if zombie_type == "phaser": # a cold violet glow that gives it away in the dark
 		var pl := OmniLight3D.new()
 		pl.light_color = Color(0.65, 0.4, 1.0)
@@ -523,6 +574,39 @@ func _build_wisp() -> void:
 	light.light_energy = 1.6
 	light.omni_range = 6.0
 	body.add_child(light)
+
+
+## Holdouts: show this one through walls for `t` seconds (a red glow drawn
+## over everything) so the last few of a wave can always be found.
+static var _reveal_mat: StandardMaterial3D
+var _reveal_until := 0
+
+
+func reveal(t: float) -> void:
+	if body == null or not is_instance_valid(body):
+		return
+	if _reveal_mat == null:
+		_reveal_mat = StandardMaterial3D.new()
+		_reveal_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_reveal_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_reveal_mat.no_depth_test = true
+		_reveal_mat.albedo_color = Color(1.0, 0.15, 0.1, 0.28)
+		_reveal_mat.render_priority = 10
+	var was_on := _reveal_until > Time.get_ticks_msec()
+	_reveal_until = Time.get_ticks_msec() + int(t * 1000.0)
+	if was_on:
+		return
+	_set_overlay(body, _reveal_mat)
+	get_tree().create_timer(t + 0.1).timeout.connect(func():
+		if is_instance_valid(self) and Time.get_ticks_msec() >= _reveal_until and body and is_instance_valid(body):
+			_set_overlay(body, null))
+
+
+func _set_overlay(n: Node, m: Material) -> void:
+	if n is GeometryInstance3D:
+		(n as GeometryInstance3D).material_overlay = m
+	for c in n.get_children():
+		_set_overlay(c, m)
 
 
 func is_dead() -> bool:
@@ -676,6 +760,8 @@ func _server_tick(delta: float) -> void:
 	_tick_burn(delta)
 
 	retarget_t -= delta
+	if target != null and is_instance_valid(target) and target.get("cloaked"):
+		retarget_t = 0.0 # lost a cloaked Wraith: look for someone else
 	if retarget_t <= 0.0:
 		retarget_t = 0.8
 		if state != State.LUNGE and state != State.CHARGE:
@@ -816,6 +902,23 @@ func _tick_chase(delta: float) -> float:
 				special_cd = randf_range(4.5, 7.5)
 				if _blink_behind(target):
 					return 0.0
+		"hexer":
+			# Cast a sigil under the target when it can see them, then back off.
+			if special_cd <= 0.0 and dist < 32.0 and not target.downed and level.has_line_of_sight(global_position + Vector3.UP * 1.5, tpos + Vector3.UP):
+				special_cd = float(stats["cast_rate"]) * randf_range(0.8, 1.2)
+				_casts += 1
+				var lead: Vector3 = (target as CharacterBody3D).velocity * 0.5 # aim a little ahead of a runner
+				lead.y = 0.0
+				level.server_hex_cast(tpos + lead, float(stats["cast_radius"]), float(stats["cast_delay"]), float(stats["cast_damage"]))
+				if _casts % 3 == 0: # every third cast: a ring of sigils round them
+					for k in 4:
+						var a := k * TAU / 4.0 + randf() * 0.5
+						level.server_hex_cast(tpos + Vector3(cos(a), 0, sin(a)) * 4.0, float(stats["cast_radius"]) * 0.8, float(stats["cast_delay"]) + 0.4, float(stats["cast_damage"]) * 0.7)
+				_play_sound.rpc("whisper", 6.0)
+				_face(tpos, delta, 20.0)
+				return 0.0
+			if dist < float(stats["keep_away"]) * 1.4:
+				return _keep_distance(delta, to, dist, float(stats["keep_away"]))
 		"matriarch":
 			_matriarch_specials()
 		"shrieker":
@@ -833,7 +936,9 @@ func _tick_chase(delta: float) -> float:
 
 	if flying:
 		return _fly_toward(delta, tpos + Vector3.UP * WISP_HEIGHT, float(stats["run"]))
-	if stats.get("chaser", false) and dist >= attack_range:
+	# Chasers sprint straight at you, but only on the same level: if you're a
+	# floor up (the office, a roof) they follow the navmesh up the stairs.
+	if stats.get("chaser", false) and dist >= attack_range and absf(tpos.y - global_position.y) < 1.5:
 		return _chase_direct(delta, to, dist, tpos)
 	if _space_drift and dist >= attack_range: # drifting in across the hull, straight at you
 		var d := Vector3(to.x, 0.0, to.z).normalized()
@@ -1038,6 +1143,10 @@ func _status_visual() -> void:
 		Fx.burst(level.fx_root, global_position + Vector3.UP, Color(0.6, 0.9, 1.0), 24)
 
 
+var _stuck_t := 0.0
+var _stuck_pos := Vector3.ZERO
+
+
 func _path_to(delta: float, tpos: Vector3, spd: float) -> float:
 	repath_t -= delta
 	if repath_t <= 0.0:
@@ -1049,6 +1158,22 @@ func _path_to(delta: float, tpos: Vector3, spd: float) -> float:
 	if dir.length() < 0.1 or nav.is_navigation_finished():
 		dir = tpos - global_position
 		dir.y = 0.0
+	# Stuck (no progress for 4 s), or under a target a floor up with no route
+	# left: come back in somewhere fair near them (in the office, up the
+	# stair core onto their floor) instead of milling about out of sight.
+	_stuck_t += delta
+	if global_position.distance_to(_stuck_pos) > 1.5:
+		_stuck_pos = global_position
+		_stuck_t = 0.0
+	var under := tpos.y - global_position.y > 2.0 and nav.is_navigation_finished()
+	if _stuck_t > 4.0 or (under and _stuck_t > 1.5):
+		_stuck_t = 0.0
+		var p = level.unstick_spot(tpos)
+		if p != null:
+			global_position = p
+			velocity = Vector3.ZERO
+			_stuck_pos = global_position
+			return spd
 	dir = dir.normalized()
 	velocity.x = dir.x * spd + knockback.x
 	velocity.z = dir.z * spd + knockback.z
@@ -1110,14 +1235,26 @@ func _face(point: Vector3, delta: float, rate: float) -> void:
 ## it after whoever's climbing, swiping at them if they catch up. Over the lip
 ## they go back to hunting normally.
 var _climb := false
+var _casts := 0 # Hexer: sigils cast so far
+var _climb_own := false # climbing a target given at spawn (climb_xf / climb_h)
+var _climb_xf := Transform3D.IDENTITY
+var _climb_h := 0.0
+var _climb_halfw := 4.0 # how far sideways along the wall it may drift toward its prey
+var _climb_win := -1 # office window index (boards can block it)
 
 func _climb_tick(delta: float) -> void:
-	var sm: Dictionary = level.info.get("summit", {})
-	if sm.is_empty():
-		_climb = false
-		return
-	var xf: Transform3D = sm["xf"]
-	var h := float(sm["h"])
+	var xf: Transform3D
+	var h: float
+	if _climb_own:
+		xf = _climb_xf
+		h = _climb_h
+	else:
+		var sm: Dictionary = level.info.get("summit", {})
+		if sm.is_empty():
+			_climb = false
+			return
+		xf = sm["xf"]
+		h = float(sm["h"])
 	var lp := xf.affine_inverse() * global_position
 	# Who's on the wall?
 	var prey = null
@@ -1134,7 +1271,7 @@ func _climb_tick(delta: float) -> void:
 		tx = (xf.affine_inverse() * prey.global_position).x
 	var spd := float(stats["run"]) * speed_mul
 	if lp.z > 1.0: # still running in across the snow
-		var want := xf * Vector3(clampf(tx, -4.0, 4.0), 0.0, 0.9)
+		var want := xf * Vector3(clampf(tx, -_climb_halfw, _climb_halfw), 0.0, 0.9)
 		var d2 := want - global_position
 		d2.y = 0.0
 		velocity = d2.normalized() * spd
@@ -1145,7 +1282,19 @@ func _climb_tick(delta: float) -> void:
 		velocity = Vector3.ZERO
 		lp.z = 0.95
 		lp.y += spd * 0.2 * delta # about 1.8 m/s for a husk, 2.4 for a runner
-		lp.x = move_toward(lp.x, clampf(tx, -4.0, 4.0), 1.2 * delta)
+		lp.x = move_toward(lp.x, clampf(tx, -_climb_halfw, _climb_halfw), 1.2 * delta)
+		if _climb_win >= 0 and lp.y >= h - 0.6 and level.window_board_hp(_climb_win) > 0.0:
+			# Hanging on the sill, clawing at the boards until they give.
+			lp.y = h - 0.6
+			global_position = xf * lp
+			anim_speed = 0.5
+			attack_cd -= delta
+			if attack_cd <= 0.0:
+				attack_cd = float(stats["attack_rate"])
+				attack_tick += 1
+				level.server_damage_window(_climb_win, clampf(float(stats["damage"]) * 0.8, 5.0, 14.0))
+			_sync_out()
+			return
 		global_position = xf * lp
 		anim_speed = 2.5
 		if lp.y >= h - 0.6:
@@ -1543,6 +1692,12 @@ func server_damage(amount: float, attacker: int = 0) -> void:
 func _take(damage: float, headshot: bool, dir: Vector3, shooter: int) -> void:
 	if state == State.DEAD:
 		return
+	# Shellback: the bone plate in front shrugs off most of a frontal hit.
+	var fa := float(Catalog.ENEMIES.get(zombie_type, {}).get("front_armor", 1.0))
+	if fa < 1.0 and dir != Vector3.ZERO:
+		var fwd := -global_transform.basis.z
+		if Vector2(dir.x, dir.z).normalized().dot(Vector2(fwd.x, fwd.z)) < -0.3:
+			damage *= fa
 	hp -= damage
 	hit_tick += 1
 	if hp <= 0.0:

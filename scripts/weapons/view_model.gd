@@ -24,6 +24,7 @@ const Armory = preload("res://data/armory.gd")
 
 const Mat = preload("res://scripts/fx/materials.gd")
 const LAYER := 2 # rendered on visual layer 2 so the flashlight can skip it
+const Catalog = preload("res://data/catalog.gd")
 const MODELS := "res://assets/models/weapons.glb"
 static var _glb := {} # node name -> [Mesh, Transform3D], loaded once
 
@@ -123,6 +124,8 @@ func set_weapon(id: String) -> void:
 		return
 	weapon_id = id
 	_switch = 1.0
+	var cw: Dictionary = Catalog.weapon(id) if id != "" else {}
+	swing_scale = float(cw.get("swing", 0.8)) / 0.8 if String(cw.get("kind", "")) == "melee" else 1.0
 	if gun:
 		gun.queue_free()
 	gun = Node3D.new()
@@ -194,9 +197,14 @@ func on_shove() -> void:
 	_shove = 1.0
 
 
+## Weapons that use the big combo swing track (greatsword-style).
+const BIG_SWINGERS := ["chainsword", "breaker", "cleaver", "sledge", "machete", "arcblade"]
+var swing_scale := 1.0 # per-weapon swing speed (heavy melee: catalog "swing")
+
+
 func on_swing() -> void:
 	_swing = 1.0
-	if weapon_id in ["chainsword", "breaker"]:
+	if weapon_id in BIG_SWINGERS:
 		# Chain the next swing of the combo if you keep clicking; a pause resets it.
 		_swing_combo = (_swing_combo + 1) % SWINGS.size() if _swing_gap < 0.5 else 0
 		_swing_gap = 0.0
@@ -411,8 +419,8 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 	if _hitstop > 0.0:
 		_hitstop -= delta # the blade sticks in for a beat
 	else:
-		var big := weapon_id in ["chainsword", "breaker"]
-		_swing = move_toward(_swing, 0.0, delta * (1.0 / float(SWING_TIME[_swing_combo]) if big else 3.2))
+		var big := weapon_id in BIG_SWINGERS
+		_swing = move_toward(_swing, 0.0, delta * (1.0 / (float(SWING_TIME[_swing_combo]) * swing_scale) if big else 3.2))
 		if _swing == 0.0:
 			_swing_gap += delta
 	if _gore > 0.0 and not _gore_mats.is_empty():
@@ -458,7 +466,7 @@ func update(delta: float, speed: float, sprinting: bool, on_floor: bool, wall_di
 		roll = 0.5
 	var shove_curve := sin(_shove * PI)
 	var swing_curve := sin(_swing * PI)
-	var big_swing := weapon_id in ["chainsword", "breaker"]
+	var big_swing := weapon_id in BIG_SWINGERS
 	if big_swing:
 		swing_curve = 0.0 # the combo track below drives it instead
 	var melee_k := 1.0 - _melee # 0 -> 1 through the slash
@@ -600,7 +608,7 @@ func _build(id: String) -> void:
 	var steel := Mat.flat(Color(0.5, 0.5, 0.52), 0.3, 1.0)
 	if gun_loadout != null:
 		gun_skin = Armory.gun_material(gun_loadout, id)
-	var skin_on: bool = gun_skin != null and not id in ["chainsword", "knife", "axe"]
+	var skin_on: bool = gun_skin != null and not id in ["chainsword", "knife", "axe", "cleaver", "sledge", "machete", "arcblade"]
 	if skin_on: # the Gunsmith camo also covers the hand-built guns
 		dark_metal = gun_skin
 		polymer = gun_skin
@@ -780,6 +788,21 @@ func _build(id: String) -> void:
 			_part(Vector3(0.012, 0.012, 0.02), Vector3(0, -0.03, -0.6), glow_mat) # pilot light
 			grip = Vector3(0, -0.08, 0.08)
 			fore = Vector3(0, -0.03, -0.32)
+		"arcblade":
+			# Solace Arc Blade: one straight blade of amber hard light from an
+			# angular hilt with a gold collar; the blade hums and flickers.
+			length = 1.0
+			glow_mat = Mat.emissive(Color(1.0, 0.62, 0.18), 5.0).duplicate()
+			var core := Mat.emissive(Color(1.0, 0.92, 0.7), 8.0)
+			_part(Vector3(0.016, 0.05, 0.8), Vector3(0, 0.0, -0.52), glow_mat) # the blade
+			_part(Vector3(0.006, 0.02, 0.78), Vector3(0, 0.0, -0.52), core) # white-hot core
+			_part(Vector3(0.016, 0.03, 0.06), Vector3(0, 0.0, -0.95), glow_mat, Vector3(0.5, 0, 0)) # tip
+			_part(Vector3(0.055, 0.055, 0.04), Vector3(0, 0.0, -0.1), Mat.flat(Color(0.75, 0.6, 0.25), 0.25, 1.0)) # gold collar
+			_part(Vector3(0.04, 0.045, 0.2), Vector3(0, -0.005, 0.03), dark_metal) # angular hilt
+			_part(Vector3(0.046, 0.01, 0.16), Vector3(0, 0.022, 0.03), polymer)
+			_part(Vector3(0.03, 0.03, 0.03), Vector3(0, 0.0, 0.15), glow_mat) # emitter cap
+			grip = Vector3(0, -0.02, 0.04)
+			fore = Vector3(0, -0.02, 0.1)
 		"breaker":
 			length = 1.0
 			glow_mat = Mat.emissive(Color(1.0, 0.45, 0.15), 0.6).duplicate()
@@ -868,7 +891,7 @@ func _build(id: String) -> void:
 			grip = Vector3(0, -0.11, 0.0)
 			fore = Vector3(0, -0.11, -0.3)
 	var gmap := {"GunMetal": dark_metal, "Polymer": polymer, "Wood": wood, "Steel": steel}
-	if gun_skin and not id in ["chainsword", "knife", "axe"]:
+	if gun_skin and not id in ["chainsword", "knife", "axe", "cleaver", "sledge", "machete", "arcblade"]:
 		gmap["GunMetal"] = gun_skin
 		gmap["Polymer"] = gun_skin
 		gmap["Olive"] = gun_skin
@@ -882,13 +905,38 @@ func _build(id: String) -> void:
 				sight_height = 0.095 # ACOG axis
 			"rocket":
 				sight_height = 0.13
+			"dmr":
+				sight_height = 0.1 # scope axis
+				length = 0.79
+			"lmg":
+				sight_height = 0.082
+				length = 0.72
+				fore = Vector3(0, -0.1, -0.33)
+			"machine_pistol":
+				sight_height = 0.045
+				length = 0.19
+				grip = Vector3(0, -0.08, 0.025)
+				fore = grip + Vector3(-0.01, 0.0, 0.01)
+			"sawcarbine":
+				sight_height = 0.09
+				length = 0.56
+				fore = Vector3(0, -0.075, -0.17) # on the motor housing
+				_build_chain(-0.18, -0.62, -0.07, -0.02, 26)
+			"cleaver", "machete":
+				length = 0.5
+				grip = Vector3(0, 0.0, 0.04)
+				fore = Vector3(0, 0.0, 0.08)
+			"sledge":
+				length = 0.8
+				grip = Vector3(0, 0.0, 0.18)
+				fore = Vector3(0, 0.0, -0.18)
 	_model_children = gun.get_child_count()
 	muzzle = Node3D.new()
 	muzzle.position = Vector3(0, 0.02, -length)
 	gun.add_child(muzzle)
 	if id == "furnace" or id == "torch":
 		_build_flame()
-	if id not in ["breaker", "lance", "furnace", "torch", "chainsword", "singularity", "puppeteer", "chronos"]:
+	if id not in ["breaker", "lance", "furnace", "torch", "chainsword", "singularity", "puppeteer", "chronos", "cleaver", "sledge", "machete", "arcblade"]:
 		_build_flash()
 	if not display:
 		_build_hands(grip, fore)

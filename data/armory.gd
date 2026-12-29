@@ -12,6 +12,10 @@ const Mat = preload("res://scripts/fx/materials.gd")
 const SETS := {
 	"ranger": {"name": "RANGER", "desc": "Colony security kit. Rebreather helmet, segmented plate, a pack full of spares.",
 		"suit": false, "helmet": true},
+	"bastion": {"name": "BASTION", "desc": "Layered powered plate built for breaching: a slab helm with a narrow visor bar, stacked pauldrons and a reactor in the chest.",
+		"suit": false, "helmet": true},
+	"atlas": {"name": "ATLAS FRAME", "desc": "A mech exoskeleton: a caged cockpit helm with twin optics, hydraulic pistons along every limb and a power spine.",
+		"suit": false, "helmet": true},
 	"vanguard": {"name": "VANGUARD", "desc": "Powered assault armour. Wraparound visor, a chest like a bulkhead, thrusters on the back.",
 		"suit": false, "helmet": true},
 	"wolf": {"name": "WOLFPLATE", "desc": "Blackened iron forged for a war nobody remembers. The helm has a snout and teeth.",
@@ -21,14 +25,14 @@ const SETS := {
 	"synchro": {"name": "SYNCHRO", "desc": "A glossy interface suit with neural clips at the temples and a core over the heart.",
 		"suit": true, "helmet": false},
 }
-const SET_ORDER := ["ranger", "vanguard", "wolf", "shade", "synchro"]
+const SET_ORDER := ["ranger", "bastion", "atlas", "vanguard", "wolf", "shade", "synchro"]
 
 # [name, colour, finish]  finish: worn | matte | metal | gloss | chrome
 const PAINTS := [
 	["Gunmetal", Color(0.36, 0.38, 0.41), "worn"],
 	["Obsidian", Color(0.04, 0.04, 0.05), "gloss"],
 	["Blood Iron", Color(0.22, 0.05, 0.04), "worn"],
-	["Spartan Olive", Color(0.3, 0.36, 0.22), "matte"],
+	["Field Olive", Color(0.3, 0.36, 0.22), "matte"],
 	["Arctic", Color(0.82, 0.85, 0.88), "matte"],
 	["Royal Gold", Color(0.8, 0.6, 0.2), "metal"],
 	["Night Violet", Color(0.28, 0.14, 0.45), "gloss"],
@@ -146,9 +150,9 @@ const GUN_CAMOS := [
 ## markings (tools/blender/heads.py -> heads.glb). Hair hides under helmets.
 ## Every style is open to both bodies; the lists just start with the usual ones.
 const _F_HAIR := [["Long Layers", "H_Long"], ["Sleek Bob", "H_Bob"], ["High Ponytail", "H_Ponytail"], ["Twin Tails", "H_TwinTails"],
-	["Pixie", "H_Pixie"], ["Space Buns", "H_Buns"], ["Braided Crown", "H_Crown"]]
+	["Pixie", "H_Pixie"], ["Space Buns", "H_Buns"], ["Braided Crown", "H_Crown"], ["Long Waves", "H_Waves"], ["Side Braid", "H_SideBraid"], ["Curls", "H_Curls"]]
 const _M_HAIR := [["Textured Crop", "H_Crop"], ["Undercut", "H_Undercut"], ["Man Bun", "H_ManBun"], ["Spiked", "H_Spiked"],
-	["Slick Back", "H_Slick"], ["Mohawk", "H_Mohawk"], ["Shoulder Length", "H_LongM"]]
+	["Slick Back", "H_Slick"], ["Mohawk", "H_Mohawk"], ["Shoulder Length", "H_LongM"], ["Buzz Fade", "H_Buzz"], ["Curls", "H_Curls"]]
 const HAIR_STYLES := {"female": _F_HAIR + _M_HAIR + [["Shaved", ""]], "male": _M_HAIR + _F_HAIR + [["Shaved", ""]]}
 const FACES := {"female": [["Classic", "F_Head_0"], ["Sharp", "F_Head_1"], ["Round", "F_Head_2"]],
 	"male": [["Rugged", "M_Head_0"], ["Lean", "M_Head_1"], ["Broad", "M_Head_2"]]}
@@ -162,7 +166,7 @@ const HAIR_COLORS := [["Black", Color(0.03, 0.025, 0.02)], ["Dark Brown", Color(
 	["Blonde", Color(0.75, 0.6, 0.35)], ["Platinum", Color(0.88, 0.86, 0.82)], ["Crimson", Color(0.6, 0.04, 0.06)], ["Teal", Color(0.05, 0.5, 0.5)], ["Violet", Color(0.35, 0.15, 0.6)]]
 const SKIN_TONES := [["Fair", Color(0.86, 0.7, 0.6)], ["Light", Color(0.78, 0.6, 0.48)], ["Olive", Color(0.66, 0.5, 0.36)],
 	["Tan", Color(0.58, 0.4, 0.28)], ["Brown", Color(0.42, 0.28, 0.18)], ["Deep", Color(0.25, 0.16, 0.1)]]
-const FACIAL := ["Clean", "Stubble", "Goatee", "Full Beard"]
+const FACIAL := ["Clean", "Stubble", "Goatee", "Full Beard", "Boxed Beard", "Chin Strap", "Long Beard"]
 
 const DEFAULT := {"hair": 0, "hair_color": 1, "skin": 1, "facial": 1, "face": 0, "eyes": 0, "marking": 0, "set": "ranger", "body": "male", "paint": 0, "camo": 0, "trim": 0, "visor": 1, "guns": {},
 	"helmet": "ranger", "chest": "ranger", "back": "ranger", "shoulders": "ranger", "arms": "ranger", "legs": "ranger"}
@@ -558,7 +562,7 @@ static func body_config(l: Dictionary) -> Dictionary:
 	var cfg := {"armor": skin_material(l["paint"], l["camo"]), "trim": trim_material(l["trim"]),
 		"visor": visor_material(l["visor"]), "armor_set": "mixed", "armor_slots": slots,
 		"hide_hair": SETS.has(helm) and bool(SETS[helm]["helmet"]),
-		"female": l["body"] == "female", "bulk": 0.86 if l["body"] == "female" else 1.14,
+		"female": l["body"] == "female", "bulk": 0.84 if l["body"] == "female" else 1.22,
 		"hair_style": HAIR_STYLES[l["body"]][l["hair"]][1],
 		"hair": hair_material(HAIR_COLORS[l["hair_color"]][1]),
 		"skin": skin_tone_material(SKIN_TONES[l["skin"]][1]),

@@ -100,41 +100,84 @@ func _alpine(rng: RandomNumberGenerator, center: Vector3, radius: float) -> void
 	vf.material_override = floor_mat
 	vf.position = center + Vector3(0, -31.0, 0)
 	add_child(vf)
-	for ring in 2:
-		var rock: Material = rocks[ring]
-		var snow: Material = snows[ring]
-		var n := 16 if ring == 0 else 22
-		for i in n:
-			var a := (i + rng.randf() * 0.6) / n * TAU
-			var dist := radius + (60.0 if ring == 0 else 220.0) + rng.randf_range(0.0, 80.0)
-			var h := rng.randf_range(70.0, 140.0) * (1.0 if ring == 0 else 1.9) + 30.0
-			var r := h * rng.randf_range(0.45, 0.7)
-			var pos := center + Vector3(cos(a), 0, sin(a)) * dist
-			var peak := MeshInstance3D.new()
-			var cm := CylinderMesh.new()
-			cm.top_radius = r * 0.04
-			cm.bottom_radius = r
-			cm.height = h
-			cm.radial_segments = rng.randi_range(5, 8) # faceted, craggy
-			cm.rings = 1
-			peak.mesh = cm
-			peak.material_override = rock
-			peak.position = pos + Vector3(0, h * 0.5 - 31.0, 0)
-			peak.rotation = Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))
-			peak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			add_child(peak)
-			var cap := MeshInstance3D.new()
-			var cc := CylinderMesh.new()
-			cc.top_radius = r * 0.045
-			cc.bottom_radius = r * 0.42
-			cc.height = h * 0.4
-			cc.radial_segments = cm.radial_segments
-			cc.rings = 1
-			cap.mesh = cc
-			cap.material_override = snow
-			cap.position = Vector3(0, h * 0.31, 0)
-			cap.scale = Vector3(1.04, 1.0, 1.04)
-			peak.add_child(cap)
+	# Two real mountain ranges ring the climb: ridged-noise terrain with
+	# craggy summits, couloirs and snowfields (snow on high, flatter faces;
+	# bare rock on the steep ones). The far range is paler with haze.
+	_ridge_range(rng, center, radius + 45.0, radius + 300.0, 190.0, 0.0, -31.0)
+	_ridge_range(rng, center, radius + 280.0, radius + 820.0, 420.0, 0.45, -31.0)
+
+
+## A ring of mountains between radii r0 and r1: a grid in polar coordinates
+## whose height is ridged fractal noise shaped by a profile that rises from
+## the valley and falls away behind the crest. Vertex colours paint rock and
+## snow by height and slope. `haze` blends toward the sky (aerial perspective).
+func _ridge_range(rng: RandomNumberGenerator, center: Vector3, r0: float, r1: float, peak: float, haze: float, base_y: float) -> void:
+	var noise := FastNoiseLite.new()
+	noise.seed = rng.randi()
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	noise.fractal_octaves = 6
+	noise.fractal_lacunarity = 2.1
+	noise.fractal_gain = 0.48
+	noise.frequency = 1.0 / (r1 - r0) * 2.2
+	var warp := FastNoiseLite.new()
+	warp.seed = noise.seed + 1
+	warp.frequency = noise.frequency * 0.35
+	var A := 360 # around
+	var R := 40 # outward
+	var hs: PackedFloat32Array = []
+	hs.resize((A + 1) * (R + 1))
+	var pts: PackedVector3Array = []
+	pts.resize((A + 1) * (R + 1))
+	for i in A + 1:
+		var ang := TAU * float(i % A) / A
+		for j in R + 1:
+			var t := float(j) / R
+			var r := lerpf(r0, r1, t)
+			var x := cos(ang) * r
+			var z := sin(ang) * r
+			var n := (noise.get_noise_2d(x, z) + 1.0) * 0.5 # ridged: sharp crests
+			n = pow(n, 1.6)
+			var big := 0.6 + 0.4 * (warp.get_noise_2d(x, z) + 1.0) * 0.5 # whole massifs rise and fall
+			var profile := smoothstep(0.0, 0.35, t) * (1.0 - smoothstep(0.75, 1.0, t) * 0.7)
+			var h := peak * n * big * profile
+			hs[i * (R + 1) + j] = h
+			pts[i * (R + 1) + j] = center + Vector3(x, base_y + h, z)
+	var rock_a := Color(0.26, 0.27, 0.3)
+	var rock_b := Color(0.38, 0.36, 0.35)
+	var snow := Color(0.92, 0.95, 1.0)
+	var sky := Color(0.72, 0.8, 0.9)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in A:
+		for j in R:
+			var idx := [i * (R + 1) + j, (i + 1) * (R + 1) + j, (i + 1) * (R + 1) + j + 1, i * (R + 1) + j + 1]
+			var p0: Vector3 = pts[idx[0]]
+			var p1: Vector3 = pts[idx[1]]
+			var p3: Vector3 = pts[idx[3]]
+			var nrm := (p3 - p0).cross(p1 - p0).normalized()
+			if nrm.y < 0.0:
+				nrm = -nrm
+			for k in [0, 1, 2, 0, 2, 3]:
+				var h: float = hs[idx[k]]
+				var c := rock_a.lerp(rock_b, clampf(h / peak * 1.5, 0.0, 1.0))
+				var snow_line := peak * (0.38 + 0.08 * sin(float(idx[k]) * 0.37))
+				if h > snow_line and nrm.y > 0.55:
+					c = snow.lerp(c, clampf((0.75 - nrm.y) * 2.0, 0.0, 0.6))
+				c = c.lerp(sky, haze)
+				st.set_color(c)
+				st.add_vertex(pts[idx[k]])
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.92
+	m.disable_fog = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
 
 
 func build(chapter: Dictionary, bounds: AABB) -> void:
@@ -182,6 +225,7 @@ func build(chapter: Dictionary, bounds: AABB) -> void:
 				_galaxy(center)
 			"mars":
 				_mars(center, radius, rng)
+				_mars_sky(center, rng)
 
 
 func _process(delta: float) -> void:
@@ -824,3 +868,61 @@ func _galaxy(center: Vector3) -> void:
 		mi.global_position = center + (g[0] as Vector3)
 		mi.look_at(center, Vector3.UP)
 		mi.rotate_object_local(Vector3.FORWARD, float(g[3]))
+
+
+## Mars has a thin atmosphere: space shows through it. A dim star field
+## (brighter toward the zenith), two small, lumpy moons, and one pale blue
+## point low over the horizon. None of it is fogged; the sky tint shows behind.
+func _mars_sky(center: Vector3, rng: RandomNumberGenerator) -> void:
+	var stars: Array = []
+	for i in 900:
+		var az := rng.randf() * TAU
+		var el := asin(rng.randf_range(0.05, 1.0)) # more near the zenith
+		var d := Vector3(cos(el) * cos(az), sin(el), cos(el) * sin(az))
+		var sz := rng.randf_range(1.5, 4.5) * (1.6 if rng.randf() < 0.05 else 1.0)
+		var xf := Transform3D(Basis().scaled(Vector3.ONE * sz), center + d * 2600.0)
+		stars.append(xf.looking_at(center, Vector3.UP if absf(d.y) < 0.99 else Vector3.RIGHT))
+	var q := QuadMesh.new()
+	q.size = Vector2(1, 1)
+	var sm := StandardMaterial3D.new()
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	sm.albedo_color = Color(1.0, 0.95, 0.9, 0.55)
+	sm.disable_fog = true
+	sm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_mm(stars, q, sm)
+	# Two moons: lumpy grey rocks, one larger and higher, one tiny and low.
+	for spec in [[Vector3(-0.45, 0.42, -0.79), 70.0, Color(0.42, 0.38, 0.35)], [Vector3(0.7, 0.18, 0.69), 26.0, Color(0.55, 0.5, 0.46)]]:
+		var moon := MeshInstance3D.new()
+		var ms := SphereMesh.new()
+		ms.radius = 1.0
+		ms.height = 2.0
+		ms.radial_segments = 20
+		ms.rings = 10
+		moon.mesh = ms
+		var mm := StandardMaterial3D.new()
+		mm.albedo_color = spec[2]
+		mm.roughness = 1.0
+		mm.disable_fog = true
+		moon.material_override = mm
+		moon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		moon.scale = Vector3(1.0, 0.78, 0.86) * float(spec[1])
+		moon.rotation = Vector3(rng.randf(), rng.randf(), rng.randf())
+		moon.position = center + (spec[0] as Vector3).normalized() * 2300.0
+		add_child(moon)
+	var home := MeshInstance3D.new() # a pale blue point of light low in the sky
+	var hq := QuadMesh.new()
+	hq.size = Vector2(14, 14)
+	home.mesh = hq
+	var hm := StandardMaterial3D.new()
+	hm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	hm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	hm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	hm.albedo_color = Color(0.55, 0.75, 1.0, 0.9)
+	hm.disable_fog = true
+	home.material_override = hm
+	add_child(home)
+	var hp := center + Vector3(0.3, 0.12, -0.95).normalized() * 2500.0
+	home.global_position = hp
+	home.look_at(center, Vector3.UP)

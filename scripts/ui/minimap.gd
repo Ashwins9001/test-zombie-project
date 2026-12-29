@@ -69,6 +69,16 @@ func _draw() -> void:
 		match String(it.action):
 			"powerup":
 				col = Color(0.4, 1.0, 0.5)
+				var pv := _to_map(mp, yaw, it.global_position)
+				if pv.length() > R - 6.0:
+					pv = pv.normalized() * (R - 6.0) # pinned to the rim: always shown
+				pv += c
+				var pts := PackedVector2Array()
+				for k in 10: # a little star
+					var rr := 7.0 if k % 2 == 0 else 3.0
+					pts.append(pv + Vector2.from_angle(-PI * 0.5 + k * TAU / 10.0) * rr)
+				draw_colored_polygon(pts, col)
+				continue
 			"wonder_case":
 				col = Color(0.75, 0.4, 1.0)
 			"pickup", "special":

@@ -161,7 +161,7 @@ func _layout() -> void:
 			bounds = bounds.expand(_district_xf * Vector3(0, 0, z))
 	bounds = bounds.grow(50.0)
 	bounds.position.y = -2.0
-	bounds.size.y = 22.0 if chapter.has("helicopter") else (34.0 if chapter.get("office_tower", false) else 14.0) # the hospital roof is 12 m up, the office tower 24 m
+	bounds.size.y = 22.0 if chapter.has("helicopter") else (34.0 if chapter.get("office_tower", false) else (26.0 if chapter.get("office_floors", false) else 14.0)) # hospital roof 12 m, office tower 24 m, field office 20 m
 	if chapter.has("slope"): # the trail climbs all the way to the summit
 		bounds.position.y = -6.0
 		bounds.size.y = (path[path.size() - 1] as Vector3).y + 26.0
@@ -470,6 +470,17 @@ func _building(side: float, z_start: float, w: float) -> void:
 
 	if h < 16.0 and w > 6.0: # a roof edge the infected can drop off (swarms)
 		info["roof_points"].append(_g(Vector3(side * (KERB - 0.4), h + 0.2, cz)))
+	# High ground: about half the low and mid-rise blocks have a steel ladder
+	# up the front at one end, so you can take the roof and shoot down.
+	if h < 16.0 and w > 7.0 and rng.randf() < 0.5:
+		var lz := z_start - 1.0 if rng.randf() < 0.5 else z_start - w + 1.0
+		_ladder(root, Vector3(side * (KERB - 0.06), 0.0, lz), h, -side * PI * 0.5)
+		var marker := OmniLight3D.new() # a dim amber lamp over it so it can be found
+		marker.light_color = Color(1.0, 0.7, 0.3)
+		marker.light_energy = 0.8
+		marker.omni_range = 3.0
+		marker.position = Vector3(side * (KERB - 0.6), h + 0.6, lz)
+		root.add_child(marker)
 	var face := side * (KERB - 0.04)
 	var cols := maxi(1, int((w - 2.0) / 2.8))
 	var spacing := (w - 2.0) / cols
@@ -1389,115 +1400,186 @@ func _hospital_tower() -> void:
 ## Its emergency stairwell climbs eight flights (24 m) to a setback terrace
 ## where the beacon is: the chapter ends up there instead of in a shelter. The
 ## glass body of the tower keeps rising behind the terrace.
-## Lights Out ends in the Halvorsen field office: three storeys you fight
-## through floor by floor. Each floor's ramp is at the opposite end from the
-## last, so you cross every office (cubicles, desks, a caved-in ceiling) to
-## reach the next. The shelter and its beacon are on the top floor.
+## Lights Out ends in the Halvorsen field office: five storeys you fight up
+## through. The building is planned so nothing snags:
+##   * a central stair core, clear of every wall: two lanes either side of a
+##     spine, 10 m flights rising 2 m each (11 degrees), a half-landing at the
+##     back, and rails round every opening; you arrive at the front end of the
+##     core on each floor and turn straight into the next flight up;
+##   * an outside fire escape on the back wall (the same switchback, two lanes)
+##     with a door into every floor, so a horde can run up from the street;
+##   * smashed-out windows on both side walls of every upper floor: during a
+##     horde, infected climb the facade and come in through them
+##     (info["office_windows"], used by level.gd / zombie.gd).
+## The shelter and beacon are on the top floor.
 func _office_floors() -> void:
 	var F: float = -float(_seg["len"]) - 0.5
 	var W := 10.0 # half width
-	var D := 16.0 # depth
+	var D := 20.0 # depth
 	var FH := 4.0 # floor height
+	var FLOORS := 5
 	var z0 := F
 	var z1 := F - D
+	var zc := (z0 + z1) * 0.5
+	var R := 5.0 # half length of a core flight
+	var LD := 2.4 # depth of the half-landing at the back of the core
+	var CX := 3.6 # half width of the core
 	var shell := Mat.surface("plastered_wall_04", 4.0, Color(0.32, 0.34, 0.38))
-	var inner := Mat.surface("plastered_wall_04", 3.0, Color(0.62, 0.6, 0.55))
 	var carpet := Mat.surface("concrete_pavement", 2.0, Color(0.25, 0.27, 0.32))
 	var desk_mat := Mat.surface("weathered_planks", 1.0, Color(0.45, 0.33, 0.22))
 	var part_mat := Mat.flat(Color(0.35, 0.38, 0.42), 0.8, 0.0)
 	var glass_lit := Mat.emissive(Color(0.75, 0.85, 1.0), 0.8)
 	var ceiling_light := Mat.emissive(Color(0.9, 0.95, 1.0), 3.0)
-	# Outer walls (front has the entrance), 3 storeys plus a parapet.
-	var H := FH * 3.0 + 1.0
+	var steel := Mat.surface("rusty_metal_02", 1.0, Color(0.42, 0.4, 0.38), 0.8, 0.7)
+	var rail_mat := Mat.flat(Color(0.75, 0.6, 0.15), 0.4, 0.8)
+	var H := FH * FLOORS + 1.0
+	# Ground apron round the sides and back (the fire escape and the climbers stand on it).
+	Props.box(root, Vector3(0, -0.15, (z0 + z1 - 5.0) * 0.5), Vector3(W * 2.0 + 8.0, 0.3, D + 5.0), Mat.surface("concrete_pavement", 4.0, Color(0.4, 0.4, 0.42)), true)
+	# Front wall with the entrance.
 	Props.box(root, Vector3(-(W + 1.5) * 0.5 - 0.75, H * 0.5, z0), Vector3(W - 1.5, H, WALL), shell, true)
 	Props.box(root, Vector3((W + 1.5) * 0.5 + 0.75, H * 0.5, z0), Vector3(W - 1.5, H, WALL), shell, true)
 	Props.box(root, Vector3(0, 2.6 + (H - 2.6) * 0.5, z0), Vector3(3.0, H - 2.6, WALL), shell, true)
-	Props.box(root, Vector3(0, H * 0.5, z1), Vector3(W * 2.0, H, WALL), shell, true)
+	# Back wall with a fire-escape door on every floor (x -8..-6).
+	Props.box(root, Vector3((-6.0 + W) * 0.5, H * 0.5, z1), Vector3(W + 6.0, H, WALL), shell, true)
+	Props.box(root, Vector3((-W - 8.0) * 0.5, H * 0.5, z1), Vector3(W - 8.0, H, WALL), shell, true)
+	for fl in FLOORS:
+		var y0: float = fl * FH
+		Props.box(root, Vector3(-7.0, y0 + 2.6 + (FH - 2.6) * 0.5, z1), Vector3(2.0, FH - 2.6, WALL), shell, true)
+	Props.box(root, Vector3(-7.0, FLOORS * FH + 0.5, z1), Vector3(2.0, 1.0, WALL), shell, true)
+	# Side walls with two smashed windows per upper floor (z = zc + 2 and zc - 6).
+	var win_z := [zc + 2.0, zc - 6.0]
+	if not info.has("office_windows"):
+		info["office_windows"] = []
 	for side in [-1.0, 1.0]:
-		Props.box(root, Vector3(side * W, H * 0.5, (z0 + z1) * 0.5), Vector3(WALL, H, D), shell, true)
+		var x: float = side * W
+		for fl in FLOORS:
+			var y0: float = fl * FH
+			if fl == 0:
+				Props.box(root, Vector3(x, FH * 0.5, zc), Vector3(WALL, FH, D), shell, true)
+				continue
+			# Solid strips between and around the openings, plus the lintel above.
+			var edges := [z1, win_z[1] - 1.2, win_z[1] + 1.2, win_z[0] - 1.2, win_z[0] + 1.2, z0]
+			for k in [0, 2, 4]:
+				var za: float = edges[k]
+				var zb: float = edges[k + 1]
+				Props.box(root, Vector3(x, y0 + FH * 0.5, (za + zb) * 0.5), Vector3(WALL, FH, zb - za), shell, true)
+			for wz in win_z:
+				Props.box(root, Vector3(x, y0 + 2.6 + (FH - 2.6) * 0.5, wz), Vector3(WALL, FH - 2.6, 2.4), shell, true)
+				# Broken glass teeth round the frame (no collision).
+				for t in 4:
+					Props.box(root, Vector3(x + side * 0.02, y0 + 2.45, wz - 0.9 + t * 0.6), Vector3(0.03, 0.3 + rng.randf() * 0.25, 0.2), Mat.flat(Color(0.5, 0.65, 0.75), 0.1, 0.6), false)
+				# Climb target: local +z points out of the wall, so zombie.gd's
+				# climb runs in to 0.95 m, scales up to the sill, lands 1.6 m inside.
+				var xf := root.global_transform if root.is_inside_tree() else root.transform
+				var basis := Basis(Vector3(0, 0, -side), Vector3.UP, Vector3(side, 0, 0))
+				var wi: int = info["office_windows"].size()
+				info["office_windows"].append({"xf": xf * Transform3D(basis, Vector3(x, 0.0, wz)), "h": y0, "floor": fl})
+				# Board it up from inside (hold E): climbers have to smash through first.
+				_interactable("WinBoard%d" % wi, Vector3(x - side * 0.7, y0 + 1.2, wz), "board_window",
+					"Board up the window (hold)", 1.2, false, {"win": wi})
+	Props.box(root, Vector3(-W, FLOORS * FH + 0.5, zc), Vector3(WALL, 1.0, D), shell, true)
+	Props.box(root, Vector3(W, FLOORS * FH + 0.5, zc), Vector3(WALL, 1.0, D), shell, true)
 	# Rows of lit and dead windows on the front.
-	for fl in 3:
+	for fl in FLOORS:
 		for k in 8:
 			var wx := -W + 1.25 + k * 2.5
 			if absf(wx) < 2.0 and fl == 0:
 				continue
 			Props.box(root, Vector3(wx, fl * FH + 2.2, z0 + 0.17), Vector3(1.4, 1.2, 0.03), glass_lit if rng.randf() < 0.3 else Mat.flat(Color(0.03, 0.04, 0.05), 0.1, 0.8), false)
 	_sign("HALVORSEN  FIELD OFFICE", Vector3(0, 3.2, z0 + 0.2), PI, Color(0.35, 0.95, 1.0))
-	# Slabs with stair openings: floor 1's opening is at the back right, floor 2's at the front left.
-	var holes := [Rect2(), Rect2(2.0, z1, 8.0, 3.6), Rect2(-10.0, z0 - 3.6, 8.0, 3.6)] # x, z, w, d (z grows +)
-	for fl in [1, 2, 3]:
+	# Floor slabs, each with the core opening (x -CX..CX, z zc-R-LD..zc+R); a solid roof.
+	var hz0 := zc - R - LD
+	var hz1 := zc + R
+	for fl in range(1, FLOORS + 1):
 		var y: float = fl * FH
-		var hole: Rect2 = holes[fl] if fl < 3 else Rect2()
-		if hole.size == Vector2.ZERO:
-			Props.box(root, Vector3(0, y - 0.15, (z0 + z1) * 0.5), Vector3(W * 2.0, 0.3, D), carpet, true)
-		else:
-			# Four pieces around the hole.
-			var hx0 := hole.position.x
-			var hx1 := hole.position.x + hole.size.x
-			var hz0 := hole.position.y
-			var hz1 := hole.position.y + hole.size.y
-			if hz0 > z1:
-				Props.box(root, Vector3(0, y - 0.15, (z1 + hz0) * 0.5), Vector3(W * 2.0, 0.3, hz0 - z1), carpet, true)
-			if hz1 < z0:
-				Props.box(root, Vector3(0, y - 0.15, (hz1 + z0) * 0.5), Vector3(W * 2.0, 0.3, z0 - hz1), carpet, true)
-			if hx0 > -W:
-				Props.box(root, Vector3((-W + hx0) * 0.5, y - 0.15, (hz0 + hz1) * 0.5), Vector3(hx0 + W, 0.3, hz1 - hz0), carpet, true)
-			if hx1 < W:
-				Props.box(root, Vector3((hx1 + W) * 0.5, y - 0.15, (hz0 + hz1) * 0.5), Vector3(W - hx1, 0.3, hz1 - hz0), carpet, true)
-	Props.box(root, Vector3(0, 0.01, (z0 + z1) * 0.5), Vector3(W * 2.0, 0.04, D), carpet, false)
-	# Ramps (stairs) up through each hole: floor 0 -> 1 rising toward +x at the back,
-	# floor 1 -> 2 rising toward -x at the front.
-	# Each flight runs the length of its stairwell and tops out exactly at the
-	# edge of the next floor's slab (the hole's inner edge), so you step off flush.
-	_office_stairs(Vector3(9.4, 0.0, z1 + 1.8), -1.0, FH, 7.4) # ground -> 1: back wall, up toward the middle (lands at x = 2)
-	_office_stairs(Vector3(-9.4, FH, z0 - 1.8), 1.0, FH, 7.4) # 1 -> 2: front wall, up toward the middle (lands at x = -2)
-	info["office_entry"] = _g(Vector3(0, 0.2, z0 + 3.0))
+		if fl == FLOORS:
+			Props.box(root, Vector3(0, y - 0.15, zc), Vector3(W * 2.0, 0.3, D), carpet, true)
+			continue
+		Props.box(root, Vector3(0, y - 0.15, (z1 + hz0) * 0.5), Vector3(W * 2.0, 0.3, hz0 - z1), carpet, true)
+		Props.box(root, Vector3(0, y - 0.15, (hz1 + z0) * 0.5), Vector3(W * 2.0, 0.3, z0 - hz1), carpet, true)
+		for side in [-1.0, 1.0]:
+			Props.box(root, Vector3(side * (CX + W) * 0.5, y - 0.15, (hz0 + hz1) * 0.5), Vector3(W - CX, 0.3, hz1 - hz0), carpet, true)
+		# Rails round the opening: both long sides and the back; the front edge
+		# stays open (that's where you step off one flight and onto the next).
+		for side in [-1.0, 1.0]:
+			Props.box(root, Vector3(side * CX, y + 0.5, (hz0 + hz1) * 0.5), Vector3(0.08, 1.0, hz1 - hz0), rail_mat, true)
+		Props.box(root, Vector3(0, y + 0.5, hz0), Vector3(CX * 2.0, 1.0, 0.08), rail_mat, true)
+	Props.box(root, Vector3(0, 0.01, zc), Vector3(W * 2.0, 0.04, D), carpet, false)
+	# The stair core: per floor, lane L (x < 0) climbs toward the back to the
+	# half-landing, lane R (x > 0) climbs back to the front onto the next floor.
+	# A spine wall between the lanes along the flights.
+	for fl in FLOORS - 1:
+		var y0: float = fl * FH
+		_flight(Vector3(-1.85, y0, zc + R), Vector3(0, 0, -1), FH * 0.5, R * 2.0, 3.4)
+		_flight(Vector3(1.85, y0 + FH * 0.5, zc - R), Vector3(0, 0, 1), FH * 0.5, R * 2.0, 3.4)
+		Props.box(root, Vector3(0, y0 + FH * 0.5 - 0.15, zc - R - LD * 0.5), Vector3(CX * 2.0, 0.3, LD), carpet, true) # half-landing
+		Props.box(root, Vector3(0, y0 + FH * 0.5 + 0.5, zc - R - LD + 0.04), Vector3(CX * 2.0, 1.0, 0.08), rail_mat, true)
+	Props.box(root, Vector3(0, FLOORS * FH * 0.5, zc), Vector3(0.2, FLOORS * FH, R * 2.0), shell, true) # the spine
+	for fl in FLOORS - 1:
+		_sign("STAIRS  UP  %d" % (fl + 1), Vector3(-1.85, fl * FH + 2.6, zc + R + 0.2), 0.0, Color(0.3, 1.0, 0.5))
+	info["office_entry"] = _g(Vector3(0, 0.2, z0 - 3.0))
+	info["office_box"] = (root.global_transform if root.is_inside_tree() else root.transform) * AABB(Vector3(-W, -0.5, z1), Vector3(W * 2.0, FLOORS * FH + 1.0, D))
+	# The fire escape: a two-lane steel switchback on the back wall, 2 m per
+	# flight over 11.6 m, landings at x = -7 (doors) and x = +7 (half-landings).
+	var ez_a := z1 - 1.0 # lane A, against the wall
+	var ez_b := z1 - 2.8 # lane B, outside
+	for fl in FLOORS - 1:
+		var y0: float = fl * FH
+		_flight(Vector3(-5.8, y0, ez_a), Vector3(1, 0, 0), FH * 0.5, 11.6, 1.7, steel)
+		_flight(Vector3(5.8, y0 + FH * 0.5, ez_b), Vector3(-1, 0, 0), FH * 0.5, 11.6, 1.7, steel)
+		Props.box(root, Vector3(7.0, y0 + FH * 0.5 - 0.1, z1 - 1.9), Vector3(2.4, 0.2, 3.6), steel, true)
+		Props.box(root, Vector3(8.15, y0 + FH * 0.5 + 0.5, z1 - 1.9), Vector3(0.06, 1.0, 3.6), rail_mat, true)
+		Props.box(root, Vector3(-7.0, y0 + FH - 0.1, z1 - 1.9), Vector3(2.4, 0.2, 3.6), steel, true)
+		Props.box(root, Vector3(-8.15, y0 + FH + 0.5, z1 - 1.9), Vector3(0.06, 1.0, 3.6), rail_mat, true)
+		Props.box(root, Vector3(0, y0 + FH * 0.5 + 0.5, z1 - 3.68), Vector3(11.6, 1.0, 0.06), rail_mat, true) # outer rail
 	# Office lighting: rows of fluorescent panels on every floor (a few flicker).
 	var flick := preload("res://scripts/fx/flicker.gd")
-	for fl in 3:
-		for k in 3:
+	for fl in FLOORS:
+		for k in [-1.0, 1.0]:
 			for r in 2:
-				var lp := Vector3(-6.0 + k * 6.0, fl * FH + FH - 0.35, z0 - 4.5 - r * 7.0)
+				var lp := Vector3(k * 7.0, fl * FH + FH - 0.35, zc + 5.0 - r * 10.0)
 				Props.box(root, lp, Vector3(1.6, 0.06, 0.5), ceiling_light, false)
 				var l := OmniLight3D.new()
 				l.light_color = Color(0.88, 0.94, 1.0)
-				l.light_energy = 2.2
-				l.omni_range = 8.5
+				l.light_energy = 2.4
+				l.omni_range = 10.0
 				l.position = lp + Vector3.DOWN * 0.3
 				if rng.randf() < 0.15:
 					l.set_script(flick)
 				root.add_child(l)
-	# Office clutter on every floor: cubicle partitions and desks, leaving a
-	# winding path from the ramp you came up to the next one.
-	for fl in 3:
+		var cl := OmniLight3D.new() # the stair core is always lit
+		cl.light_color = Color(1.0, 0.85, 0.6)
+		cl.light_energy = 1.8
+		cl.omni_range = 9.0
+		cl.position = Vector3(0, fl * FH + 3.0, zc)
+		root.add_child(cl)
+	# Cubicles either side of the core, leaving a 1.4 m aisle round it, a
+	# clear lane to each window and the back door.
+	for fl in FLOORS:
 		var y: float = fl * FH
-		for row in 3:
-			var rz := z0 - 4.5 - row * 3.6
-			for col in 4:
-				var rx := -7.5 + col * 5.0
-				if fl == 0 and absf(rx) < 3.0 and row == 0:
-					continue # keep the lobby entrance clear
-				if (fl == 0 and rx > 1.5 and row == 2) or (fl == 1 and rx < -1.5 and row == 0) or (fl == 1 and absf(rx) < 3.0 and row == 2) or (fl == 2 and absf(rx) < 3.0 and row == 0):
-					continue # stair feet and landings
-				if rng.randf() < 0.25:
-					continue # gaps you weave through
+		for side in [-1.0, 1.0]:
+			for row in 4:
+				var rz := z0 - 3.5 - row * 4.0
+				var near_win := false
+				for wz in win_z:
+					if absf(rz - wz) < 2.2:
+						near_win = true
+				if near_win or (side < 0 and rz < z1 + 3.5) or rng.randf() < 0.2:
+					continue
+				var rx: float = side * 7.4
 				Props.box(root, Vector3(rx, y + 0.65, rz), Vector3(3.2, 1.3, 0.08), part_mat, true)
-				Props.box(root, Vector3(rx + 1.6, y + 0.65, rz + 0.8), Vector3(0.08, 1.3, 1.6), part_mat, true)
-				Props.box(root, Vector3(rx - 0.4, y + 0.38, rz + 0.7), Vector3(1.6, 0.06, 0.8), desk_mat, true)
+				Props.box(root, Vector3(rx - side * 1.6, y + 0.65, rz + 0.8), Vector3(0.08, 1.3, 1.6), part_mat, true)
+				Props.box(root, Vector3(rx + side * 0.3, y + 0.38, rz + 0.7), Vector3(1.6, 0.06, 0.8), desk_mat, true)
 		info["spawn_points"].append(_g(Vector3(-7.0, y + 0.2, z1 + 2.0)))
 		info["spawn_points"].append(_g(Vector3(7.0, y + 0.2, z0 - 2.0)))
 		if not info.has("office_spawns"):
 			info["office_spawns"] = []
-		for k2 in 5: # standing in the aisles between the cubicle rows
-			info["office_spawns"].append(_g(Vector3(rng.randf_range(-8.0, 8.0), y + 0.2, z0 - 2.7 - (k2 % 3) * 3.6 - 0.2)))
-	# Floor 1: the ceiling caved in; crouch under a fallen beam to get through.
-	var beam := Props.box(root, Vector3(-1.0, FH + 1.1, z0 - 8.0), Vector3(0.5, 0.5, 9.0), Mat.surface("rusty_metal_02", 1.0, Color(0.4, 0.38, 0.36), 0.8, 0.6), true)
-	beam.rotation.z = 0.15
+		for k2 in 4:
+			info["office_spawns"].append(_g(Vector3((-1.0 if k2 % 2 == 0 else 1.0) * 5.2, y + 0.2, zc + 6.0 - (k2 / 2) * 12.0)))
 	# Top floor: the shelter (end zone) and the beacon, back right.
-	var top := FH * 2.0
-	info["end_zone"] = root.transform * AABB(Vector3(1.0, top - 1.0, z1 + 0.5), Vector3(8.5, 4.0, 9.0))
-	var bp := Vector3(6.5, top, z1 + 2.5)
-	var steel := Mat.surface("rusty_metal_02", 1.0, Color(0.5, 0.52, 0.55), 0.8, 0.7)
+	var top := FH * (FLOORS - 1)
+	info["end_zone"] = root.transform * AABB(Vector3(4.0, top - 1.0, z1 + 0.5), Vector3(5.5, 4.0, 8.0))
+	var bp := Vector3(7.5, top, z1 + 2.5)
 	Props.cylinder(root, bp + Vector3(0, 0.6, 0), 0.08, 1.2, steel)
 	var head_mat := Mat.emissive(Color(1.0, 0.15, 0.08), 0.2).duplicate() as StandardMaterial3D
 	var head := Props.box(root, bp + Vector3(0, 1.3, 0), Vector3(0.35, 0.3, 0.35), head_mat, false)
@@ -1509,8 +1591,38 @@ func _office_floors() -> void:
 	light.position = bp + Vector3(0, 1.6, 0)
 	root.add_child(light)
 	info["beacon"] = {"node": it, "head": head, "mat": head_mat, "light": light}
-	var ammo := _interactable("Ammo1", Vector3(2.5, top, z1 + 1.0), "ammo", "Refill ammo", 0.0, true)
+	var ammo := _interactable("Ammo1", Vector3(5.0, top, z1 + 1.0), "ammo", "Refill ammo", 0.0, true)
 	Props.item_visual(ammo, "ammo")
+
+
+## One straight flight of stairs from `start` (bottom centre) along the
+## horizontal `dir`: solid visible steps over a smooth hidden ramp (so feet and
+## the navmesh see a slope, not a staircase), glowing nosings and handrails.
+func _flight(start: Vector3, dir: Vector3, rise: float, run: float, w: float, mat: Material = null) -> void:
+	var pivot := Node3D.new()
+	pivot.position = start
+	pivot.rotation.y = atan2(-dir.z, dir.x) # local +x = dir
+	root.add_child(pivot)
+	var stair: Material = mat if mat else Mat.surface("concrete_pavement", 1.5, Color(0.62, 0.62, 0.6))
+	var nosing := Mat.emissive(Color(1.0, 0.75, 0.3), 1.2)
+	var rail := Mat.flat(Color(0.75, 0.6, 0.15), 0.4, 0.8)
+	var steps := maxi(6, int(round(rise / 0.18)))
+	var sh := rise / steps
+	var sr := run / steps
+	for i in steps:
+		var sx := (i + 0.5) * sr
+		var top := (i + 1) * sh
+		Props.box(pivot, Vector3(sx, top * 0.5, 0), Vector3(sr + 0.02, top, w), stair, false)
+		Props.box(pivot, Vector3(sx + sr * 0.45, top + 0.005, 0), Vector3(0.05, 0.02, w - 0.2), nosing, false)
+	var slope := sqrt(run * run + rise * rise)
+	var ramp := Props.box(pivot, Vector3(run * 0.5, rise * 0.5 - 0.05 * run / slope, 0), Vector3(slope + 0.3, 0.1, w), null, true)
+	ramp.rotation.z = atan2(rise, run)
+	for ch in ramp.get_children():
+		if ch is MeshInstance3D:
+			ch.visible = false
+	for sz in [-1.0, 1.0]:
+		var r := Props.box(pivot, Vector3(run * 0.5, rise * 0.5 + 0.95, sz * (w * 0.5 - 0.05)), Vector3(slope, 0.06, 0.06), rail, false)
+		r.rotation.z = atan2(rise, run)
 
 
 ## A clear flight of office stairs: 16 solid steps (a smooth ramp underneath
@@ -2142,7 +2254,8 @@ func _pickups(length: float) -> void:
 				break
 
 
-const PERKS := {"endurance": Color(0.3, 1.0, 0.45), "quickhands": Color(1.0, 0.75, 0.2), "swiftness": Color(0.35, 0.8, 1.0), "vitality": Color(1.0, 0.25, 0.3)}
+const PERKS := {"endurance": Color(0.3, 1.0, 0.45), "quickhands": Color(1.0, 0.75, 0.2), "swiftness": Color(0.35, 0.8, 1.0), "vitality": Color(1.0, 0.25, 0.3),
+	"deadeye": Color(1.0, 0.4, 0.9), "bulwark": Color(0.55, 0.65, 1.0), "scavenger": Color(0.95, 0.95, 0.4), "overdrive": Color(0.2, 1.0, 0.95)}
 var _wonder_placed := false
 
 ## A power-up canister: a glowing capsule on a little stand. Plus, once per
@@ -2150,20 +2263,74 @@ var _wonder_placed := false
 func _powerups(length: float) -> void:
 	if length < 40.0 or chapter.get("space", false) and chapter.get("eva_only", false):
 		return
+	_vantage(length)
 	var kinds := PERKS.keys()
-	var kind: String = kinds[rng.randi() % kinds.size()]
-	for attempt in 30:
-		var x := rng.randf_range(-half_width + 3.0, half_width - 3.0)
-		var z := rng.randf_range(-length + 12.0, -12.0)
-		if _is_free(x, z, 1.0):
-			_powerup_node(Vector3(x, 0.0, z), kind)
-			_seg["occupied"].append([x, z, 1.0])
+	# One per 45 m of segment (at least one), each a different kind.
+	var count := clampi(int(length / 45.0), 1, 3)
+	kinds.shuffle()
+	for n in count:
+		var kind: String = kinds[(rng.randi() + n) % kinds.size()]
+		for attempt in 30:
+			var x := rng.randf_range(-half_width + 3.0, half_width - 3.0)
+			var z := rng.randf_range(-length + 12.0, -12.0)
+			if _is_free(x, z, 1.0):
+				_powerup_node(Vector3(x, 0.0, z), kind)
+				_seg["occupied"].append([x, z, 1.0])
+				break
+
+
+## High ground on every route: steel scaffold towers, a ladder up to a railed
+## deck 5-7 m up with an ammo crate (and sometimes a power-up) as the reward.
+func _vantage(length: float) -> void:
+	if length < 35.0 or chapter.get("eva_only", false) or chapter.get("space", false):
+		return
+	var count := clampi(int(length / 60.0), 1, 2)
+	var steel := Mat.surface("rusty_metal_02", 1.0, Color(0.45, 0.42, 0.38), 0.8, 0.7)
+	var deck := Mat.surface("corrugated_iron_02", 1.5, Color(0.5, 0.48, 0.45), 0.7, 0.6)
+	var rail := Mat.flat(Color(0.95, 0.65, 0.1), 0.4, 0.6)
+	for n in count:
+		for attempt in 30:
+			var side := -1.0 if rng.randf() < 0.5 else 1.0
+			var x := side * rng.randf_range(half_width - 5.0, half_width - 2.5)
+			var z := rng.randf_range(-length + 10.0, -10.0)
+			if not _is_free(x, z, 2.6):
+				continue
+			_seg["occupied"].append([x, z, 2.6])
+			var h := rng.randf_range(5.0, 7.0)
+			var S := 2.0 # half size of the deck
+			for px in [-1.0, 1.0]:
+				for pz in [-1.0, 1.0]:
+					Props.box(root, Vector3(x + px * (S - 0.1), h * 0.5, z + pz * (S - 0.1)), Vector3(0.16, h, 0.16), steel, true)
+			for k in 2: # cross bracing
+				var br := Props.box(root, Vector3(x, h * (0.3 + k * 0.35), z - S + 0.1), Vector3(S * 2.0, 0.08, 0.08), steel, false)
+				br.rotation.z = 0.5 * (1 if k == 0 else -1)
+			Props.box(root, Vector3(x, h - 0.1, z), Vector3(S * 2.0, 0.2, S * 2.0), deck, true)
+			# Rails on three sides; the side facing the road (where the ladder comes up) has a gap.
+			Props.box(root, Vector3(x + side * S, h + 0.5, z), Vector3(0.06, 1.0, S * 2.0), rail, true)
+			Props.box(root, Vector3(x, h + 0.5, z + S), Vector3(S * 2.0, 1.0, 0.06), rail, true)
+			Props.box(root, Vector3(x, h + 0.5, z - S), Vector3(S * 2.0, 1.0, 0.06), rail, true)
+			# Ladder on the road side, climbing toward the tower.
+			_ladder(root, Vector3(x - side * (S + 0.05), 0.0, z), h, -side * PI * 0.5)
+			var lamp := OmniLight3D.new()
+			lamp.light_color = Color(1.0, 0.7, 0.3)
+			lamp.light_energy = 1.2
+			lamp.omni_range = 5.0
+			lamp.position = Vector3(x, h + 1.6, z)
+			root.add_child(lamp)
+			var am := _interactable("TowerAmmo%d" % _pickup_count, Vector3(x + side * 0.8, h, z + 0.8), "ammo", "Refill ammo", 0.0, true)
+			Props.item_visual(am, "ammo")
+			_pickup_count += 1
+			if rng.randf() < 0.4:
+				var kinds := PERKS.keys()
+				_powerup_node(Vector3(x - side * 0.6, h, z - 0.8), kinds[rng.randi() % kinds.size()])
+			info["roof_points"].append(_g(Vector3(x, h + 0.2, z)))
 			break
 
 
 func _powerup_node(pos: Vector3, kind: String) -> void:
 	var col: Color = PERKS[kind]
-	var labels := {"endurance": "ENDURANCE (sprint longer)", "quickhands": "QUICK HANDS (faster reloads)", "swiftness": "SWIFTNESS (move faster)", "vitality": "VITALITY (+50 health)"}
+	var labels := {"endurance": "ENDURANCE (sprint longer)", "quickhands": "QUICK HANDS (faster reloads)", "swiftness": "SWIFTNESS (move faster)", "vitality": "VITALITY (+50 health)",
+		"deadeye": "DEADEYE (+25% gun damage)", "bulwark": "BULWARK (take 25% less damage)", "scavenger": "SCAVENGER (refill all ammo)", "overdrive": "OVERDRIVE (ability recharges 2x)"}
 	var it := _interactable("Perk%d" % _pickup_count, pos, "powerup", "Take " + String(labels[kind]), 0.0, false, {"perk": kind})
 	it.radius = 2.8
 	_pickup_count += 1
@@ -2184,10 +2351,45 @@ func _powerup_node(pos: Vector3, kind: String) -> void:
 	cap.material_override = Mat.emissive(col, 4.0)
 	cap.position.y = 0.78
 	it.add_child(cap)
+	# Bob and spin so it reads as a pickup from across the street.
+	var tw := cap.create_tween().set_loops()
+	tw.tween_property(cap, "position:y", 0.95, 0.8).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(cap, "position:y", 0.78, 0.8).set_trans(Tween.TRANS_SINE)
+	var spin := cap.create_tween().set_loops()
+	spin.tween_property(cap, "rotation:y", TAU, 2.4).from(0.0)
+	# A light beam straight up: visible from far down the route.
+	var beam := MeshInstance3D.new()
+	var bm := CylinderMesh.new()
+	bm.top_radius = 0.05
+	bm.bottom_radius = 0.22
+	bm.height = 14.0
+	bm.radial_segments = 10
+	bm.cap_top = false
+	bm.cap_bottom = false
+	beam.mesh = bm
+	var bmat := StandardMaterial3D.new()
+	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	bmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	bmat.albedo_color = Color(col.r, col.g, col.b, 0.35)
+	beam.material_override = bmat
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	beam.position.y = 7.5
+	it.add_child(beam)
+	# A ground ring.
+	var ring := MeshInstance3D.new()
+	var rm := TorusMesh.new()
+	rm.inner_radius = 0.75
+	rm.outer_radius = 0.85
+	ring.mesh = rm
+	ring.material_override = Mat.emissive(col, 2.5)
+	ring.position.y = 0.03
+	it.add_child(ring)
 	var l := OmniLight3D.new()
 	l.light_color = col
-	l.light_energy = 1.4
-	l.omni_range = 3.5
+	l.light_energy = 2.2
+	l.omni_range = 5.0
 	l.position.y = 0.9
 	it.add_child(l)
 

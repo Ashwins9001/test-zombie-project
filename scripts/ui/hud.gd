@@ -33,6 +33,10 @@ var team_box: VBoxContainer
 var intro: ColorRect
 var menu: ColorRect
 var stamina_bar: ProgressBar
+var _exhaust_label: Label
+var _ability_label: Label
+var _ability_bar: ProgressBar
+var _weapon_rows: Array = [] # [panel, key label, name label, ammo label]
 var boss_box: VBoxContainer
 var boss_label: Label
 var boss_bar: ProgressBar
@@ -209,9 +213,31 @@ void fragment() {
 	wbox.offset_top = -150
 	wbox.offset_bottom = -22
 	wbox.alignment = BoxContainer.ALIGNMENT_END
-	weapon_label = UI.label("", 20, Color(0.8, 0.78, 0.72))
+	wbox.offset_top = -330
+	wbox.add_theme_constant_override("separation", 3)
+	# Your guns, one row each, in key order (1 2 3 primaries, 4 sidearm,
+	# 5 special). The one in your hands is highlighted; empty slots are dim.
+	for i in 5:
+		var row := PanelContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 10)
+		row.add_child(hb)
+		var key := UI.label("", 18, Color(1.0, 0.85, 0.4))
+		key.custom_minimum_size = Vector2(26, 0)
+		key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var nm := UI.label("", 17)
+		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var am := UI.label("", 17, Color(0.8, 0.8, 0.78))
+		am.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		hb.add_child(key)
+		hb.add_child(nm)
+		hb.add_child(am)
+		wbox.add_child(row)
+		_weapon_rows.append([row, key, nm, am])
+	weapon_label = UI.label("", 18, Color(0.8, 0.78, 0.72))
 	ammo_label = UI.label("", 44)
-	items_label = UI.label("", 17, Color(0.75, 0.75, 0.7))
+	items_label = UI.label("", 16, Color(0.8, 0.8, 0.75))
 	for l in [weapon_label, ammo_label, items_label]:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		wbox.add_child(l)
@@ -302,6 +328,28 @@ func show_line(speaker: String, text: String) -> void:
 	_line_t = maxf(7.0, spoken + 1.5)
 
 
+## Closed caption for a survivor's spoken line (yours or a teammate's).
+var _bark_label: Label
+var _bark_t := 0.0
+
+
+func show_bark(who: String, text: String) -> void:
+	if _bark_label == null:
+		_bark_label = UI.label("", 19, Color(0.95, 0.95, 0.85))
+		hud_root.add_child(_bark_label)
+		_bark_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+		_bark_label.offset_left = -500
+		_bark_label.offset_right = 500
+		_bark_label.offset_top = -232
+		_bark_label.offset_bottom = -200
+		_bark_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_bark_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+		_bark_label.add_theme_constant_override("outline_size", 6)
+	_bark_label.text = "%s:  %s" % [who, text]
+	_bark_label.visible = true
+	_bark_t = 3.5
+
+
 func show_hit(headshot: bool) -> void:
 	crosshair.show_hit(headshot)
 
@@ -378,6 +426,10 @@ func show_intro(ch: Dictionary) -> void:
 # ---------------------------------------------------------------- update
 
 func _process(delta: float) -> void:
+	if _bark_label and _bark_t > 0.0:
+		_bark_t -= delta
+		if _bark_t <= 0.0:
+			_bark_label.visible = false
 	_combo_t -= delta
 	combo_label.modulate.a = clampf(_combo_t / 0.6, 0.0, 1.0)
 	_center_t -= delta
@@ -411,18 +463,32 @@ func _process(delta: float) -> void:
 
 func _update_local(p, delta: float) -> void:
 	var w := Catalog.weapon(p.weapon_id)
-	var slots_text := ""
-	for i in 3:
-		if p.slots[i] != "":
-			var n: String = Catalog.item_name(p.slots[i])
-			slots_text += ("[%d] %s   " % [i + 1, n.to_upper()]) if i != p.slot else ""
-	weapon_label.text = slots_text + "\n" + String(w["name"]).to_upper()
-	if p.barricade_kits > 0:
-		weapon_label.text = "[B] BARRICADE x%d\n" % p.barricade_kits + weapon_label.text
+	var order: Array = p.SLOT_ORDER
+	for r in order.size():
+		var i: int = order[r]
+		var row: Array = _weapon_rows[r]
+		var id: String = p.slots[i]
+		var held: bool = i == p.slot
+		(row[1] as Label).text = str(p.SLOT_KEY[i])
+		(row[2] as Label).text = Catalog.item_name(id).to_upper() if id != "" else ("- empty -" if i != 2 else "- special -")
+		var am := ""
+		if id != "" and p.ammo.has(id):
+			var a: Array = p.ammo[id]
+			var k := String(Catalog.weapon(id).get("kind", "gun"))
+			if k in ["gun", "charge", "rocket", "sawgun"]:
+				am = "%d/%s" % [int(a[0]), "∞" if a[1] < 0 else str(int(a[1]))]
+			elif k in ["melee", "chainsword", "arcblade"]:
+				am = "MELEE"
+		(row[3] as Label).text = am
+		(row[0] as Control).modulate = Color(1, 1, 1, 1.0) if held else Color(1, 1, 1, 0.55 if id != "" else 0.25)
+		(row[0] as Control).self_modulate = Color(1.0, 0.8, 0.3, 0.9) if held else Color(1, 1, 1, 0.35)
+	weapon_label.text = ("[B] BARRICADE KITS x%d" % p.barricade_kits) if p.barricade_kits > 0 else ""
 	if p.ammo.has(p.weapon_id):
 		var a: Array = p.ammo[p.weapon_id]
 		match String(w.get("kind", "gun")):
-			"gun", "charge", "rocket":
+			"melee", "arcblade":
+				ammo_label.text = "MELEE" if w.get("kind") == "melee" else "RIGHT CLICK: SLASH-WAVE"
+			"gun", "charge", "rocket", "sawgun":
 				ammo_label.text = "%d  /  %s" % [int(a[0]), "∞" if a[1] < 0 else str(int(a[1]))]
 				if p.reload_left > 0.0:
 					ammo_label.text = "RELOADING"
@@ -447,23 +513,80 @@ func _update_local(p, delta: float) -> void:
 	scare_rect.color.a = clampf(p.scare_flash, 0.0, 1.0) * 0.45
 	stamina_bar.visible = p.stamina < 99.0 and not p.dead
 	stamina_bar.value = p.stamina
+	# Colour tells you where you are: white = fine, amber = a slide or dive
+	# from now will leave you short, flashing red = exhausted (winded, slower).
 	var sfill: StyleBoxFlat = stamina_bar.get_theme_stylebox("fill")
-	sfill.bg_color = Color(0.85, 0.3, 0.2) if p.exhausted else (Color(1.0, 0.85, 0.3) if p.adrenaline > 0.0 else Color(0.85, 0.85, 0.75))
+	var low: bool = p.stamina < p._slide_cost() + 6.0
+	if p.exhausted:
+		sfill.bg_color = Color(0.9, 0.2, 0.15).lerp(Color(1.0, 0.6, 0.5), 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.012))
+	elif p.adrenaline > 0.0:
+		sfill.bg_color = Color(1.0, 0.85, 0.3)
+	elif low:
+		sfill.bg_color = Color(1.0, 0.6, 0.15)
+	else:
+		sfill.bg_color = Color(0.85, 0.85, 0.75)
+	stamina_bar.tooltip_text = ""
+	if _exhaust_label == null:
+		_exhaust_label = UI.label("EXHAUSTED", 13, Color(1.0, 0.45, 0.35))
+		root.add_child(_exhaust_label)
+		_exhaust_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+		_exhaust_label.offset_left = -60
+		_exhaust_label.offset_right = 60
+		_exhaust_label.offset_top = -66
+		_exhaust_label.offset_bottom = -50
+		_exhaust_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_exhaust_label.visible = p.exhausted and not p.dead
+	# Class ability readout above the stamina bar.
+	# Class ability: a recharge bar that fills up; full = ready (it pulses).
+	var ci: Dictionary = p.ability_info()
+	if _ability_label == null:
+		_ability_bar = UI.bar(ci["color"], 14.0)
+		root.add_child(_ability_bar)
+		_ability_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+		_ability_bar.offset_left = -130
+		_ability_bar.offset_right = 130
+		_ability_bar.offset_top = -100
+		_ability_bar.offset_bottom = -86
+		_ability_label = UI.label("", 16, Color.WHITE)
+		root.add_child(_ability_label)
+		_ability_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+		_ability_label.offset_left = -200
+		_ability_label.offset_right = 200
+		_ability_label.offset_top = -124
+		_ability_label.offset_bottom = -102
+		_ability_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var key := Game.bind_label("ability")
+	var full := float(ci["cooldown"]) * (0.5 if p.perks.has("overdrive") else 1.0)
+	_ability_bar.value = 100.0 * (1.0 - clampf(p.ability_cd / maxf(full, 0.01), 0.0, 1.0))
+	var afill: StyleBoxFlat = _ability_bar.get_theme_stylebox("fill")
+	if p.ability_cd > 0.0:
+		_ability_label.text = "%s  -  %ds" % [String(ci["ability"]).to_upper(), ceili(p.ability_cd)]
+		_ability_label.modulate = Color(0.75, 0.75, 0.75)
+		afill.bg_color = (ci["color"] as Color).darkened(0.45)
+	else:
+		_ability_label.text = "[%s]  %s  READY" % [key, String(ci["ability"]).to_upper()]
+		_ability_label.modulate = ci["color"]
+		afill.bg_color = (ci["color"] as Color).lerp(Color.WHITE, 0.25 + 0.25 * sin(Time.get_ticks_msec() * 0.008))
+	if p.cloaked:
+		_ability_label.text = "CLOAKED - %ds" % ceili(p._cloak_t)
+	_ability_label.visible = not p.dead
+	_ability_bar.visible = not p.dead
+	if p._slide_chain >= 2 and p.sliding: # how deep the slide chain is
+		stamina_bar.modulate = Color(1.0, 1.0 - 0.12 * p._slide_chain, 1.0 - 0.12 * p._slide_chain)
+	else:
+		stamina_bar.modulate = Color.WHITE
 	var lo: Dictionary = Game.loadout
+	# Kit: short, and only what you actually have.
 	var parts := []
 	if int(lo["medkit"]) > 0:
-		parts.append("[H] TRAUMA KIT")
+		parts.append("H  MEDKIT")
 	if int(lo["pills"]) > 0:
-		parts.append("[Q] COMBAT STIM")
+		parts.append("Q  STIM")
 	if int(lo["grenade"]) > 0:
-		parts.append("[X] FRAG x%d" % int(lo["grenade"]))
+		parts.append("X  FRAG x%d" % int(lo["grenade"]))
 	if int(lo["molotov"]) > 0:
-		parts.append("[F] FIREBOMB")
-	if p.armor:
-		parts.append("PLATING")
-	# Infrared: unlimited, just on or off.
-	parts.append("[Y] IR %s" % ("ON" if level.thermal_on else "OFF"))
-	items_label.text = "   ".join(parts)
+		parts.append("%s  FIREBOMB" % Game.bind_label("throw_molotov"))
+	items_label.text = "     ".join(parts)
 
 	var ads: float = p.view_model.ads_amount() if p.view_model else 0.0
 	crosshair.visible = not p.dead and not menu.visible and ads < 0.5 and not p.piloting # pilots get the helmet display's reticle

@@ -242,6 +242,108 @@ def synchro(col):
 # wider at the hips, with a bust: every set gets its own sculpted cuirass
 # (<set>_ChestF) that follows those lines, and long hair (F_Hair) plus a
 # ponytail (F_Ponytail) that comes out of the back of any helmet.
+# ---------------------------------------------------------------- Bastion (original design)
+def bastion(col):
+    """Layered powered plate: a slab-sided helm with a narrow horizontal visor
+    bar and a raised brow ridge, a cuirass with a hexagonal reactor and
+    stacked rib plates, three-tier pauldrons, heavy gauntlets with knuckle
+    guards, armoured greaves and a squared power pack."""
+    p = [open_shell("Shell", col, (0, 0.12, 0.0), 0.165, (1.02, 1.05, 1.12), ARMOR, face=True, neck=-0.12, thick=0.02)]
+    p.append(box("Face", col, (0, 0.06, -0.15), (0.2, 0.15, 0.05), ARMOR, bevel=0.018))  # the faceplate slab
+    p.append(box("Brow", col, (0, 0.16, -0.155), (0.22, 0.035, 0.06), TRIM, bevel=0.01))
+    p.append(box("Jaw", col, (0, -0.02, -0.14), (0.16, 0.05, 0.07), ARMOR, bevel=0.015))
+    for sx in (-1, 1):
+        p.append(box("Cheek", col, (sx * 0.12, 0.05, -0.1), (0.05, 0.12, 0.1), ARMOR, bevel=0.012, rot=(0, sx * 0.35, 0)))
+        p.append(box("Vent", col, (sx * 0.05, -0.02, -0.18), (0.035, 0.03, 0.012), DARK, bevel=0.003))
+        p.append(box("Crest", col, (sx * 0.03, 0.29, 0.02), (0.015, 0.025, 0.2), TRIM, bevel=0.004))
+    join(p, "bastion_Helmet")
+    v = box("Visor", col, (0, 0.105, -0.177), (0.17, 0.028, 0.012), VISOR, bevel=0.004)
+    join([v], "bastion_Visor")
+    p = [sphere("Plate", col, (0, 0.4, -0.05), 0.23, ARMOR, scale=(1.12, 0.7, 0.72), segs=20),
+        box("Back", col, (0, 0.38, 0.13), (0.4, 0.36, 0.08), ARMOR, bevel=0.025),
+        cylinder("Collar", col, (0, 0.55, 0.0), (0, 0.68, 0.0), 0.18, 0.16, ARMOR, verts=8),
+        cylinder("Reactor", col, (0, 0.42, -0.2), (0, 0.42, -0.23), 0.055, 0.05, TRIM, verts=6),
+        cylinder("Core", col, (0, 0.42, -0.229), (0, 0.42, -0.236), 0.038, 0.038, VISOR, verts=6)]
+    for k in range(3):
+        p.append(box("Rib", col, (0, 0.24 - k * 0.055, -0.15 + k * 0.005), (0.3 - k * 0.03, 0.045, 0.05), ARMOR, bevel=0.012))
+    p.append(box("Belt", col, (0, 0.04, -0.02), (0.36, 0.06, 0.28), DARK, bevel=0.012))
+    join(p, "bastion_Chest")
+    p = []
+    for k in range(3):  # three stacked tiers
+        p.append(sphere("Tier", col, (0.05, 0.02 - k * 0.055, 0), 0.13 - k * 0.012, ARMOR, scale=(1.2, 0.55, 1.2), segs=16))
+    p.append(box("Edge", col, (0.16, 0.0, 0), (0.025, 0.08, 0.22), TRIM, bevel=0.006))
+    join(p, "bastion_Pauldron")
+    p = [cylinder("Fore", col, (0, -0.03, 0), (0, -0.27, 0), 0.075, 0.07, ARMOR, verts=8),
+        box("Guard", col, (0, -0.15, -0.07), (0.07, 0.16, 0.03), TRIM, bevel=0.008),
+        box("Knuckle", col, (0, -0.3, -0.04), (0.08, 0.03, 0.05), ARMOR, bevel=0.008)]
+    join(p, "bastion_Gauntlet")
+    p = [box("Cap", col, (0, 0.0, -0.07), (0.12, 0.1, 0.06), ARMOR, bevel=0.02),
+        box("Greave", col, (0, -0.22, -0.07), (0.13, 0.32, 0.07), ARMOR, bevel=0.022),
+        box("Ridge", col, (0, -0.22, -0.11), (0.03, 0.28, 0.02), TRIM, bevel=0.005)]
+    join(p, "bastion_KneePad")
+    p = [box("Plate", col, (0, -0.18, -0.085), (0.15, 0.28, 0.05), ARMOR, bevel=0.02),
+        box("Side", col, (0.085, -0.17, 0.0), (0.035, 0.26, 0.14), ARMOR, bevel=0.012)]
+    join(p, "bastion_Thigh")
+    p = [box("Pack", col, (0, 0.36, 0.22), (0.34, 0.4, 0.14), ARMOR, bevel=0.02),
+        box("Cell", col, (0, 0.36, 0.3), (0.22, 0.26, 0.04), DARK, bevel=0.008)]
+    for sx in (-1, 1):
+        p.append(cylinder("Exhaust", col, (sx * 0.12, 0.18, 0.24), (sx * 0.12, 0.1, 0.26), 0.035, 0.045, DARK, verts=8))
+        p.append(box("Strip", col, (sx * 0.06, 0.36, 0.321), (0.015, 0.2, 0.004), VISOR, bevel=0.0))
+    join(p, "bastion_Pack")
+
+
+# ---------------------------------------------------------------- Atlas Frame (original design)
+def atlas(col):
+    """A mech exoskeleton over a pilot suit: a roll-cage helm with two round
+    optics, an open chest frame round a glowing power cell, pistons along the
+    arms and legs, and a tall power spine on the back."""
+    p = [open_shell("Shell", col, (0, 0.12, 0.01), 0.155, (1.0, 1.0, 1.1), DARK, face=True, neck=-0.11, thick=0.012)]
+    for k in range(3):  # the cage bars over the skull
+        a = -0.6 + k * 0.6
+        p.append(box("Bar", col, (math.sin(a) * 0.12, 0.25 - abs(a) * 0.05, 0.0), (0.025, 0.025, 0.32), ARMOR, bevel=0.006, rot=(0, 0, -a)))
+    p.append(box("Halo", col, (0, 0.12, 0.0), (0.36, 0.03, 0.34), ARMOR, bevel=0.01))
+    p.append(box("Mandible", col, (0, -0.01, -0.15), (0.14, 0.06, 0.06), ARMOR, bevel=0.012))
+    for sx in (-1, 1):
+        p.append(cylinder("Optic", col, (sx * 0.05, 0.1, -0.15), (sx * 0.05, 0.1, -0.19), 0.03, 0.026, TRIM, verts=16))
+        p.append(box("Antenna", col, (sx * 0.17, 0.2, 0.06), (0.01, 0.12, 0.01), TRIM, bevel=0.002, rot=(0.3, 0, sx * 0.2)))
+    join(p, "atlas_Helmet")
+    p = []
+    for sx in (-1, 1):
+        p.append(cylinder("Lens", col, (sx * 0.05, 0.1, -0.189), (sx * 0.05, 0.1, -0.193), 0.021, 0.021, VISOR, verts=16))
+    join(p, "atlas_Visor")
+    p = [box("Yoke", col, (0, 0.56, -0.02), (0.46, 0.08, 0.3), ARMOR, bevel=0.02),
+        box("Cell", col, (0, 0.38, -0.16), (0.11, 0.16, 0.06), VISOR, bevel=0.01),
+        box("CellCage", col, (0, 0.38, -0.18), (0.15, 0.2, 0.03), ARMOR, bevel=0.008),
+        box("Spine", col, (0, 0.3, 0.14), (0.12, 0.5, 0.08), ARMOR, bevel=0.015),
+        box("Hips", col, (0, 0.04, 0.0), (0.38, 0.08, 0.26), ARMOR, bevel=0.015)]
+    for sx in (-1, 1):
+        p.append(box("Strut", col, (sx * 0.15, 0.3, -0.14), (0.035, 0.5, 0.035), ARMOR, bevel=0.006, rot=(0, 0, sx * 0.08)))
+        p.append(cylinder("Piston", col, (sx * 0.2, 0.52, 0.06), (sx * 0.14, 0.08, 0.08), 0.018, 0.018, TRIM, verts=10))
+    join(p, "atlas_Chest")
+    p = [box("Cowl", col, (0.06, 0.02, 0), (0.2, 0.08, 0.24), ARMOR, bevel=0.02),
+        cylinder("Joint", col, (0.0, 0.0, -0.08), (0.0, 0.0, 0.08), 0.05, 0.05, DARK, verts=14),
+        box("Lamp", col, (0.15, 0.02, -0.08), (0.03, 0.025, 0.02), VISOR, bevel=0.003)]
+    join(p, "atlas_Pauldron")
+    p = [cylinder("Piston", col, (0.06, -0.02, 0), (0.06, -0.26, 0), 0.018, 0.016, TRIM, verts=10),
+        cylinder("Sleeve", col, (0.06, -0.02, 0), (0.06, -0.12, 0), 0.026, 0.026, ARMOR, verts=10),
+        box("Cuff", col, (0, -0.26, 0), (0.1, 0.06, 0.1), ARMOR, bevel=0.012),
+        box("Plate", col, (0, -0.14, -0.06), (0.07, 0.18, 0.02), ARMOR, bevel=0.006)]
+    join(p, "atlas_Gauntlet")
+    p = [cylinder("Knee", col, (-0.07, 0.0, 0), (0.07, 0.0, 0), 0.055, 0.055, DARK, verts=14),
+        cylinder("Piston", col, (0.07, -0.02, 0.02), (0.07, -0.36, 0.02), 0.02, 0.018, TRIM, verts=10),
+        box("Shin", col, (0, -0.22, -0.065), (0.11, 0.3, 0.04), ARMOR, bevel=0.012),
+        box("Foot", col, (0, -0.42, -0.04), (0.13, 0.05, 0.2), ARMOR, bevel=0.012)]
+    join(p, "atlas_KneePad")
+    p = [box("Frame", col, (0.08, -0.18, 0.0), (0.03, 0.3, 0.06), ARMOR, bevel=0.008),
+        cylinder("Piston", col, (0.09, -0.02, 0.04), (0.09, -0.32, 0.04), 0.02, 0.018, TRIM, verts=10)]
+    join(p, "atlas_Thigh")
+    p = [box("Reactor", col, (0, 0.38, 0.22), (0.26, 0.42, 0.12), ARMOR, bevel=0.02)]
+    for k in range(4):
+        p.append(box("Fin", col, (0, 0.24 + k * 0.08, 0.29), (0.3, 0.015, 0.05), DARK, bevel=0.003))
+    p.append(cylinder("Glow", col, (0, 0.62, 0.22), (0, 0.66, 0.22), 0.05, 0.05, VISOR, verts=14))
+    join(p, "atlas_Pack")
+
+
 def bust(col, mat, z=-0.105, y=0.39, r=0.072):
     return [sphere("Bust", col, (sx * 0.068, y, z), r, mat, scale=(1.0, 0.92, 0.88), segs=18) for sx in (-1, 1)]
 
@@ -467,6 +569,8 @@ def hairstyles(col):
 col = fresh_collection("ArmorSets")
 wolf(col)
 vanguard(col)
+bastion(col)
+atlas(col)
 shade(col)
 synchro(col)
 female(col)

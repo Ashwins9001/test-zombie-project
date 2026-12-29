@@ -44,7 +44,7 @@ const CHAPTERS := [
 		"subtitle": "Chapter 1",
 		"title": "Lights Out",
 		"pod_intro": true, # first-person dropship crash and ODST-style pod drop
-		"office_floors": true, # ends in the three-storey Halvorsen field office
+		"office_floors": true, # ends in the five-storey Halvorsen field office
 		"pod_pilot": ["PILOT", "We're hit! Losing the port engine - pods away, pods away! GO GO GO!"],
 		"cutscene": [
 			["NARRATOR", "Nine days ago the research ship Saint Veyra fell out of orbit onto Harrow Bay, the biggest city on Tethys colony."],
@@ -77,7 +77,7 @@ const CHAPTERS := [
 		"burning": 6,
 		"style": "residential",
 		"backdrop": ["skyline", "ship"],
-		"specials": {"sporer": 2, "stalker": 1, "needler": 1, "phaser": 1},
+		"specials": {"sporer": 2, "stalker": 1, "needler": 1, "phaser": 1, "hexer": 1, "skitter": 2, "shellback": 1},
 		"smog": 0.4,
 		"rain": false,
 		"fog_color": Color(0.05, 0.09, 0.11),
@@ -127,7 +127,7 @@ const CHAPTERS := [
 		"highlight_tint": Vector3(1.0, 1.02, 1.1),
 		"style": "mountain",
 		"backdrop": ["alpine"],
-		"specials": {"stalker": 3, "needler": 1, "wisp": 2, "berserker": 2, "screamer": 1},
+		"specials": {"stalker": 3, "needler": 1, "wisp": 2, "berserker": 2, "screamer": 1, "hexer": 1, "skitter": 2, "shellback": 1},
 		"smog": 0.0,
 		"moon_energy": 0.3,
 		"sky_energy": 0.5,
@@ -174,7 +174,7 @@ const CHAPTERS := [
 		],
 		"style": "hospital",
 		"backdrop": ["skyline", "spire"],
-		"specials": {"needler": 2, "stalker": 2, "wisp": 2, "sporer": 1, "phaser": 1, "berserker": 1},
+		"specials": {"needler": 2, "stalker": 2, "wisp": 2, "sporer": 1, "phaser": 1, "berserker": 1, "hexer": 2, "skitter": 2, "shellback": 1},
 		"smog": 0.42,
 		"smog_color": Color(0.16, 0.22, 0.24),
 		"ambient_color": Color(0.34, 0.39, 0.47),
@@ -222,7 +222,7 @@ const CHAPTERS := [
 		"ground": "sand_01",
 		"ground_tint": Color(1.0, 0.9, 0.76),
 		"backdrop": ["dunes", "carrier", "smoke"],
-		"specials": {"runner": 4, "ravager": 2, "leaper": 3, "berserker": 1},
+		"specials": {"runner": 4, "ravager": 2, "leaper": 3, "berserker": 1, "hexer": 2, "skitter": 2, "shellback": 1},
 		"daylight": true,
 		"sky": "desert_sky.hdr",
 		"sky_energy": 3.2,
@@ -282,7 +282,7 @@ const CHAPTERS := [
 		"ground_tint": Color(0.92, 0.93, 0.95),
 		"ground_gloss": true,
 		"backdrop": ["space", "galaxy"],
-		"specials": {"wisp": 3, "phaser": 2, "stalker": 2, "screamer": 1},
+		"specials": {"wisp": 3, "phaser": 2, "stalker": 2, "screamer": 1, "hexer": 2, "skitter": 2, "shellback": 1},
 		"floaters": 0.45, # share of the infected drifting weightless
 		"zombie_kit": "astro", # the crew, still in their suits
 		"daylight": false,
@@ -340,7 +340,7 @@ const CHAPTERS := [
 		"ground": "sand_01",
 		"ground_tint": Color(0.82, 0.45, 0.28),
 		"backdrop": ["mars"],
-		"specials": {"berserker": 2, "phaser": 2, "stalker": 2, "sporer": 2},
+		"specials": {"berserker": 2, "phaser": 2, "stalker": 2, "sporer": 2, "hexer": 2, "skitter": 2, "shellback": 1},
 		"daylight": true,
 		"sky": "desert_sky.hdr",
 		"sky_energy": 2.0,

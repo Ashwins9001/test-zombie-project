@@ -8,6 +8,7 @@ extends Node3D
 ##   --join=127.0.0.1             join a host
 ##   --name=Bob                   player name
 
+const Classes = preload("res://data/classes.gd")
 const SettingsPanel = preload("res://scripts/ui/settings_panel.gd")
 const Campaign = preload("res://data/campaign.gd")
 const Builder = preload("res://scripts/level/level_builder.gd")
@@ -700,11 +701,16 @@ void fragment() {
 	for i in Campaign.CHAPTERS.size():
 		var ch: Dictionary = Campaign.CHAPTERS[i]
 		chapter_pick.add_item("%s: %s" % [ch["subtitle"], ch["title"]], i)
-	main_panel.add_child(_rail_button("01", "DEPLOY SOLO", "Drop in alone. Bots don't exist; neither does mercy.", _on_solo))
-	main_panel.add_child(_rail_button("02", "HOST CO-OP", "Open a squad channel for up to three friends on your network or by IP.", _on_host))
-	var steam_btn := _rail_button("S", "HOST ON STEAM", "Friends-only Steam lobby: invite friends through Steam, no IP or port forwarding. " + Platform.steam_status, _on_steam_host)
+	main_panel.add_child(_rail_button("1", "PLAY SOLO", "Start the campaign alone.", _on_solo))
+	var coop_box := VBoxContainer.new()
+	coop_box.add_theme_constant_override("separation", 6)
+	coop_box.visible = false
+	main_panel.add_child(_rail_button("2", "PLAY WITH FRIENDS", "Co-op for up to 4: host on Steam, host by IP, or join a friend.", func(): coop_box.visible = not coop_box.visible))
+	main_panel.add_child(coop_box)
+	var steam_btn := _rail_button("  >", "HOST ON STEAM", "Friends-only Steam lobby: invite friends through Steam, no IP or port forwarding. " + Platform.steam_status, _on_steam_host, 360)
 	steam_btn.disabled = not Net.steam_available()
-	main_panel.add_child(steam_btn)
+	coop_box.add_child(steam_btn)
+	coop_box.add_child(_rail_button("  >", "HOST BY IP", "Open a squad channel for up to three friends on your network or by IP.", _on_host, 360))
 	var join_row := HBoxContainer.new()
 	join_row.add_theme_constant_override("separation", 8)
 	ip_edit = LineEdit.new()
@@ -713,23 +719,22 @@ void fragment() {
 	ip_edit.custom_minimum_size = Vector2(160, 44)
 	join_row.add_child(ip_edit)
 	ip_edit.placeholder_text = "Host IP or Steam lobby code"
-	join_row.add_child(_rail_button("03", "JOIN", "Type the host's IP address, or paste their Steam LOBBY CODE.", _on_join, 232))
-	main_panel.add_child(join_row)
+	join_row.add_child(_rail_button(">", "JOIN", "Type the host's IP address, or paste their Steam LOBBY CODE.", _on_join, 190))
+	coop_box.add_child(join_row)
 	var settings_panel := SettingsPanel.new()
 	settings_panel.visible = false
 	ui.add_child.call_deferred(settings_panel)
 	var help := PanelContainer.new()
 	help.visible = false
-	main_panel.add_child(_rail_button("P", "PVP LOBBY", "Free-for-all: pick a map and your class, then host on Steam, host by IP, or practise alone.", func():
+	main_panel.add_child(_rail_button("3", "PVP", "Free-for-all: pick a map and your class, then host on Steam, host by IP, or practise alone.", func():
 		main_panel.visible = false
 		pvp_panel.visible = true))
 	_build_class_panel()
-	main_panel.add_child(_rail_button("04", "ARMORY", "Body, face, hair, armour sets, paint and visor.", _open_armory))
-	main_panel.add_child(_rail_button("05", "GUNSMITH", "Camos for every weapon: tiger, damascus, diamond, dark matter...", _open_gunsmith))
-	var diff_btn := _rail_button("06", "", "", func(): pass)
+	main_panel.add_child(_rail_button("4", "LOADOUT", "Your class power, weapons and armour, all on one page.", _open_loadout))
+	var diff_btn := _rail_button("5", "", "", func(): pass)
 	var set_diff_text := func():
 		var d := clampi(int(Game.settings.get("difficulty", 1)), 0, 3)
-		diff_btn.text = "06   DIFFICULTY:  %s" % Game.DIFFICULTIES[d]
+		diff_btn.text = "5   DIFFICULTY:  %s" % Game.DIFFICULTIES[d]
 		if _hint:
 			_hint.text = "> " + Game.DIFFICULTY_DESC[d]
 	diff_btn.pressed.connect(func():
@@ -739,8 +744,8 @@ void fragment() {
 	diff_btn.mouse_entered.connect(func(): set_diff_text.call())
 	set_diff_text.call()
 	main_panel.add_child(diff_btn)
-	main_panel.add_child(_rail_button("07", "SETTINGS", "Graphics, field of view, audio and quality.", func(): settings_panel.visible = true))
-	main_panel.add_child(_rail_button("08", "CONTROLS", "Rebind any key or mouse button.", func():
+	main_panel.add_child(_rail_button("6", "SETTINGS", "Graphics, field of view, audio and quality.", func(): settings_panel.visible = true))
+	main_panel.add_child(_rail_button("7", "CONTROLS", "Rebind any key or mouse button.", func():
 		help.visible = not help.visible
 		_refresh_binds()))
 	var row2 := HBoxContainer.new()
@@ -752,6 +757,15 @@ void fragment() {
 	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hint.custom_minimum_size = Vector2(420, 40)
 	main_panel.add_child(_hint)
+	var ver := UI.label(preload("res://data/version.gd").label(), 12, Color(BONE, 0.45))
+	ver.name = "VersionLabel"
+	ui.add_child(ver)
+	ver.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	ver.offset_left = -320
+	ver.offset_top = -26
+	ver.offset_right = -12
+	ver.offset_bottom = -6
+	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	_build_pvp_panel(rail)
 
@@ -1562,6 +1576,219 @@ func _build_armory() -> void:
 		_rebuild_hero(), 205))
 	outer.add_child(btns)
 	outer.add_child(UI.label("Drag the survivor to turn them.", 13, Color(0.5, 0.55, 0.65)))
+
+
+# ---------------------------------------------------------------- LOADOUT (one page)
+## Class power, weapons and armour on a single page: three columns of big
+## click-to-cycle buttons. The full Armory (3D preview, mix pieces from
+## different sets) and Gunsmith (per-gun camos) are one click away.
+var _loadout_panel: Control
+var _lo_refresh: Array = [] # [Button, Callable returning its text]
+
+
+func _open_loadout() -> void:
+	if _loadout_panel == null:
+		_build_loadout_page()
+	_loadout_panel.visible = true
+	_refresh_loadout()
+
+
+func _refresh_loadout() -> void:
+	for r in _lo_refresh:
+		(r[0] as Button).text = (r[1] as Callable).call()
+
+
+func _lo_armor() -> Dictionary:
+	return Armory.sanitize(Game.settings.get("armor", {}))
+
+
+func _lo_set_armor(key: String, value) -> void:
+	var a := _lo_armor()
+	a[key] = value
+	if key == "set":
+		for slot in Armory.SLOTS:
+			a[slot] = value
+	Game.settings["armor"] = a
+	Game.save_settings()
+	_refresh_loadout()
+
+
+func _lo_cycle(key: String, count: int) -> void:
+	var a := _lo_armor()
+	_lo_set_armor(key, (int(a.get(key, 0)) + 1) % count)
+
+
+func _lo_option(col: VBoxContainer, label_fn: Callable, on_click: Callable, hint: String) -> Button:
+	var b := _rail_button("", "", hint, func():
+		on_click.call()
+		_refresh_loadout(), 380)
+	b.add_theme_font_size_override("font_size", 17)
+	col.add_child(b)
+	_lo_refresh.append([b, label_fn])
+	return b
+
+
+func _build_loadout_page() -> void:
+	_loadout_panel = PanelContainer.new()
+	_loadout_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.01, 0.015, 0.03, 0.94)
+	bg.content_margin_left = 48
+	bg.content_margin_right = 48
+	bg.content_margin_top = 36
+	bg.content_margin_bottom = 36
+	_loadout_panel.add_theme_stylebox_override("panel", bg)
+	ui.add_child(_loadout_panel)
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 18)
+	_loadout_panel.add_child(outer)
+	var head := HBoxContainer.new()
+	head.add_child(UI.label("LOADOUT", 40, BONE))
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(sp)
+	head.add_child(_rail_button("<", "DONE", "Back to the menu.", func(): _loadout_panel.visible = false, 200))
+	outer.add_child(head)
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 36)
+	outer.add_child(cols)
+	var power := VBoxContainer.new()
+	var guns := VBoxContainer.new()
+	for c in [power, guns]:
+		c.add_theme_constant_override("separation", 8)
+		cols.add_child(c)
+	# --- POWER: the class and its ability
+	power.add_child(UI.label("POWER  (class ability, key %s)" % Game.bind_label("ability"), 22, CYAN))
+	for id in Classes.ORDER:
+		var cid: String = id
+		var b := _lo_option(power, func():
+			var c: Dictionary = Classes.info(cid)
+			var on := String(Game.settings.get("spec", "jetstriker")) == cid
+			return "%s %s  -  %s" % ["●" if on else "○", String(c["name"]).to_upper(), String(c["ability"]).to_upper()],
+			func():
+				Game.settings["spec"] = cid
+				Game.save_settings(), String(Classes.info(cid)["desc"]))
+		b.custom_minimum_size.y = 52
+	var desc := UI.label("", 15, Color(0.8, 0.85, 0.9))
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc.custom_minimum_size = Vector2(380, 90)
+	power.add_child(desc)
+	_lo_refresh.append([Button.new(), func():
+		desc.text = String(Classes.info(String(Game.settings.get("spec", "jetstriker")))["desc"])
+		return ""])
+	# --- WEAPONS
+	guns.add_child(UI.label("WEAPONS", 22, CYAN))
+	var starters: Array = [""]
+	for id in Catalog.STARTER_WEAPONS:
+		if int(Catalog.weapon(id).get("slot", 0)) == 0:
+			starters.append(id)
+	_lo_option(guns, func():
+		var cur := String(Game.settings.get("start_primary", ""))
+		return "START WITH:  %s" % ("NOTHING (find guns)" if cur == "" else Catalog.item_name(cur).to_upper()),
+		func():
+			var i := starters.find(String(Game.settings.get("start_primary", "")))
+			Game.settings["start_primary"] = starters[(i + 1) % starters.size()]
+			Game.save_settings(), "The primary you start every chapter with (you still find more on the way).")
+	_lo_option(guns, func():
+		var cur := int(Game.settings.get("all_gun_camo", 0))
+		return "CAMO ON ALL GUNS:  %s" % String(Armory.GUN_CAMOS[cur][0]).to_upper(),
+		func():
+			var n := (int(Game.settings.get("all_gun_camo", 0)) + 1) % Armory.GUN_CAMOS.size()
+			Game.settings["all_gun_camo"] = n
+			var a := _lo_armor()
+			var g := {}
+			if n > 0:
+				for id in Catalog.WEAPONS:
+					g[id] = n
+			a["guns"] = g
+			Game.settings["armor"] = a
+			Game.save_settings(), "Put one camo on every weapon at once.")
+	guns.add_child(_rail_button(">", "GUNSMITH (per-gun camos)", "Pick a different camo for each weapon, with a preview.", func():
+		_loadout_panel.visible = false
+		_open_gunsmith(), 380))
+	# --- ARMOUR: its own page, so this one stays readable
+	guns.add_child(Control.new())
+	guns.add_child(UI.label("ARMOUR", 22, CYAN))
+	guns.add_child(_rail_button(">", "ARMOUR & APPEARANCE", "Suit, paint, camo, visor, face, hair and beard.", func():
+		_loadout_panel.visible = false
+		_open_armor_page(), 380))
+	_loadout_panel.visible = false
+
+
+var _armor_panel: Control
+
+
+func _open_armor_page() -> void:
+	if _armor_panel == null:
+		_build_armor_page()
+	_armor_panel.visible = true
+	_refresh_loadout()
+
+
+## Armour & appearance: the suit on the left, your face and hair on the right.
+func _build_armor_page() -> void:
+	_armor_panel = PanelContainer.new()
+	_armor_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.01, 0.015, 0.03, 0.94)
+	bg.content_margin_left = 48
+	bg.content_margin_right = 48
+	bg.content_margin_top = 36
+	bg.content_margin_bottom = 36
+	_armor_panel.add_theme_stylebox_override("panel", bg)
+	ui.add_child(_armor_panel)
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 18)
+	_armor_panel.add_child(outer)
+	var head := HBoxContainer.new()
+	head.add_child(UI.label("ARMOUR & APPEARANCE", 40, BONE))
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(sp)
+	head.add_child(_rail_button("<", "BACK TO LOADOUT", "Back to power and weapons.", func():
+		_armor_panel.visible = false
+		_open_loadout(), 260))
+	outer.add_child(head)
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 36)
+	outer.add_child(cols)
+	var suit := VBoxContainer.new()
+	var look := VBoxContainer.new()
+	for c in [suit, look]:
+		c.add_theme_constant_override("separation", 8)
+		cols.add_child(c)
+	suit.add_child(UI.label("SUIT", 22, CYAN))
+	look.add_child(UI.label("FACE & HAIR", 22, CYAN))
+	_lo_option(suit, func(): return "BODY:  %s" % String(_lo_armor()["body"]).to_upper(),
+		func(): _lo_set_armor("body", "female" if _lo_armor()["body"] == "male" else "male"), "Male or female build.")
+	_lo_option(suit, func(): return "SUIT:  %s" % String(Armory.SETS[String(_lo_armor()["set"])]["name"]),
+		func():
+			var i := Armory.SET_ORDER.find(String(_lo_armor()["set"]))
+			_lo_set_armor("set", Armory.SET_ORDER[(i + 1) % Armory.SET_ORDER.size()]), "Whole armour set (mix single pieces in the full Armory).")
+	_lo_option(suit, func(): return "PAINT:  %s" % String(Armory.PAINTS[int(_lo_armor()["paint"])][0]).to_upper(),
+		func(): _lo_cycle("paint", Armory.PAINTS.size()), "Main armour colour and finish.")
+	_lo_option(suit, func(): return "CAMO:  %s" % String(Armory.CAMOS[int(_lo_armor()["camo"])]).to_upper(),
+		func(): _lo_cycle("camo", Armory.CAMOS.size()), "Pattern over the paint (✦ = animated).")
+	_lo_option(suit, func(): return "TRIM:  %s" % String(Armory.TRIMS[int(_lo_armor()["trim"])][0]).to_upper(),
+		func(): _lo_cycle("trim", Armory.TRIMS.size()), "Edge and detail colour.")
+	_lo_option(suit, func(): return "VISOR:  %s" % String(Armory.VISORS[int(_lo_armor()["visor"])][0]).to_upper(),
+		func(): _lo_cycle("visor", Armory.VISORS.size()), "Visor glow.")
+	_lo_option(look, func():
+		var a := _lo_armor()
+		return "FACE:  %s" % String(Armory.FACES[String(a["body"])][int(a["face"])][0]).to_upper(),
+		func(): _lo_cycle("face", 3), "Face shape.")
+	_lo_option(look, func():
+		var a := _lo_armor()
+		return "HAIR:  %s" % String(Armory.HAIR_STYLES[String(a["body"])][int(a["hair"])][0]).to_upper(),
+		func(): _lo_cycle("hair", Armory.HAIR_STYLES["male"].size()), "Hairstyle (hidden under full helmets).")
+	_lo_option(look, func(): return "HAIR COLOUR:  %s" % String(Armory.HAIR_COLORS[int(_lo_armor()["hair_color"])][0]).to_upper(),
+		func(): _lo_cycle("hair_color", Armory.HAIR_COLORS.size()), "Hair colour.")
+	_lo_option(look, func(): return "FACIAL HAIR:  %s" % String(Armory.FACIAL[int(_lo_armor()["facial"])]).to_upper(),
+		func(): _lo_cycle("facial", Armory.FACIAL.size()), "Stubble, goatee, beards.")
+	look.add_child(_rail_button(">", "FULL ARMORY (3D preview)", "See yourself in 3D and mix pieces from different sets.", func():
+		_armor_panel.visible = false
+		_open_armory(), 380))
+	_armor_panel.visible = false
 
 
 func _open_armory() -> void:

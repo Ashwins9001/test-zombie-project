@@ -223,6 +223,10 @@ func _ready() -> void:
 	if Game.cmd.has("shot"): # dev flag: --shot=C:/path.png [--shot_delay=S] saves a screenshot, --shot_tp uses third person
 		get_tree().create_timer(float(Game.cmd.get("shot_delay", 12.0))).timeout.connect(_dev_screenshot)
 
+	var gov := preload("res://scripts/level/perf_governor.gd").new()
+	gov.name = "PerfGovernor"
+	gov.level = self
+	add_child(gov)
 	if multiplayer.is_server():
 		director = Director.new()
 		director.level = self
@@ -1155,11 +1159,14 @@ func _play_pod_intro() -> void:
 ## controls, one card every few seconds (the first time only).
 const TIPS := [
 	["MOVE", "W A S D to move   ·   SHIFT sprint   ·   SPACE jump   ·   C / CTRL crouch"],
-	["ARM UP", "Your pod carries a weapon rack: look at a gun and press E to take it   ·   1 / 2 / 3 switch weapons"],
+	["ARM UP", "Look at a gun and press E to take it   ·   1 2 3 primaries   ·   4 sidearm   ·   5 special"],
 	["FIGHT", "LMB fire   ·   RMB aim down sights   ·   R reload   ·   G melee   ·   Z / MMB shove them off you"],
 	["SLIDE", "Sprint, then press CROUCH to slide under attacks and through gaps"],
 	["SLIDE CANCEL", "Mid-slide: JUMP to slide-jump (keeps and boosts your speed) or tap CROUCH / SHIFT to stand up running"],
-	["SURVIVE", "H medkit   ·   Q pills   ·   X grenade   ·   F molotov   ·   B build a barricade from scrap"],
+	["DOLPHIN DIVE", "Sprint, JUMP, then press CROUCH while still in the air: you launch forward and land in a long belly slide"],
+	["CLASS POWER", "F uses your class power (Rocket Boots / Cloak / Repulse); the bar above your stamina shows when it's ready"],
+	["HIGH GROUND", "Amber lamps mark ladders up to rooftops and scaffold towers; most towers have ammo on top"],
+	["SURVIVE", "H medkit   ·   Q stim   ·   X grenade   ·   K firebomb   ·   B barricade   ·   hold E at a window to board it up"],
 	["SEE", "L flashlight   ·   Y infrared   ·   T third person   ·   V inspect your weapon"],
 ]
 
@@ -1526,6 +1533,8 @@ func _pod_sequence(k: Dictionary, spot: Vector3, dir: Vector3, side: Vector3, ha
 
 @rpc("authority", "call_local", "reliable")
 func _boss_intro(event_index: int, pos: Vector3) -> void:
+	if local_player and is_instance_valid(local_player):
+		local_player.bark("boss")
 	var e: Dictionary = chapter["events"][event_index]
 	var stats: Dictionary = Catalog.ENEMIES[e["boss"]]
 	boss_active = true
@@ -1685,6 +1694,28 @@ func _try_spawn_players(force: bool = false) -> void:
 		get_tree().create_timer(0.5).timeout.connect(func(): heli.request_pilot(ids[0]))
 	if Game.cmd.has("autodoor") or start_at >= 0.0 or Game.cmd.has("heliplay"): # dev/test flag: open the shelter door automatically
 		get_tree().create_timer(2.0).timeout.connect(func(): request_interact("Door"))
+	if Game.cmd.has("dmgtest"): # dev: log player health and the difficulty every 2 s
+		var t := Timer.new()
+		t.wait_time = 2.0
+		t.autostart = true
+		add_child(t)
+		t.timeout.connect(func():
+			for p in get_players():
+				var near := INF
+				var st := ""
+				for z in get_tree().get_nodes_in_group("zombies"):
+					var dz: float = (z as Node3D).global_position.distance_to(p.global_position)
+					if dz < near:
+						near = dz
+						st = "state %s cd %.2f climb %s vel %s dy %.2f anim %s" % [z.get("state"), float(z.get("attack_cd")), z.get("_climb"), (z as CharacterBody3D).velocity.round(), (z as Node3D).global_position.y - p.global_position.y, z.get("anim_speed")]
+				print("[Test] diff %d  hp %.0f  cine %s  pos %s  nearest %.1f m (%s)" % [Game.difficulty, p.health, cinematic, p.global_position.round(), near, st]))
+		get_tree().create_timer(6.0).timeout.connect(func():
+			var pl: Array = get_players()
+			if pl.is_empty():
+				return
+			var p0: Node3D = pl[0]
+			for k in 3:
+				spawn_zombie("husk", p0.global_position + Vector3(2.0 * cos(k * 2.1), 0.2, 2.0 * sin(k * 2.1)), true))
 	if Game.cmd.has("testhorde"): # dev/test flag: send a horde right away
 		get_tree().create_timer(6.0).timeout.connect(func(): director.start_horde(15))
 	if Game.cmd.has("endtest"): # dev/test flag: into the end zone, light the beacon, fight the final stand
@@ -1872,10 +1903,178 @@ func nearest_target(pos: Vector3):
 		if p.dead or is_safe(p.global_position):
 			continue
 		var d := pos.distance_squared_to(p.global_position)
+		if p.get("cloaked"):
+			continue # a cloaked Wraith: the infected can't see it at all
 		if d < best_d:
 			best_d = d
 			best = p
 	return best
+
+
+## Host: the Arc Blade's slash-wave. Hits every infected (and PvP player) in
+## a lane along `dir`, out to the first wall; the visual flies on every screen.
+@rpc("any_peer", "call_local", "reliable")
+func request_arc_wave(origin: Vector3, dir: Vector3, dmg: float, reach: float, width: float, shooter: int) -> void:
+	if not multiplayer.is_server():
+		return
+	dir = dir.normalized()
+	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * reach, LAYER_WORLD)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if not hit.is_empty():
+		reach = origin.distance_to(hit["position"])
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z.is_dead():
+			continue
+		var c: Vector3 = z.global_position + Vector3.UP * 1.0 * z.size_scale()
+		var t := (c - origin).dot(dir)
+		if t < 0.0 or t > reach:
+			continue
+		if (origin + dir * t).distance_to(c) < width * (1.4 if z.is_boss else 1.0):
+			var flat := Vector3(dir.x, 0.0, dir.z).normalized()
+			if randf() < 0.6:
+				z.server_saw(dmg, flat, shooter) # kills come apart
+				z.server_knock(flat, 6.0, 0.0, shooter)
+			else:
+				z.server_knock(flat, 8.0, dmg, shooter)
+	if pvp and pvp_match:
+		for p in get_players():
+			if p.dead or p.peer_id == shooter:
+				continue
+			var c2: Vector3 = p.global_position + Vector3.UP
+			var t2 := (c2 - origin).dot(dir)
+			if t2 > 0.0 and t2 < reach and (origin + dir * t2).distance_to(c2) < width:
+				pvp_match.request_damage(p.peer_id, dmg * 0.45, false, "arcblade")
+	_arc_wave_fx.rpc(origin, dir, reach)
+
+
+@rpc("authority", "call_local", "unreliable")
+func _arc_wave_fx(origin: Vector3, dir: Vector3, reach: float) -> void:
+	var wave := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 1.0
+	tm.outer_radius = 1.12
+	tm.rings = 24
+	wave.mesh = tm
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.albedo_color = Color(1.0, 0.65, 0.2, 0.9)
+	wave.material_override = m
+	wave.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fx_root.add_child(wave)
+	# A thin, upright crescent facing along the throw.
+	wave.global_position = origin
+	wave.look_at(origin + dir, Vector3.UP)
+	wave.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+	wave.scale = Vector3(0.9, 0.15, 0.35)
+	var l := OmniLight3D.new()
+	l.light_color = Color(1.0, 0.6, 0.2)
+	l.light_energy = 3.0
+	l.omni_range = 5.0
+	wave.add_child(l)
+	var t := reach / 30.0
+	var tw := wave.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(wave, "global_position", origin + dir * reach, t)
+	tw.tween_property(wave, "scale", Vector3(1.6, 0.15, 0.5), t)
+	tw.tween_property(m, "albedo_color:a", 0.0, t).set_delay(t * 0.6)
+	tw.chain().tween_callback(wave.queue_free)
+	Sfx.play_3d("sword_swing", origin, 2.0, 0.1, 40.0)
+
+
+## Everyone: the visual for a class ability (dash flames, cloak shimmer, the
+## Warden's shockwave ring).
+@rpc("any_peer", "call_local", "unreliable")
+func ability_fx(kind: String, pos: Vector3, dir: Vector3) -> void:
+	match kind:
+		"dash":
+			Fx.burst(fx_root, pos + Vector3.UP * 0.2 - dir * 0.4, Color(1.0, 0.5, 0.1), 40)
+			Sfx.play_3d("rocket_fire", pos, -4.0, 0.1, 40.0)
+		"boost": # boot-rocket exhaust trail during the dash
+			for side in [-0.15, 0.15]:
+				var off: Vector3 = Vector3(-dir.z, 0, dir.x) * float(side)
+				Fx.burst(fx_root, pos + off + Vector3.UP * 0.15 - dir * 0.3, Color(1.0, 0.55, 0.15), 5)
+		"cloak":
+			Fx.burst(fx_root, pos + Vector3.UP * 1.0, Color(0.6, 0.5, 1.0), 30)
+		"charge": # crackling motes drawn into the Warden's chest
+			Fx.burst(fx_root, pos + Vector3.UP * 1.3, Color(0.4, 0.95, 1.0), 24)
+			var l := OmniLight3D.new()
+			l.light_color = Color(0.4, 0.9, 1.0)
+			l.light_energy = 0.5
+			l.omni_range = 6.0
+			l.position = pos + Vector3.UP * 1.3
+			fx_root.add_child(l)
+			var lt := l.create_tween()
+			lt.tween_property(l, "light_energy", 6.0, 1.0)
+			lt.tween_callback(l.queue_free)
+		"repulse": # a sphere of lightning bursting out of the chest core
+			var sphere := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			sm.radius = 1.0
+			sm.height = 2.0
+			sm.radial_segments = 32
+			sm.rings = 16
+			sphere.mesh = sm
+			var m := StandardMaterial3D.new()
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			m.cull_mode = BaseMaterial3D.CULL_DISABLED
+			m.albedo_color = Color(0.35, 0.85, 1.0, 0.55)
+			m.rim_enabled = true
+			m.rim = 1.0
+			sphere.material_override = m
+			sphere.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			sphere.position = pos
+			sphere.scale = Vector3.ONE * 0.2
+			fx_root.add_child(sphere)
+			var tw := sphere.create_tween()
+			tw.set_parallel(true)
+			tw.tween_property(sphere, "scale", Vector3.ONE * 7.5, 0.45).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+			tw.tween_property(m, "albedo_color:a", 0.0, 0.6).set_delay(0.15)
+			tw.chain().tween_callback(sphere.queue_free)
+			# Lightning arcs: jagged bolts flung out in every direction.
+			var bolt_m := Mat.emissive(Color(0.7, 0.95, 1.0), 8.0)
+			for k in 14:
+				var d := Vector3(randf_range(-1, 1), randf_range(-0.4, 0.8), randf_range(-1, 1)).normalized()
+				var prev := pos
+				for seg in 4:
+					var nxt := pos + d * (seg + 1) * 1.7 + Vector3(randf_range(-0.4, 0.4), randf_range(-0.4, 0.4), randf_range(-0.4, 0.4))
+					var bolt := MeshInstance3D.new()
+					var bm := BoxMesh.new()
+					var seg_len := prev.distance_to(nxt)
+					bm.size = Vector3(0.05, 0.05, seg_len)
+					bolt.mesh = bm
+					bolt.material_override = bolt_m
+					fx_root.add_child(bolt)
+					bolt.global_position = (prev + nxt) * 0.5
+					if seg_len > 0.01:
+						bolt.look_at(nxt, Vector3.UP if absf(d.y) < 0.95 else Vector3.RIGHT)
+					get_tree().create_timer(0.18 + randf() * 0.15).timeout.connect(bolt.queue_free)
+					prev = nxt
+			var ring := MeshInstance3D.new()
+			var tm := TorusMesh.new()
+			tm.inner_radius = 0.9
+			tm.outer_radius = 1.0
+			ring.mesh = tm
+			ring.material_override = m
+			ring.position = Vector3(pos.x, pos.y - 1.2, pos.z)
+			fx_root.add_child(ring)
+			var rt := ring.create_tween()
+			rt.tween_property(ring, "scale", Vector3(8.0, 1.0, 8.0), 0.4)
+			rt.tween_callback(ring.queue_free)
+			var fl := OmniLight3D.new()
+			fl.light_color = Color(0.5, 0.9, 1.0)
+			fl.light_energy = 10.0
+			fl.omni_range = 14.0
+			fl.position = pos
+			fx_root.add_child(fl)
+			var ft := fl.create_tween()
+			ft.tween_property(fl, "light_energy", 0.0, 0.5)
+			ft.tween_callback(fl.queue_free)
+			Fx.burst(fx_root, pos, Color(0.4, 0.95, 1.0), 60)
+			Sfx.play_3d("slam", pos, 2.0, 0.1, 50.0)
 
 
 func distance_to_nearest_player(pos: Vector3) -> float:
@@ -1967,7 +2166,7 @@ func spawn_point_for_director(min_d: float, max_d: float, ahead: bool = false):
 ## Host: snap a wanted spawn spot onto the navmesh and check it is a fair place
 ## for an infected to appear: really walkable (close to where we asked), not
 ## in sight of anyone, and connected by a sensible path to a survivor.
-func _valid_spawn(want: Vector3, max_d: float, from_list: bool):
+func _valid_spawn(want: Vector3, max_d: float, from_list: bool, behind_ok: bool = false, open_ok: bool = false):
 	var map := get_world_3d().navigation_map
 	if not _nav_baked or NavigationServer3D.map_get_iteration_id(map) == 0:
 		return want + Vector3(randf_range(-1, 1), 0.05, randf_range(-1, 1)) if from_list else null
@@ -1991,8 +2190,11 @@ func _valid_spawn(want: Vector3, max_d: float, from_list: bool):
 			var od: float = other.global_position.distance_to(snap)
 			if od < 6.0:
 				return null
-			if od < 35.0 and has_line_of_sight(other.global_position + Vector3.UP * 1.6, snap + Vector3.UP * 1.5):
-				return null
+			if not open_ok and od < 35.0 and has_line_of_sight(other.global_position + Vector3.UP * 1.6, snap + Vector3.UP * 1.5):
+				# Flank spawns may be in the open as long as they're behind
+				# where that survivor is looking.
+				if not behind_ok or _facing_dot(other, snap) > -0.25:
+					return null
 		var target := NavigationServer3D.map_get_closest_point(map, ppos)
 		var route := NavigationServer3D.map_get_path(map, snap, target, true)
 		if route.is_empty() or (route[route.size() - 1] as Vector3).distance_to(target) > 2.5:
@@ -2003,6 +2205,228 @@ func _valid_spawn(want: Vector3, max_d: float, from_list: bool):
 		if length > maxf(straight * 2.2, straight + 25.0):
 			return null # technically connected, but via a huge detour
 	return snap + Vector3(randf_range(-0.4, 0.4), 0.1, randf_range(-0.4, 0.4))
+
+
+## Holdouts ("kill them all before you move on"): a spot 14-32 m from the
+## team, on the same level as them and with a short, real path in, so the
+## wave comes at you across ground you can shoot over, instead of trickling
+## in from somewhere unreachable. They may appear in plain sight.
+func spawn_point_fight(min_d: float = 14.0, max_d: float = 32.0):
+	var alive: Array = []
+	var centre := Vector3.ZERO
+	for pl in get_players():
+		if not pl.dead:
+			alive.append(pl)
+			centre += pl.global_position
+	if alive.is_empty():
+		return null
+	centre /= float(alive.size())
+	for i in 16:
+		var ang := randf() * TAU
+		var r := randf_range(min_d, max_d)
+		var want := centre + Vector3(cos(ang) * r, 0.0, sin(ang) * r)
+		var q = _valid_spawn(want, max_d + 8.0, false, false, true)
+		if q != null and absf((q as Vector3).y - centre.y) < 4.0:
+			return q
+	return spawn_point_for_director(min_d, max_d + 10.0)
+
+
+var _straggler_t := 0.0
+
+## Holdouts: the last few of a wave must not get lost. Every 2 s, any that
+## are far off or haven't moved in 6 s are moved to a fair spot near the
+## team, and (when 6 or fewer remain) all of them are shown on the radar and
+## through walls (see zombie.gd: reveal()).
+func _herd_stragglers(delta: float) -> void:
+	_straggler_t -= delta
+	if _straggler_t > 0.0:
+		return
+	_straggler_t = 2.0
+	var left: Array = []
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if not z.is_dead():
+			left.append(z)
+	for z in left:
+		var last: Vector3 = z.get_meta("hold_last", z.global_position)
+		var still: float = z.get_meta("hold_still", 0.0)
+		still = still + 2.0 if last.distance_to(z.global_position) < 1.0 else 0.0
+		z.set_meta("hold_last", z.global_position)
+		z.set_meta("hold_still", still)
+		var far := distance_to_nearest_player(z.global_position) > 42.0
+		if (far or still >= 6.0) and not z.is_boss and not z.get("_climb"):
+			var p = spawn_point_fight(12.0, 24.0)
+			if p != null:
+				z.global_position = p
+				z.velocity = Vector3.ZERO
+				z.set_meta("hold_still", 0.0)
+	if left.size() <= 6 and director._horde_queue == 0:
+		_reveal_stragglers.rpc()
+
+
+@rpc("authority", "call_local", "unreliable")
+func _reveal_stragglers() -> void:
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if not z.is_dead() and z.has_method("reveal"):
+			z.reveal(2.5)
+
+
+## How directly a survivor is looking at a point: 1 = dead ahead, -1 = behind.
+func _facing_dot(pl: Node3D, at: Vector3) -> float:
+	var cam: Camera3D = pl.get("camera")
+	var fwd: Vector3 = -(cam.global_transform.basis.z if cam else pl.global_transform.basis.z)
+	fwd.y = 0.0
+	var to := at - pl.global_position
+	to.y = 0.0
+	if fwd.length() < 0.01 or to.length() < 0.01:
+		return 0.0
+	return fwd.normalized().dot(to.normalized())
+
+
+## Host: a spawn point BEHIND a survivor (outside their view cone), for the
+## flanking share of hordes on the harder difficulties.
+func spawn_point_behind(min_d: float, max_d: float):
+	var alive: Array = []
+	for pl in get_players():
+		if not pl.dead and not pl.downed:
+			alive.append(pl)
+	if alive.is_empty() or heli_active:
+		return null
+	for i in 12:
+		var pl: Node3D = alive.pick_random()
+		var cam: Camera3D = pl.get("camera")
+		var fwd: Vector3 = -(cam.global_transform.basis.z if cam else pl.global_transform.basis.z)
+		fwd.y = 0.0
+		if fwd.length() < 0.01:
+			continue
+		var back := -fwd.normalized()
+		var ang := randf_range(-0.95, 0.95) # within about 55 degrees of straight behind
+		var dir := back.rotated(Vector3.UP, ang)
+		var want := pl.global_position + dir * randf_range(min_d, minf(max_d, min_d + 14.0))
+		var q = _valid_spawn(want, max_d, false, true)
+		if q != null:
+			return q
+	return null
+
+
+## Host: during a horde in the Halvorsen office, a climb spot below a smashed
+## window on the floor a survivor is on: {pos, xf, h}. Empty if nobody's up
+## there (or this isn't the office).
+func office_climb_spot() -> Dictionary:
+	if not info.has("office_windows") or not info.has("office_box"):
+		return {}
+	var box: AABB = info["office_box"]
+	var floors := []
+	for pl in get_players():
+		if pl.dead or not box.grow(0.5).has_point(pl.global_position):
+			continue
+		var fl := int(floor((pl.global_position.y - box.position.y - 0.4) / 4.0))
+		if fl >= 1:
+			floors.append(fl)
+	if floors.is_empty():
+		return {}
+	var want: int = floors.pick_random()
+	var wins: Array = info["office_windows"].filter(func(w): return int(w["floor"]) == want)
+	if wins.is_empty():
+		return {}
+	var w: Dictionary = wins.pick_random()
+	var xf: Transform3D = w["xf"]
+	return {"pos": xf * Vector3(randf_range(-1.5, 1.5), 0.15, randf_range(2.6, 3.6)), "xf": xf, "h": float(w["h"]),
+		"win": (info["office_windows"] as Array).find(w)}
+
+
+# ---------------------------------------------------------------- window boards (office)
+## Each office window can be boarded up from inside (hold E). Boards have HP;
+## infected that climb up to a boarded window hang on the sill clawing at it
+## until it breaks. Host-authoritative; everyone sees the planks.
+const WINDOW_BOARD_HP := 260.0
+var window_boards := {} # window index -> hp (host)
+var _board_nodes := {} # window index -> Node3D with planks (everyone)
+
+
+func window_board_hp(win: int) -> float:
+	return float(window_boards.get(win, 0.0))
+
+
+func server_damage_window(win: int, amount: float) -> void:
+	var hp := window_board_hp(win)
+	if hp <= 0.0:
+		return
+	hp = maxf(0.0, hp - amount)
+	window_boards[win] = hp
+	_window_boards.rpc(win, hp)
+
+
+@rpc("authority", "call_local", "reliable")
+func _window_boards(win: int, hp: float) -> void:
+	if multiplayer.is_server():
+		window_boards[win] = hp
+	var wins: Array = info.get("office_windows", [])
+	if win < 0 or win >= wins.size():
+		return
+	var n: Node3D = _board_nodes.get(win)
+	var xf: Transform3D = wins[win]["xf"]
+	var h := float(wins[win]["h"])
+	if n == null or not is_instance_valid(n):
+		n = Node3D.new()
+		add_child(n)
+		n.global_transform = xf * Transform3D(Basis(), Vector3(0, h, -0.05))
+		_board_nodes[win] = n
+		var wood := Mat.surface("weathered_planks", 1.0, Color(0.7, 0.58, 0.45))
+		for i in 4:
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(2.6, 0.24, 0.07)
+			mi.mesh = bm
+			mi.material_override = wood
+			mi.position = Vector3(0, 0.4 + i * 0.55, 0)
+			mi.rotation.z = randf_range(-0.12, 0.12)
+			n.add_child(mi)
+	var left := ceili(hp / WINDOW_BOARD_HP * 4.0)
+	for i in n.get_child_count():
+		(n.get_child(i) as Node3D).visible = i < left
+	var at: Vector3 = n.global_position + Vector3.UP * 1.2
+	var lp = local_player if local_player and is_instance_valid(local_player) else null
+	if lp and lp.global_position.distance_to(at) < 14.0:
+		if hp <= 0.0:
+			lp.bark("boards_broken")
+		elif hp >= WINDOW_BOARD_HP - 1.0:
+			lp.bark("board")
+	if hp <= 0.0:
+		Sfx.play_3d("door", at, 2.0, 0.3)
+		Fx.burst(fx_root, at, Color(0.55, 0.42, 0.3), 30)
+	elif hp >= WINDOW_BOARD_HP - 1.0:
+		Sfx.play_3d("door", at, 0.0, 0.2)
+	else:
+		Fx.burst(fx_root, at, Color(0.55, 0.42, 0.3), 6)
+	var it = info["interactables"].get("WinBoard%d" % win)
+	if it and is_instance_valid(it):
+		it.prompt = "Board up the window (hold)" if hp <= 0.0 else ("Repair the boards (hold)" if hp < WINDOW_BOARD_HP else "Window boarded")
+
+
+## Everyone: your survivor reacts out loud (with a caption) to a team event.
+@rpc("authority", "call_local", "reliable")
+func team_bark(kind: String) -> void:
+	if local_player and is_instance_valid(local_player) and not local_player.dead:
+		local_player.bark(kind)
+
+
+## Host: somewhere a stuck infected can re-enter near a target at `tpos`:
+## in the office, a stair-core spawn on the target's floor (they come up the
+## stairs at you); elsewhere a fair fightable spot near the team.
+func unstick_spot(tpos: Vector3):
+	var pts: Array = info.get("office_spawns", [])
+	var box: AABB = info.get("office_box", AABB())
+	if not pts.is_empty() and box.grow(1.0).has_point(tpos):
+		var cands := pts.filter(func(p): return absf((p as Vector3).y - tpos.y) < 1.5 and (p as Vector3).distance_to(tpos) > 6.0)
+		cands.shuffle()
+		for c in cands:
+			var near := false
+			for pl in get_players():
+				if not pl.dead and pl.global_position.distance_to(c) < 5.0:
+					near = true
+			if not near:
+				return c
+	return spawn_point_fight(10.0, 22.0)
 
 
 func can_carry(item: String) -> bool:
@@ -2124,7 +2548,7 @@ func _start_final_stand() -> void:
 		return
 	director.paused = true
 	director.final_stand = true
-	var count := int(round((10 + 3 * alive_player_count()) * Game.difficulty_value("horde")))
+	var count := int(round((18 + 5 * alive_player_count()) * Game.difficulty_value("horde")))
 	# They come in where you came in: through the front door and up the stairs.
 	for i in count:
 		get_tree().create_timer(0.35 * i).timeout.connect(func():
@@ -2888,17 +3312,18 @@ func _tick_holdout(delta: float) -> void:
 			var players := alive_player_count()
 			director.start_horde(8 + holdout_wave * 4 + players * 3)
 			for k in mini(holdout_wave - 1, 3): # specials join from wave 2
-				var p = spawn_point_for_director(18.0, 45.0)
+				var p = spawn_point_fight(16.0, 34.0)
 				if p != null:
 					spawn_zombie(director._pick_special(), p, true)
 			if holdout_wave == waves and e.has("boss"):
-				var bp = spawn_point_for_director(20.0, 50.0)
+				var bp = spawn_point_fight(20.0, 36.0)
 				if bp != null:
 					spawn_zombie(String(e["boss"]), bp, true)
 			_holdout_message.rpc(holdout_wave, waves, 0.0)
 		return
 	# A wave ends when its horde has finished arriving and almost nothing is left alive.
 	_holdout_wave_t += delta
+	_herd_stragglers(delta)
 	if Game.cmd.has("autoclear") and _holdout_wave_t > 8.0 and director._horde_queue == 0: # dev flag
 		for z in get_tree().get_nodes_in_group("zombies"):
 			if not z.is_dead():
@@ -2932,6 +3357,8 @@ func _holdout_message(wave: int, waves: int, breather: float) -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _holdout_done(index: int) -> void:
+	if local_player and is_instance_valid(local_player):
+		local_player.bark("clear")
 	hud.set_timer(0.0)
 	var e: Dictionary = chapter["events"][index]
 	hud.show_center("DEPOT HELD\nThe shutter is opening.", 4.0)
@@ -2981,7 +3408,50 @@ func request_barricade(pos: Vector3, yaw: float) -> void:
 		_refund_kit.rpc_id(sender)
 		return
 	_barricade_id += 1
+	# On (or right beside) a moving vehicle? Then it's bolted to the vehicle
+	# and rides along: armour plating across the bay or the tailgate.
+	var on = _vehicle_for(pos)
+	if on != null:
+		var lp: Vector3 = on.to_local(pos)
+		lp.x = clampf(lp.x, -1.2, 1.2)
+		var ly: float = yaw - on.global_rotation.y
+		_spawn_barricade_on.rpc(_barricade_id, String(on.get_path()), lp, ly)
+		return
 	_spawn_barricade.rpc(_barricade_id, pos, yaw)
+
+
+## The vehicle (truck / carrier) a barricade at `pos` belongs on, or null.
+func _vehicle_for(pos: Vector3):
+	for v in [truck]:
+		if v == null or not is_instance_valid(v):
+			continue
+		var lp: Vector3 = v.to_local(pos)
+		if absf(lp.x) < 2.6 and absf(lp.z) < 5.2 and lp.y > -0.5 and lp.y < 3.5:
+			return v
+	return null
+
+
+@rpc("authority", "call_local", "reliable")
+func _spawn_barricade_on(id: int, vehicle_path: String, local_pos: Vector3, local_yaw: float) -> void:
+	var v := get_node_or_null(vehicle_path)
+	if v == null:
+		return
+	var b := BarricadeScript.new()
+	b.name = "B%d" % id
+	b.width = 2.4
+	b.position = local_pos
+	b.rotation.y = local_yaw
+	v.add_child(b)
+	Sfx.play_3d("door", v.to_global(local_pos), 0.0, 0.2)
+	if local_player and is_instance_valid(local_player) and local_player.global_position.distance_to(v.to_global(local_pos)) < 6.0:
+		hud.show_center("Barricade bolted to the vehicle", 1.5)
+
+
+func _find_barricade(bname: String):
+	for b in get_tree().get_nodes_in_group("barricades"):
+		if String(b.name) == bname:
+			return b
+	return null
 
 
 @rpc("authority", "call_local", "reliable")
@@ -3014,7 +3484,7 @@ func server_damage_barricade(b, amount: float) -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _barricade_hit(bname: String, hp: float) -> void:
-	var b = barricades_root.get_node_or_null(bname)
+	var b = _find_barricade(bname)
 	if b:
 		b.show_hp(hp)
 		Sfx.play_3d("hit_flesh", b.global_position + Vector3.UP, -4.0, 0.3)
@@ -3022,7 +3492,7 @@ func _barricade_hit(bname: String, hp: float) -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _barricade_broken(bname: String) -> void:
-	var b = barricades_root.get_node_or_null(bname)
+	var b = _find_barricade(bname)
 	if b:
 		Sfx.play_3d("glass", b.global_position, 2.0, 0.3)
 		Fx.impact(fx_root, b.global_position + Vector3.UP * 0.6, Vector3.UP)
@@ -3190,6 +3660,11 @@ func request_interact(node_name: String) -> void:
 			else:
 				return
 			_driver_changed.rpc(truck.driver_peer)
+		"board_window":
+			var win := int(it.data["win"])
+			if window_board_hp(win) < WINDOW_BOARD_HP:
+				window_boards[win] = WINDOW_BOARD_HP
+				_window_boards.rpc(win, WINDOW_BOARD_HP)
 		"special":
 			_interact_done.rpc(node_name)
 			_grant_special.rpc_id(sender, it.data["weapon"])
@@ -3303,67 +3778,15 @@ func _grant_perk(kind: String) -> void:
 		local_player.grant_perk(kind)
 
 
-## The wonder-weapon case: pick one of three prototypes.
+## The wonder-weapon case: it hands you one of the three prototypes at
+## random (no menu: grab it and keep fighting).
 @rpc("authority", "call_local", "reliable")
 func _open_wonder_case() -> void:
+	var id: String = ["singularity", "puppeteer", "chronos"].pick_random()
 	Sfx.play_ui("pickup")
-	var layer := CanvasLayer.new()
-	layer.layer = 40
-	add_child(layer)
-	var UI = preload("res://scripts/ui/ui_theme.gd")
-	var panel := PanelContainer.new()
-	layer.add_child(panel)
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	panel.offset_left = -470
-	panel.offset_right = 470
-	panel.offset_top = -170
-	panel.offset_bottom = 170
-	panel.theme = UI.get_theme()
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 12)
-	panel.add_child(col)
-	col.add_child(UI.label("SAINT VEYRA PROTOTYPE CASE  -  CHOOSE ONE", 26, Color(0.35, 0.95, 1.0)))
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 14)
-	col.add_child(row)
-	# Freeze your controls while you choose (so the click doesn't fire and the
-	# mouse stays free). Click a card, or press 1 / 2 / 3.
 	if local_player and is_instance_valid(local_player):
-		local_player.input_enabled = false
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	var ids := ["singularity", "puppeteer", "chronos"]
-	var state := {"done": false}
-	var choose := func(id: String) -> void:
-		if state["done"]:
-			return
-		state["done"] = true
-		layer.queue_free()
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-		if local_player and is_instance_valid(local_player):
-			local_player.take_special(id)
-			local_player.input_enabled = true
-			hud.show_center("%s  -  press 3 to equip" % String(Catalog.weapon(id)["name"]).to_upper(), 3.0)
-		Sfx.play_ui("pickup")
-	for k in ids.size():
-		var id: String = ids[k]
-		var w := Catalog.weapon(id)
-		var c := VBoxContainer.new()
-		c.custom_minimum_size = Vector2(290, 0)
-		var b := UI.button("[%d]  %s" % [k + 1, String(w["name"]).to_upper()], func(): choose.call(id), 290)
-		c.add_child(b)
-		var d := UI.label(String(w["desc"]), 16, Color(0.8, 0.82, 0.86))
-		d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		c.add_child(d)
-		row.add_child(c)
-	col.add_child(UI.label("Click one, or press 1, 2 or 3", 14, Color(0.6, 0.65, 0.72)))
-	while not state["done"]:
-		await get_tree().process_frame
-		if Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		for k in 3:
-			if Input.is_physical_key_pressed(KEY_1 + k) or Input.is_physical_key_pressed(KEY_KP_1 + k):
-				choose.call(ids[k])
-				break
+		local_player.take_special(id)
+		hud.show_center("%s\n%s\n(press 5 to equip)" % [String(Catalog.weapon(id)["name"]).to_upper(), String(Catalog.weapon(id).get("desc", ""))], 4.0)
 
 
 ## Wonder weapons: the host finds where the shot lands and applies it.
@@ -3742,6 +4165,89 @@ func horde_alert() -> void:
 	hud.show_center("THE BLOOM STIRS", 2.5)
 	if local_player and is_instance_valid(local_player):
 		get_tree().create_timer(1.5).timeout.connect(func(): if is_instance_valid(local_player): local_player.bark("horde"))
+
+
+## Host: a Hexer's sigil. Everyone sees the warning circle; after `delay`
+## the host damages whoever is still inside it.
+func server_hex_cast(pos: Vector3, radius: float, delay: float, dmg: float) -> void:
+	if not multiplayer.is_server():
+		return
+	var map := get_world_3d().navigation_map
+	if _nav_baked and NavigationServer3D.map_get_iteration_id(map) != 0:
+		var snap := NavigationServer3D.map_get_closest_point(map, pos)
+		if snap.distance_to(pos) < 3.0:
+			pos = snap
+	_hex_fx.rpc(pos, radius, delay)
+	get_tree().create_timer(delay).timeout.connect(func():
+		for p in get_players():
+			if p.dead:
+				continue
+			var off: Vector3 = p.global_position - pos
+			if Vector2(off.x, off.z).length() < radius and absf(off.y) < 2.5:
+				p.receive_damage.rpc_id(p.peer_id, dmg)
+				p.receive_knockback.rpc_id(p.peer_id, Vector3.UP * 5.0 + Vector3(off.x, 0, off.z).normalized() * 3.0))
+
+
+## Everyone: the sigil (a spinning glowing ring that tightens), then the
+## eruption (a flash, a pillar of light, a burst of sparks).
+@rpc("authority", "call_local", "reliable")
+func _hex_fx(pos: Vector3, radius: float, delay: float) -> void:
+	var root3 := Node3D.new()
+	root3.position = pos + Vector3.UP * 0.05
+	fx_root.add_child(root3)
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = radius - 0.12
+	tm.outer_radius = radius
+	tm.rings = 48
+	ring.mesh = tm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(1.0, 0.25, 0.7)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.25, 0.7)
+	mat.emission_energy_multiplier = 4.0
+	ring.material_override = mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root3.add_child(ring)
+	var inner := MeshInstance3D.new() # a second ring that closes in on the first
+	inner.mesh = tm
+	inner.material_override = mat
+	inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	inner.scale = Vector3.ONE * 0.2
+	root3.add_child(inner)
+	var glow := OmniLight3D.new()
+	glow.light_color = Color(1.0, 0.3, 0.7)
+	glow.light_energy = 1.5
+	glow.omni_range = radius * 2.0
+	glow.position = Vector3.UP * 0.6
+	root3.add_child(glow)
+	Sfx.play_3d("whisper", pos + Vector3.UP, 2.0, 0.1, 40.0)
+	var tw := root3.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(inner, "scale", Vector3.ONE, delay)
+	tw.tween_property(ring, "rotation:y", TAU, delay)
+	tw.tween_property(glow, "light_energy", 4.0, delay)
+	tw.chain().tween_callback(func():
+		Fx.burst(fx_root, pos + Vector3.UP * 0.5, Color(1.0, 0.35, 0.8), 60)
+		Sfx.play_3d("blink", pos + Vector3.UP, 6.0, 0.1, 50.0)
+		var pillar := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = radius * 0.6
+		cm.bottom_radius = radius
+		cm.height = 6.0
+		pillar.mesh = cm
+		var pm := mat.duplicate() as StandardMaterial3D
+		pm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		pm.albedo_color = Color(1.0, 0.3, 0.75, 0.55)
+		pillar.material_override = pm
+		pillar.position = Vector3.UP * 3.0
+		root3.add_child(pillar)
+		glow.light_energy = 8.0
+		var t2 := root3.create_tween()
+		t2.tween_property(pm, "albedo_color:a", 0.0, 0.45)
+		t2.parallel().tween_property(glow, "light_energy", 0.0, 0.45)
+		t2.tween_callback(root3.queue_free))
 
 
 @rpc("authority", "call_local", "reliable")

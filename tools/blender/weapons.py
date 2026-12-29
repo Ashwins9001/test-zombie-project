@@ -465,6 +465,187 @@ def build_reload_props():
     finish(ps, "speedloader")
 
 
+# ---------------------------------------------------------------- v2.2 arsenal (original designs)
+HAZARD = material("Hazard", (0.95, 0.42, 0.05), 0.5, 0.1)
+CYANG = material("CyanGlow", (0.2, 0.9, 1.0), 0.3, 0.0, emit=(0.25, 0.9, 1.0), emit_strength=4.0)
+
+
+def build_sawcarbine():
+    """Ripcord Sawcarbine: a slab-sided carbine; under the barrel, a chain bar
+    with an orange guard and a motor housing ahead of the trigger. The chain
+    teeth themselves are added (and spun) by view_model.gd."""
+    ps = []
+    ps.append(rbox((0, 0.012, -0.04), (0.054, 0.06, 0.34), METAL, 0.008)) # receiver
+    ps.append(rbox((0, 0.048, -0.04), (0.04, 0.012, 0.3), POLY, 0.004)) # top cover
+    ps += rail(-0.2, 0.1, 0.056, 0.022)
+    ps.append(rbox((0.028, 0.02, -0.02), (0.003, 0.02, 0.07), RUBBER, 0.0)) # ejection port
+    ps.append(rcyl((0, 0.016, -0.21), (0, 0.016, -0.5), 0.012, METAL, v=16)) # barrel
+    ps.append(rcyl((0, 0.016, -0.5), (0, 0.016, -0.56), 0.019, METAL, v=6)) # hex muzzle
+    ps.append(rbox((0, -0.03, -0.17), (0.07, 0.07, 0.11), POLY, 0.012)) # motor housing
+    for k in range(4): # cooling fins
+        ps.append(rbox((0.037, -0.03, -0.14 - k * 0.022), (0.006, 0.05, 0.008), METAL, 0.0))
+        ps.append(rbox((-0.037, -0.03, -0.14 - k * 0.022), (0.006, 0.05, 0.008), METAL, 0.0))
+    ps.append(rbox((0, -0.045, -0.4), (0.012, 0.05, 0.44), STEEL, 0.004)) # chain bar
+    ps.append(rbox((0, -0.012, -0.36), (0.05, 0.016, 0.34), HAZARD, 0.004)) # blade guard
+    ps.append(rbox((0.026, -0.03, -0.36), (0.004, 0.03, 0.3), HAZARD, 0.0))
+    ps.append(rbox((-0.026, -0.03, -0.36), (0.004, 0.03, 0.3), HAZARD, 0.0))
+    ps.append(rbox((0.03, 0.03, -0.1), (0.004, 0.006, 0.18), CYANG, 0.0)) # status strip
+    ps.append(rbox((0, -0.06, -0.02), (0.036, 0.04, 0.06), METAL, 0.005)) # mag well
+    ps += grip((0, -0.085, 0.07), (0.036, 0.11, 0.046), POLY, 0.28)
+    ps += trigger_guard(-0.005, 0.04, -0.045, -0.07, METAL)
+    ps.append(rbox((0, 0.0, 0.2), (0.044, 0.07, 0.14), POLY, 0.012)) # stock block
+    ps.append(rbox((0, -0.01, 0.276), (0.048, 0.1, 0.014), RUBBER, 0.006))
+    ps.append(rbox((0, 0.075, -0.06), (0.03, 0.022, 0.05), METAL, 0.004)) # reflex sight
+    ps.append(rbox((0, 0.09, -0.08), (0.03, 0.03, 0.004), LENS, 0.0))
+    finish(ps, "sawcarbine")
+    finish(mag_box((0, -0.065, -0.02), (0, -0.2, 0.01), 0.03, 0.058, 0.03, METAL), "sawcarbine__mag", (0, -0.075, -0.02))
+
+
+def build_dmr():
+    """Vanta Marksman: long fluted barrel, skeleton stock, a long tube scope."""
+    ps = []
+    ps.append(rbox((0, 0.008, -0.03), (0.046, 0.05, 0.32), METAL, 0.006))
+    ps.append(rbox((0, -0.028, -0.07), (0.042, 0.03, 0.2), METAL, 0.006))
+    hg = loft("dmr_hg", col, [(-0.19, 0.012, -0.022, 0.036), (-0.5, 0.012, -0.022, 0.034)], POLY, ring=10, power=3.0)
+    ps.append(hg)
+    ps.append(rcyl((0, 0.008, -0.5), (0, 0.008, -0.74), 0.0105, METAL, v=12)) # fluted barrel
+    for k in range(6):
+        a = k * math.tau / 6
+        ps.append(rbox((math.cos(a) * 0.009, 0.008 + math.sin(a) * 0.009, -0.6), (0.003, 0.003, 0.2), RUBBER, 0.0))
+    ps.append(rcyl((0, 0.008, -0.74), (0, 0.008, -0.79), 0.015, METAL, v=8)) # brake
+    ps.append(rbox((0, -0.06, -0.1), (0.034, 0.04, 0.06), METAL, 0.005))
+    ps += grip((0, -0.08, 0.06), (0.034, 0.11, 0.044), POLY, 0.25)
+    ps += trigger_guard(-0.02, 0.025, -0.045, -0.07, METAL)
+    # Skeleton stock: two struts and a cheek riser.
+    ps.append(rbox((0, 0.02, 0.22), (0.016, 0.018, 0.2), POLY, 0.004))
+    ps.append(rbox((0, -0.05, 0.22), (0.016, 0.014, 0.2), POLY, 0.004))
+    ps.append(rbox((0, -0.015, 0.33), (0.04, 0.1, 0.02), RUBBER, 0.006))
+    ps.append(rbox((0, 0.038, 0.2), (0.026, 0.012, 0.08), POLY, 0.004))
+    # Tube scope on rings; sight axis y = 0.1.
+    ps.append(rcyl((0, 0.1, -0.2), (0, 0.1, 0.03), 0.017, METAL, v=24))
+    ps.append(rcyl((0, 0.1, -0.26), (0, 0.1, -0.2), 0.024, METAL, r2=0.017, v=24))
+    ps.append(rcyl((0, 0.1, -0.261), (0, 0.1, -0.263), 0.022, LENS, v=24))
+    ps.append(rcyl((0, 0.1, 0.03), (0, 0.1, 0.06), 0.019, RUBBER, v=24))
+    ps.append(rcyl((0, 0.12, -0.08), (0, 0.13, -0.08), 0.009, METAL, v=12))
+    for z in (-0.15, -0.01):
+        ps.append(rbox((0, 0.07, z), (0.02, 0.05, 0.016), METAL, 0.003))
+    finish(ps, "dmr")
+    finish(mag_box((0, -0.065, -0.1), (0, -0.17, -0.09), 0.028, 0.05, 0.015, METAL), "dmr__mag", (0, -0.075, -0.1))
+
+
+def build_lmg():
+    """Bulwark LMG: a boxy receiver, a perforated barrel shroud, a carry
+    handle, a folded bipod and a 120-round drum hanging below."""
+    ps = []
+    ps.append(rbox((0, 0.015, -0.03), (0.07, 0.07, 0.36), METAL, 0.01))
+    ps.append(rbox((0, 0.058, -0.06), (0.062, 0.018, 0.24), METAL, 0.006)) # feed cover
+    ps += rail(-0.18, 0.08, 0.068, 0.022)
+    ps.append(rcyl((0, 0.02, -0.21), (0, 0.02, -0.6), 0.03, METAL, v=18)) # shroud
+    for k in range(7):
+        for a in range(4):
+            ang = a * math.tau / 4 + 0.4
+            ps.append(rcyl((math.cos(ang) * 0.029, 0.02 + math.sin(ang) * 0.029, -0.25 - k * 0.048),
+                (math.cos(ang) * 0.031, 0.02 + math.sin(ang) * 0.031, -0.25 - k * 0.048), 0.008, RUBBER, v=8))
+    ps.append(rcyl((0, 0.02, -0.6), (0, 0.02, -0.68), 0.014, METAL, v=12)) # barrel
+    ps.append(rcyl((0, 0.02, -0.68), (0, 0.02, -0.72), 0.02, METAL, v=6))
+    # Carry handle and a folded bipod under the shroud.
+    ps.append(rbox((0, 0.11, -0.22), (0.016, 0.014, 0.14), POLY, 0.004))
+    for z in (-0.16, -0.28):
+        ps.append(rbox((0, 0.085, z), (0.014, 0.04, 0.014), POLY, 0.003))
+    for sx in (-1, 1):
+        ps.append(rcyl((sx * 0.012, -0.015, -0.56), (sx * 0.014, -0.02, -0.34), 0.006, METAL, v=8))
+    ps += grip((0, -0.09, 0.08), (0.038, 0.11, 0.048), POLY, 0.3)
+    ps += trigger_guard(0.0, 0.05, -0.045, -0.075, METAL)
+    ps.append(rcyl((0, -0.04, -0.32), (0, -0.1, -0.33), 0.017, POLY, v=12)) # front grip
+    ps.append(loft("lmg_stock", col, [(0.16, 0.03, -0.04, 0.04), (0.34, 0.032, -0.09, 0.034)], POLY, ring=12, power=3.5))
+    ps.append(rbox((0, -0.03, 0.35), (0.05, 0.12, 0.016), RUBBER, 0.006))
+    ps.append(rbox((0.036, 0.03, -0.05), (0.003, 0.006, 0.2), HAZARD, 0.0))
+    finish(ps, "lmg")
+    drum = [rcyl((-0.03, -0.11, -0.08), (0.03, -0.11, -0.08), 0.075, METAL, v=24),
+        rcyl((-0.032, -0.11, -0.08), (-0.03, -0.11, -0.08), 0.06, POLY, v=24),
+        rbox((0, -0.035, -0.08), (0.04, 0.04, 0.05), METAL, 0.004)]
+    finish(drum, "lmg__mag", (0, -0.04, -0.08))
+
+
+def build_machine_pistol():
+    """Kite Machine Pistol: a squared-off frame, a compensator, a long mag."""
+    ps = []
+    ps.append(rbox((0, -0.012, -0.04), (0.032, 0.028, 0.18), POLY, 0.004))
+    ps += trigger_guard(-0.04, 0.0, -0.025, -0.055, POLY)
+    ps += grip((0, -0.07, 0.025), (0.032, 0.11, 0.046), POLY, 0.18)
+    ps.append(rbox((0, -0.03, 0.06), (0.02, 0.02, 0.04), METAL, 0.003)) # stock stub
+    ps.append(rbox((0.018, -0.005, -0.03), (0.004, 0.012, 0.04), HAZARD, 0.0)) # fire selector
+    finish(ps, "machine_pistol")
+    s = [rbox((0, 0.017, -0.05), (0.036, 0.032, 0.21), METAL, 0.004)]
+    s += serrations(0.0182, 0.006, 0.028, 0.01, 0.04, 6, METAL)
+    s.append(rbox((0, 0.017, -0.17), (0.034, 0.03, 0.04), METAL, 0.004)) # compensator
+    for k in range(3):
+        s.append(rbox((0, 0.034, -0.16 - k * 0.012), (0.014, 0.004, 0.006), RUBBER, 0.0))
+    s.append(rbox((0, 0.039, -0.145), (0.005, 0.008, 0.008), STEEL, 0.001))
+    s.append(rbox((0, 0.041, -0.146), (0.0022, 0.0022, 0.002), DOT, 0.0))
+    s.append(rbox((0, 0.04, 0.035), (0.016, 0.01, 0.008), STEEL, 0.001))
+    finish(s, "machine_pistol__slide")
+    finish(mag_box((0, -0.03, 0.025), (0, -0.2, 0.05), 0.026, 0.034, 0.01, METAL, POLY), "machine_pistol__mag", (0, -0.12, 0.04))
+
+
+def _flat_blade(prof, thick, m):
+    """Extrude a y/z outline `prof` to a blade `thick` metres thick."""
+    verts, faces = [], []
+    for x in (-thick * 0.5, thick * 0.5):
+        for (y, z) in prof:
+            verts.append((x, y, z))
+    n = len(prof)
+    faces.append(list(range(n)))
+    faces.append(list(reversed(range(n, 2 * n))))
+    for i in range(n):
+        j = (i + 1) % n
+        faces.append([i, j, j + n, i + n])
+    b = poly_mesh("blade", col, verts, faces, m)
+    add_bevel(b, 0.0015)
+    return b
+
+
+def build_cleaver():
+    """Butcher Cleaver: a heavy squared blade with a hanging hole, wrapped grip."""
+    ps = [_flat_blade([(0.0, -0.04), (0.11, -0.05), (0.12, -0.33), (0.0, -0.34), (-0.015, -0.2), (-0.012, -0.05)], 0.008, STEEL)]
+    ps.append(rcyl((-0.004, 0.085, -0.3), (0.004, 0.085, -0.3), 0.012, RUBBER, v=16)) # the hole
+    ps.append(rbox((0, 0.01, -0.19), (0.0095, 0.012, 0.28), METAL, 0.0)) # spine
+    ps.append(rcyl((0, 0.0, -0.04), (0, 0.0, 0.12), 0.016, RUBBER, r2=0.018, v=14))
+    for k in range(6):
+        ps.append(rcyl((0, 0.0, -0.03 + k * 0.025), (0, 0.0, -0.02 + k * 0.025), 0.019, HAZARD, v=14)) # tape wraps
+    ps.append(rcyl((0, 0.0, 0.12), (0, 0.0, 0.135), 0.02, METAL, v=14))
+    finish(ps, "cleaver")
+
+
+def build_sledge():
+    """Breach Sledge: a long haft and a blocky head, a spike on the back face."""
+    ps = [rcyl((0, 0.0, -0.62), (0, 0.0, 0.24), 0.017, WOOD, v=14)]
+    for k in range(5):
+        ps.append(rcyl((0, 0.0, 0.08 + k * 0.03), (0, 0.0, 0.095 + k * 0.03), 0.02, RUBBER, v=14)) # grip wraps
+    ps.append(rbox((0, 0.0, -0.66), (0.075, 0.2, 0.09), METAL, 0.012)) # head
+    ps.append(rbox((0, 0.105, -0.66), (0.085, 0.02, 0.1), STEEL, 0.006)) # striking face
+    ps.append(rcyl((0, -0.1, -0.66), (0, -0.17, -0.66), 0.03, STEEL, r2=0.004, v=12)) # spike
+    ps.append(rbox((0.04, 0.0, -0.66), (0.004, 0.16, 0.05), HAZARD, 0.0))
+    ps.append(rbox((-0.04, 0.0, -0.66), (0.004, 0.16, 0.05), HAZARD, 0.0))
+    finish(ps, "sledge")
+
+
+def build_machete():
+    """Ash Machete: a long, slightly curved blade widening toward the tip."""
+    prof = [(0.0, -0.04)]
+    for k in range(1, 9):
+        z = -0.04 - k * 0.055
+        prof.append((0.022 + k * 0.004 + 0.012 * math.sin(k / 8.0 * math.pi), z))
+    prof += [(0.03, -0.52), (-0.01, -0.53), (-0.016, -0.3), (-0.014, -0.05)]
+    ps = [_flat_blade(prof, 0.005, STEEL)]
+    ps.append(rbox((0, -0.005, -0.27), (0.0055, 0.008, 0.42), METAL, 0.0)) # spine
+    ps.append(rbox((0, 0.012, -0.035), (0.012, 0.06, 0.012), METAL, 0.002)) # guard
+    ps.append(rcyl((0, 0.0, -0.03), (0, 0.0, 0.1), 0.015, RUBBER, r2=0.017, v=14))
+    ps.append(rcyl((0, 0.0, 0.1), (0, 0.0, 0.112), 0.018, METAL, v=14))
+    finish(ps, "machete")
+
+
+
 build_reload_props()
 build_pistol()
 build_revolver()
@@ -475,6 +656,13 @@ build_rifle()
 build_sniper()
 build_rocket()
 build_knife()
+build_sawcarbine()
+build_dmr()
+build_lmg()
+build_machine_pistol()
+build_cleaver()
+build_sledge()
+build_machete()
 build_hands()
 if os.environ.get("HARROW_EXPORT", "1") == "1":
     export_glb(col, "weapons.glb")

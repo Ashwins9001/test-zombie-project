@@ -19,6 +19,7 @@ const DEPTH := 0.35
 const MAX_HP := 600.0
 
 var hp := MAX_HP
+var width := WIDTH # narrower when bolted onto a vehicle
 var _planks: Array = []
 
 
@@ -28,7 +29,7 @@ func _ready() -> void:
 	collision_mask = 0
 	var cs := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
-	shape.size = Vector3(WIDTH, HEIGHT, DEPTH)
+	shape.size = Vector3(width, HEIGHT, DEPTH)
 	cs.shape = shape
 	cs.position.y = HEIGHT * 0.5
 	add_child(cs)
@@ -37,14 +38,14 @@ func _ready() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(name)
 	for i in 4: # horizontal planks, slightly crooked
-		var p := _box(Vector3(rng.randf_range(-0.1, 0.1), 0.2 + i * 0.3, 0.0), Vector3(WIDTH + rng.randf_range(-0.2, 0.2), 0.22, 0.08), wood)
+		var p := _box(Vector3(rng.randf_range(-0.1, 0.1), 0.2 + i * 0.3, 0.0), Vector3(width + rng.randf_range(-0.2, 0.2) * width / WIDTH, 0.22, 0.08), wood)
 		p.rotation.z = rng.randf_range(-0.06, 0.06)
 		_planks.append(p)
-	for x in [-1.3, 0.0, 1.3]: # posts
+	for x in [-width * 0.4, 0.0, width * 0.4]: # posts
 		_box(Vector3(x, HEIGHT * 0.5, -0.12), Vector3(0.14, HEIGHT + 0.1, 0.14), wood)
 	_box(Vector3(rng.randf_range(-0.6, 0.6), 0.55, 0.08), Vector3(1.4, 0.9, 0.03), metal).rotation.z = rng.randf_range(-0.2, 0.2) # scrap sheet
 	# Feet so it reads as braced.
-	for x in [-1.3, 1.3]:
+	for x in [-width * 0.4, width * 0.4]:
 		var brace := _box(Vector3(x, 0.4, -0.4), Vector3(0.1, 0.9, 0.1), wood)
 		brace.rotation.x = 0.7
 

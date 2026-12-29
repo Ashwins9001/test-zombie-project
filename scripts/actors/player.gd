@@ -45,6 +45,9 @@ const REGEN_DELAY := 0.8
 const JUMP_COST := 10.0
 const SLIDE_COST := 8.0
 const EXHAUSTED_UNTIL := 30.0
+const SLIDE_CHAIN_WINDOW := 1.6 # slides started this soon after the last one cost more
+const DIVE_COST := 14.0
+const DIVE_SPEED := 11.5
 const LAYER_WORLD := 1
 const LAYER_PLAYERS := 2
 const LAYER_ZOMBIES := 4
@@ -83,7 +86,7 @@ const REGEN_RATE := 3.0 # health per second
 const REGEN_CAP := 60.0 # regeneration stops here; medkits heal the rest
 const MELEE_DAMAGE := 80.0
 const MELEE_RANGE := 2.7
-const RELOADABLE := ["gun", "flame", "charge", "rocket"]
+const RELOADABLE := ["gun", "flame", "charge", "rocket", "sawgun"]
 const TP_OFFSET := Vector3(0.55, 0.3, 2.7) # third-person camera, over the right shoulder
 const TP_AIM_OFFSET := Vector3(0.5, 0.18, 1.3)
 
@@ -131,7 +134,12 @@ var name_label: Label3D
 var tp_gun
 var tp_gun_id := ""
 var ammo := {} # weapon id -> [in magazine, reserve (-1 = unlimited)]; specials: [ammo, fuel]
-var slots := ["", "pistol", ""] # [primary, sidearm, special]
+## [primary 1, sidearm, special, primary 2, primary 3]: up to three primaries
+## and a pistol (keys 1-2-3 and 4), plus a found special / wonder weapon (5).
+var slots := ["", "pistol", "", "", ""]
+const PRIMARY_SLOTS := [0, 3, 4]
+const SLOT_ORDER := [0, 3, 4, 1, 2] # wheel / HUD order
+const SLOT_KEY := {0: 1, 3: 2, 4: 3, 1: 4, 2: 5}
 var slot := 1
 var downs := 0
 var armor := false
@@ -189,6 +197,10 @@ var third_person := false
 var _tp_amount := 0.0 # 0 = first person, 1 = fully third person
 var _tp_shown := false
 var _slide_buffer := 0.0
+var _slide_chain := 0 # slides chained back to back (each costs more stamina)
+var _since_slide := 99.0
+var diving := false # dolphin dive in flight
+var _dive_land := false # the slide after a dive is a belly slide (lower, longer)
 var _air_t := 0.0
 var _beam_hold := 0.0
 
@@ -206,7 +218,7 @@ func setup(data: Dictionary, lvl) -> void:
 	net_yaw = rotation.y
 	level = lvl
 	NetUtil.add_synchronizer(self, ["net_position", "net_yaw", "net_pitch", "weapon_id",
-		"health", "downed", "dead", "move_speed", "crouched", "sliding", "fx_state", "flashlight_on", "ice_climbing", "grime"], 0.0)
+		"health", "downed", "dead", "move_speed", "crouched", "sliding", "fx_state", "flashlight_on", "ice_climbing", "grime", "cloaked", "spec"], 0.0)
 
 
 func _enter_tree() -> void:
@@ -300,6 +312,10 @@ func _setup_local() -> void:
 	camera.fov = _base_fov()
 	camera.near = 0.02
 	camera.far = 9000.0 if level and level.chapter.get("space", false) else 400.0 # orbit: the planets are kilometres away
+	if level and camera.far < 3200.0:
+		var bd: Array = level.chapter.get("backdrop", [])
+		if "alpine" in bd or "mars" in bd:
+			camera.far = 3200.0 # real mountain ranges / the Martian sky are kilometres off
 	camera.current = not (level and level.cinematic) # a cutscene keeps its own camera
 	head.add_child(camera)
 	flashlight.light_energy = 9.0
@@ -312,6 +328,9 @@ func _setup_local() -> void:
 	view_model.gun_loadout = al
 	camera.add_child(view_model)
 	_load_loadout()
+	spec = String(Game.cmd.get("class", Game.settings.get("spec", "jetstriker")))
+	if not Classes.CLASSES.has(spec):
+		spec = "jetstriker"
 	barricade_kits = int(level.chapter.get("barricades", 2))
 	third_person = Game.cmd.has("shot_tp") # dev flag
 	if Game.cmd.has("autobarricade") and is_multiplayer_authority(): # dev flag: build one right away
@@ -324,7 +343,7 @@ func _load_loadout() -> void:
 	if view_model:
 		view_model.ads_time = 0.11 if perks.has("quickdraw") else 0.18
 	var lo: Dictionary = Game.loadout
-	slots = [lo["primary"], lo["secondary"], lo.get("special", "")]
+	slots = [lo["primary"], lo["secondary"], lo.get("special", ""), String(lo.get("primary2", "")), String(lo.get("primary3", ""))]
 	armor = lo["armor"]
 	ammo.clear()
 	for id in slots:
@@ -394,7 +413,7 @@ func toggle_infrared() -> void:
 
 
 func _can_act() -> bool:
-	return input_enabled and not (level and level.cinematic)
+	return input_enabled and not (level and level.cinematic) and ability_lock <= 0.0
 
 
 # ---------------------------------------------------------------- per-frame
@@ -432,6 +451,8 @@ func _physics_process(delta: float) -> void:
 	else:
 		_remote_physics(delta)
 	body.pitch = head.rotation.x if is_local else net_pitch
+	_update_class_gear()
+	_ability_visuals()
 	if dead:
 		if not _corpse: # fall over (runs on every peer when `dead` replicates)
 			_corpse = true
@@ -517,6 +538,7 @@ var _ladder_snd := 0.0
 
 
 func _local_physics(delta: float) -> void:
+	_tick_ability(delta)
 	if _ladder_tick():
 		pass
 	elif not is_on_floor():
@@ -608,6 +630,32 @@ func _local_physics(delta: float) -> void:
 		var crouch_held := can_act and Input.is_action_pressed("crouch")
 		var horiz := Vector3(velocity.x, 0, velocity.z)
 
+		_since_slide += delta
+		if _since_slide > SLIDE_CHAIN_WINDOW:
+			_slide_chain = 0
+		# Dolphin dive: crouch in mid-air while carrying speed (after a
+		# slide-jump, or off a full sprint): launch forward, land on your belly.
+		if diving:
+			if is_on_floor():
+				diving = false
+				_dive_land = true
+				_start_slide(Vector3(velocity.x, 0, velocity.z).normalized() if Vector2(velocity.x, velocity.z).length() > 0.5 else -transform.basis.z)
+				shake = maxf(shake, 1.4)
+				land_dip = maxf(land_dip, 0.18)
+				Sfx.play_ui("slide", -1.0, 0.1)
+		elif not sliding and not is_on_floor() and crouch_pressed and _mantle_t < 0.0 \
+				and (_momentum_t > 0.0 or horiz.length() > SPRINT_SPEED * 0.85) and (stamina >= DIVE_COST * 0.5 or adrenaline > 0.0):
+			diving = true
+			bark("dive")
+			var fwd := horiz.normalized() if horiz.length() > 0.5 else -transform.basis.z
+			var spd := maxf(horiz.length() * 1.2, DIVE_SPEED)
+			velocity.x = fwd.x * spd
+			velocity.z = fwd.z * spd
+			velocity.y = maxf(velocity.y, 3.2)
+			_slide_buffer = 0.0
+			_spend_stamina(DIVE_COST)
+			Sfx.play_ui("slide", -3.0, 0.15)
+			shake = maxf(shake, 0.8)
 		if sliding:
 			_slide_t -= delta
 			_slide_speed = move_toward(_slide_speed, 0.0, SLIDE_DECEL * delta)
@@ -624,7 +672,11 @@ func _local_physics(delta: float) -> void:
 				velocity.z *= 1.15
 				_momentum_t = 0.8
 			elif crouch_pressed or (can_act and Input.is_action_just_pressed("sprint")):
-				_end_slide(false) # slide cancel: stand straight up, carrying the speed
+				# Slide cancel: stand straight up, carrying the speed. Cancelling
+				# early (in the first half) hands back part of the slide's cost.
+				if _slide_t > SLIDE_TIME * 0.5:
+					stamina = minf(MAX_STAMINA, stamina + SLIDE_COST * 0.4)
+				_end_slide(false)
 				_momentum_t = 0.7
 			elif _slide_t <= 0.0 or _slide_speed < 3.0 or _air_t > 0.35:
 				_end_slide(crouch_held)
@@ -635,7 +687,7 @@ func _local_physics(delta: float) -> void:
 				_slide_buffer = 0.3
 			_slide_buffer -= delta
 			var slide_now := is_on_floor() and (crouch_pressed or (_slide_buffer > 0.0 and crouch_held))
-			if slide_now and horiz.length() > SLIDE_MIN_SPEED and _slide_cd <= 0.0 and (stamina >= 4.0 or adrenaline > 0.0):
+			if slide_now and horiz.length() > SLIDE_MIN_SPEED and _slide_cd <= 0.0 and (stamina >= _slide_cost() * 0.5 or adrenaline > 0.0):
 				_slide_buffer = 0.0
 				_start_slide(horiz.normalized())
 			else:
@@ -668,6 +720,9 @@ func _local_physics(delta: float) -> void:
 					target_speed *= ADS_SPEED_MULT
 				if heal_progress > 0.0:
 					target_speed *= 0.35
+				if exhausted:
+					target_speed *= 0.85 # winded: a little slower until you get your breath back
+				target_speed *= (1.05 if spec == "jetstriker" else 1.0)
 				target_speed *= serum_mult("adrenal") * (1.15 if perks.has("swiftness") else 1.0) * (1.1 if perks.has("lightweight") else 1.0)
 				if level.chapter.has("flood") and global_position.y < float(level.chapter["flood"]) - 0.1:
 					target_speed *= 0.82 # wading through the flood
@@ -717,6 +772,8 @@ func _local_physics(delta: float) -> void:
 	var target_eye := EYE_HEIGHT
 	if downed:
 		target_eye = DOWNED_EYE_HEIGHT
+	elif diving or (sliding and _dive_land):
+		target_eye = SLIDE_EYE - 0.3 # flat out, nose to the floor
 	elif sliding:
 		target_eye = SLIDE_EYE
 	elif crouched:
@@ -747,6 +804,10 @@ func _local_physics(delta: float) -> void:
 	if can_act:
 		if Input.is_action_just_pressed("weapon_primary") and not downed:
 			switch_slot(0)
+		if Input.is_action_just_pressed("weapon_primary2") and not downed:
+			switch_slot(3)
+		if Input.is_action_just_pressed("weapon_primary3") and not downed:
+			switch_slot(4)
 		if Input.is_action_just_pressed("weapon_secondary"):
 			switch_slot(1)
 		if Input.is_action_just_pressed("weapon_special") and not downed:
@@ -782,6 +843,23 @@ func _local_physics(delta: float) -> void:
 					_flame_tick(delta, w)
 			"chainsword":
 				_chainsword_tick(delta, w, wants_aim)
+			"sawgun": # shoot, or hold right click to rev the blade
+				if wants_aim and reload_left <= 0.0:
+					_saw_grind(delta, w, float(w["saw_range"]))
+				else:
+					view_model.set_grinding(false)
+					var trig := Input.is_action_pressed("shoot")
+					if trig and fire_cooldown <= 0.0 and reload_left <= 0.0:
+						_fire()
+			"melee":
+				_heavy_melee_tick(w)
+			"arcblade": # left click cuts, right click throws a slash-wave
+				_wave_cd -= delta
+				if wants_aim and _wave_cd <= 0.0:
+					_wave_cd = float(w["wave_cd"])
+					_arc_wave(w)
+				elif not wants_aim:
+					_heavy_melee_tick(w)
 			"charge":
 				_charge_tick(delta, w)
 			"rocket":
@@ -886,14 +964,26 @@ func _start_slide(dir: Vector3) -> void:
 	_slide_t = SLIDE_TIME
 	_slide_dir = dir
 	_slide_speed = minf(SLIDE_MAX_SPEED, maxf(SLIDE_SPEED, Vector2(velocity.x, velocity.z).length() * 1.15))
+	if _dive_land:
+		_slide_t = SLIDE_TIME * 1.3 # a belly slide out of a dive goes further
 	_air_t = 0.0
-	_spend_stamina(SLIDE_COST)
+	if not _dive_land:
+		_spend_stamina(_slide_cost())
+		_slide_chain += 1
+	_since_slide = 0.0
 	Sfx.play_ui("slide", -6.0, 0.1)
 	shake = maxf(shake, 0.6)
 
 
+## Back-to-back slides get pricier: 8, 13, 18, 23... so chaining
+## slide-cancels is fast but can't go on forever; a short break resets it.
+func _slide_cost() -> float:
+	return SLIDE_COST + 5.0 * float(_slide_chain) * (0.5 if perks.has("marathon") else 1.0)
+
+
 func _end_slide(stay_crouched: bool) -> void:
 	sliding = false
+	_dive_land = false
 	_slide_cd = 0.1
 	crouched = stay_crouched or not _can_stand()
 
@@ -956,20 +1046,41 @@ func switch_slot(i: int) -> void:
 
 
 func _cycle_slot(step: int) -> void:
-	for k in range(1, 3):
-		var i := posmod(slot + step * k, 3)
+	var at := SLOT_ORDER.find(slot)
+	for k in range(1, SLOT_ORDER.size()):
+		var i: int = SLOT_ORDER[posmod(at + step * k, SLOT_ORDER.size())]
 		if slots[i] != "" and not (downed and i != 1):
 			switch_slot(i)
 			return
 
 
-## Take a gun from a rack: it becomes your primary.
+## Take a gun (rack, drop, crate): it goes into a free primary slot, or
+## replaces the primary in your hands when all three are full. Taking one you
+## already carry refills it. Sidearms replace the sidearm.
+## Which slot a picked-up weapon goes into (pure, unit-tested): a sidearm
+## replaces the sidearm; a gun you already carry refills in place; otherwise
+## the first empty primary slot (up to 3 primaries + the sidearm); with all
+## three full, it replaces the primary in your hands (or the first one).
+static func target_slot(held: Array, id: String, weapon_slot: int, current: int) -> int:
+	if weapon_slot == 1:
+		return 1
+	if held.has(id):
+		return held.find(id)
+	for i in PRIMARY_SLOTS:
+		if held[i] == "":
+			return i
+	return current if current in PRIMARY_SLOTS else 0
+
+
 func take_weapon(id: String) -> void:
-	slots[0] = id
-	Game.loadout["primary"] = id
+	bark("weapon")
+	var w := Catalog.weapon(id)
+	var into := target_slot(slots, id, int(w.get("slot", 0)), slot)
+	slots[into] = id
+	_save_primaries()
 	_fresh_ammo(id)
 	slot = -1
-	switch_slot(0)
+	switch_slot(into)
 	Sfx.play_ui("reload", -4.0)
 	level.hud.show_center("Took the " + Catalog.item_name(id), 1.5)
 
@@ -982,6 +1093,13 @@ func take_special(id: String) -> void:
 	slot = -1
 	switch_slot(2)
 	level.hud.show_center(Catalog.item_name(id).to_upper() + "\n" + String(Catalog.weapon(id).get("desc", "")), 4.0)
+
+
+func _save_primaries() -> void:
+	Game.loadout["primary"] = slots[0]
+	Game.loadout["secondary"] = slots[1]
+	Game.loadout["primary2"] = slots[3]
+	Game.loadout["primary3"] = slots[4]
 
 
 func _save_special() -> void:
@@ -1002,6 +1120,8 @@ func _special_empty() -> void:
 
 
 func start_reload() -> void:
+	if ammo.has(weapon_id) and (ammo[weapon_id] as Array)[1] >= 0 and (ammo[weapon_id] as Array)[1] < float(Catalog.weapon(weapon_id).get("mag", 1)):
+		bark("low_ammo")
 	var w := Catalog.weapon(weapon_id)
 	if String(w["kind"]) not in RELOADABLE or int(w["slot"]) == 2:
 		return
@@ -1159,7 +1279,7 @@ func _fire_ray(w: Dictionary, spread: float) -> Array:
 				continue
 			var is_head: bool = end.y - collider.global_position.y > collider.head_height()
 			var dist := from.distance_to(end)
-			var dmg: float = w["damage"] * (Catalog.HEADSHOT_MULTIPLIER if is_head else 1.0) * serum_mult("fury")
+			var dmg: float = w["damage"] * (Catalog.HEADSHOT_MULTIPLIER if is_head else 1.0) * serum_mult("fury") * (1.25 if perks.has("deadeye") else 1.0)
 			if dist > max_range * 0.5:
 				dmg *= lerpf(1.0, 0.4, (dist - max_range * 0.5) / (max_range * 0.5))
 			collider.server_hit.rpc_id(1, dmg, is_head, dir, peer_id)
@@ -1339,12 +1459,19 @@ func _fire_wonder(w: Dictionary) -> void:
 var perks := {}
 
 func grant_perk(kind: String) -> void:
+	bark("powerup")
 	perks[kind] = true
 	match kind:
 		"vitality":
 			health = Catalog.MAX_HEALTH + 50.0
+		"scavenger":
+			refill_ammo()
+		"overdrive":
+			ability_cd = 0.0
 	var names := {"endurance": "ENDURANCE  -  sprint drains half as fast", "quickhands": "QUICK HANDS  -  40% faster reloads",
-		"swiftness": "SWIFTNESS  -  +15% move speed", "vitality": "VITALITY  -  +50 health"}
+		"swiftness": "SWIFTNESS  -  +15% move speed", "vitality": "VITALITY  -  +50 health",
+		"deadeye": "DEADEYE  -  +25% gun damage", "bulwark": "BULWARK  -  25% less damage taken",
+		"scavenger": "SCAVENGER  -  all ammo refilled", "overdrive": "OVERDRIVE  -  class ability recharges twice as fast"}
 	level.hud.show_center(String(names.get(kind, kind)), 2.5)
 	Sfx.play_ui("pump", 0.0)
 
@@ -1441,7 +1568,7 @@ func _update_loop_sound() -> void:
 		1: want = "laser_loop"
 		2: want = "flame_loop"
 		3: want = "saw_loop"
-	if want == "" and weapon_id == "chainsword" and not dead:
+	if want == "" and weapon_id in ["chainsword", "sawcarbine"] and not dead:
 		want = "saw_idle" # the engine ticks over while you hold it
 	if want == "":
 		if _loop.playing:
@@ -1496,8 +1623,259 @@ func _update_items(delta: float) -> void:
 	if throw_cooldown <= 0.0:
 		if Input.is_action_just_pressed("throw_grenade") and int(lo["grenade"]) > 0:
 			_throw("grenade")
+		elif Input.is_action_just_pressed("throw_grenade") and int(lo["molotov"]) > 0:
+			_throw("molotov") # out of frags: X throws a firebomb
 		elif Input.is_action_just_pressed("throw_molotov") and int(lo["molotov"]) > 0:
 			_throw("molotov")
+	if Input.is_action_just_pressed("ability") and not downed and not dead:
+		use_ability()
+
+
+# ---------------------------------------------------------------- class abilities
+
+const Classes = preload("res://data/classes.gd")
+var spec := "jetstriker" # specialist class (data/classes.gd), synced
+var cloaked := false # Wraith cloak active (synced: others render us faint; infected ignore us)
+var ability_cd := 0.0
+var _cloak_t := 0.0
+var _dash_t := 0.0
+
+
+func ability_info() -> Dictionary:
+	return Classes.info(spec)
+
+
+## Abilities (one key, default F, with a cooldown bar on the HUD):
+##  Jetstriker: boot rockets fire and you're flung forward. The camera pulls
+##    out to third person for the dash (no shooting or steering meanwhile),
+##    then snaps back to first person.
+##  Wraith: your body vanishes for 6 s. The infected can't see you, even
+##    while you shoot and cut them: they don't attack you.
+##  Warden: plant your feet, arms out, and charge for a second while the chest
+##    core builds; then a big sphere of lightning bursts out of it and
+##    throws everything back.
+const DASH_TIME := 0.6
+const REPULSE_CHARGE := 1.0
+var ability_lock := 0.0 # > 0: an ability owns you (no steering / shooting)
+var _ability_tp := false # forced third person while it plays
+var _dash_dir := Vector3.ZERO
+var _repulse_t := 0.0 # charging
+var _chest_glow: MeshInstance3D
+
+
+func use_ability() -> void:
+	if ability_cd > 0.0 or level.cinematic or ability_lock > 0.0 or downed or dead:
+		return
+	var c := ability_info()
+	ability_cd = float(c["cooldown"]) * (0.5 if perks.has("overdrive") else 1.0)
+	match spec:
+		"jetstriker":
+			var look := -camera.global_transform.basis.z
+			_dash_dir = Vector3(look.x, 0, look.z).normalized()
+			if _dash_dir.length() < 0.1:
+				_dash_dir = -transform.basis.z
+			velocity = _dash_dir * 19.0 + Vector3.UP * 3.5
+			_dash_t = DASH_TIME
+			bark("dash")
+			ability_lock = DASH_TIME
+			_ability_tp = true
+			_momentum_t = 1.0
+			shake = maxf(shake, 1.2)
+			Sfx.play_ui("rocket_fire", -4.0, 0.1)
+			level.ability_fx.rpc("dash", global_position, _dash_dir)
+		"wraith":
+			cloaked = true
+			_cloak_t = float(c.get("duration", 6.0))
+			Sfx.play_ui("blink", -4.0, 0.1)
+			level.ability_fx.rpc("cloak", global_position, Vector3.ZERO)
+			level.hud.show_center("CLOAKED - they can't see you", 1.2)
+			bark("cloak")
+		"warden":
+			_repulse_t = REPULSE_CHARGE
+			ability_lock = REPULSE_CHARGE + 0.35
+			_ability_tp = true
+			velocity = Vector3(0, minf(velocity.y, 0.0), 0)
+			Sfx.play_ui("charge_up", 0.0, 0.05)
+			Sfx.play_ui("blink", -6.0, 0.05)
+			level.ability_fx.rpc("charge", global_position, Vector3.ZERO)
+			bark("repulse")
+
+
+func _release_repulse() -> void:
+	var r := float(ability_info().get("radius", 7.0))
+	var chest := global_position + Vector3.UP * 1.3
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z.is_dead():
+			continue
+		var to: Vector3 = z.global_position - global_position
+		if to.length() < r * (1.3 if z.is_boss else 1.0):
+			var push := (Vector3(to.x, 0, to.z).normalized() + Vector3.UP * 0.45).normalized()
+			z.server_knock.rpc_id(1, push, (20.0 if not z.is_boss else 6.0) * (1.0 - to.length() / (r * 1.3)) + 8.0, 45.0, peer_id)
+	if level.pvp:
+		for p in level.get_players():
+			if p == self or p.dead:
+				continue
+			var tp: Vector3 = p.global_position - global_position
+			if tp.length() < r:
+				level.pvp_match.request_damage.rpc_id(1, p.peer_id, 20.0, false, "repulse")
+				p.receive_knockback.rpc_id(p.peer_id, Vector3(tp.x, 0, tp.z).normalized() * 14.0 + Vector3.UP * 5.0)
+	shake = maxf(shake, 3.0)
+	Sfx.play_ui("slam", 2.0, 0.1)
+	level.ability_fx.rpc("repulse", chest, Vector3.ZERO)
+
+
+## Class gear on the body (seen in third person and by other players):
+## Jetstriker calf thrusters, a Wraith's hood and half-cape, a Warden's
+## shoulder plates and chest core. In first person it's shadow-only like the
+## rest of your body, so nothing hangs in front of the camera.
+var _gear_spec := ""
+var _gear: Array = []
+var _thrust_mats: Array = []
+
+
+func _update_class_gear() -> void:
+	if _gear_spec == spec or body == null or not (body is Node3D):
+		return
+	_gear_spec = spec
+	for g in _gear:
+		if is_instance_valid(g):
+			if body.get("meshes") != null:
+				body.meshes.erase(g)
+			g.queue_free()
+	_gear.clear()
+	_thrust_mats.clear()
+	_chest_glow = null
+	if body.get("external") != null or body.get("head") == null:
+		return
+	var c: Color = ability_info()["color"]
+	var steel := Mat.flat(Color(0.2, 0.21, 0.23), 0.35, 0.85)
+	match spec:
+		"jetstriker":
+			for knee in [body.l_knee, body.r_knee]:
+				if knee == null:
+					continue
+				_gear_box(knee, Vector3(0, -0.22, 0.09), Vector3(0.1, 0.22, 0.08), steel)
+				var glow: StandardMaterial3D = Mat.emissive(c, 1.0).duplicate()
+				_thrust_mats.append(glow)
+				_gear_box(knee, Vector3(0, -0.35, 0.1), Vector3(0.07, 0.03, 0.06), glow)
+		"wraith":
+			var cloth := Mat.organic(Color(0.12, 0.1, 0.16), 0.6, 0.0, 0.95, 0.0, 901)
+			if body.head:
+				var hood := MeshInstance3D.new()
+				var sm := SphereMesh.new()
+				sm.radius = 0.15
+				sm.height = 0.3
+				hood.mesh = sm
+				hood.material_override = cloth
+				hood.position = Vector3(0, 0.08, 0.03)
+				hood.scale = Vector3(1.05, 1.0, 1.1)
+				body.head.add_child(hood)
+				_own_gear(hood)
+			if body.spine:
+				_gear_box(body.spine, Vector3(0, 0.1, 0.16), Vector3(0.42, 0.6, 0.025), cloth).rotation.x = 0.12
+				_gear_box(body.spine, Vector3(0, 0.38, 0.12), Vector3(0.36, 0.03, 0.03), Mat.emissive(c, 2.0))
+		"warden":
+			for sh in [body.l_shoulder, body.r_shoulder]:
+				if sh == null:
+					continue
+				_gear_box(sh, Vector3(0, 0.05, 0), Vector3(0.2, 0.06, 0.22), steel).rotation.z = 0.15
+				_gear_box(sh, Vector3(0, 0.085, 0), Vector3(0.21, 0.012, 0.02), Mat.emissive(c, 2.5))
+			if body.spine:
+				_gear_box(body.spine, Vector3(0, 0.3, -0.14), Vector3(0.16, 0.16, 0.04), steel)
+				_chest_glow = MeshInstance3D.new() # the chest core the pulse comes out of
+				var sph := SphereMesh.new()
+				sph.radius = 0.055
+				sph.height = 0.11
+				_chest_glow.mesh = sph
+				_chest_glow.material_override = Mat.emissive(c, 4.0)
+				_chest_glow.position = Vector3(0, 0.3, -0.17)
+				body.spine.add_child(_chest_glow)
+				_own_gear(_chest_glow)
+
+
+func _own_gear(mi: MeshInstance3D) -> void:
+	_gear.append(mi)
+	if body.get("meshes") != null:
+		body.meshes.append(mi) # follows set_shadow_only (first person) and set_layers
+	if is_local:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if _tp_shown else GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+
+
+func _gear_box(parent: Node3D, pos: Vector3, size: Vector3, m: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = m
+	mi.position = pos
+	parent.add_child(mi)
+	_own_gear(mi)
+	return mi
+
+
+func _tick_ability(delta: float) -> void:
+	ability_cd = maxf(0.0, ability_cd - delta)
+	if ability_lock > 0.0:
+		ability_lock -= delta
+		if ability_lock <= 0.0:
+			_ability_tp = false
+	if _dash_t > 0.0:
+		_dash_t -= delta
+		# Boots burning: hold the dash direction, trail fire.
+		velocity.x = _dash_dir.x * 19.0
+		velocity.z = _dash_dir.z * 19.0
+		if Engine.get_physics_frames() % 2 == 0:
+			level.ability_fx.rpc("boost", global_position, _dash_dir)
+	if _repulse_t > 0.0:
+		_repulse_t -= delta
+		velocity.x = 0.0
+		velocity.z = 0.0
+		shake = maxf(shake, 0.4 + (1.0 - _repulse_t / REPULSE_CHARGE))
+		if _repulse_t <= 0.0:
+			_release_repulse()
+	if cloaked:
+		_cloak_t -= delta
+		if _cloak_t <= 0.0:
+			break_cloak()
+
+
+## Everyone, each frame: ability poses and glows on the body.
+func _ability_visuals() -> void:
+	if is_local: # replicated so other screens play the boost / charge too
+		if _dash_t > 0.0:
+			fx_state = 6
+		elif _repulse_t > 0.0:
+			fx_state = 7
+	var boosting := _dash_t > 0.0 or (not is_local and fx_state == 6)
+	for m in _thrust_mats:
+		(m as StandardMaterial3D).emission_energy_multiplier = 8.0 if boosting else 1.0
+	var charging := _repulse_t > 0.0 or (not is_local and fx_state == 7)
+	if _chest_glow:
+		_chest_glow.scale = Vector3.ONE * (1.0 + (2.5 if charging else 0.0) + sin(Time.get_ticks_msec() * 0.04) * (0.4 if charging else 0.0))
+	if charging and body is Node3D and body.get("l_shoulder") != null:
+		# Feet planted, arms flung out and back, chest open: the pulse pose.
+		body.l_shoulder.rotation = Vector3(-0.3, 0.0, 1.35)
+		body.r_shoulder.rotation = Vector3(-0.3, 0.0, -1.35)
+		if body.l_elbow:
+			body.l_elbow.rotation = Vector3(0.0, 0.0, 0.25)
+			body.r_elbow.rotation = Vector3(0.0, 0.0, -0.25)
+		if body.spine:
+			body.spine.rotation.x = -0.18
+	elif boosting and body is Node3D and body.get("spine") != null:
+		body.spine.rotation.x = 0.45 # leaning into the dash
+	# Cloak: the body is gone for everyone (a rare shimmer for others).
+	if body is Node3D:
+		(body as Node3D).visible = not cloaked or (not is_local and Engine.get_physics_frames() % 40 == 0)
+
+
+## The cloak ends when its time runs out (attacking doesn't break it).
+func break_cloak() -> void:
+	if cloaked:
+		cloaked = false
+		_cloak_t = 0.0
+		Sfx.play_ui("blink", -8.0, 0.1)
+		if level and level.hud and is_local:
+			level.hud.show_center("Cloak faded", 0.8)
 
 
 func _throw(kind: String) -> void:
@@ -1539,12 +1917,21 @@ func _find_interact_target() -> void:
 			continue
 		if it.action == "heli_board" and level.heli and level.heli.is_aboard(self):
 			continue
-		var to: Vector3 = it.global_position - camera.global_position
+		# Measure from the body, not the camera: in third person the camera
+		# is 2.7 m behind the shoulder and objectives right in front of you
+		# would be out of reach. Facing uses the view direction, flattened
+		# and looser in third person (the camera looks past your shoulder).
+		var eye := global_position + Vector3.UP * 1.5
+		var to: Vector3 = it.global_position - eye
 		var d := to.length()
-		if d > it.radius:
+		if d > it.radius + (0.6 if third_person else 0.0):
 			continue
+		var flat_to := Vector3(to.x, 0.0, to.z)
+		var flat_fwd := Vector3(forward.x, 0.0, forward.z)
 		var facing := forward.dot(to.normalized())
-		if facing < 0.4 and d > 1.8:
+		if third_person and flat_to.length() > 0.05 and flat_fwd.length() > 0.05:
+			facing = maxf(facing, flat_fwd.normalized().dot(flat_to.normalized()))
+		if facing < (0.25 if third_person else 0.4) and d > 1.8:
 			continue
 		var score := d * (2.0 - facing)
 		if score < best:
@@ -1668,7 +2055,8 @@ func bark(kind: String) -> void:
 	if not is_multiplayer_authority() or level.cinematic:
 		return
 	var now := Time.get_ticks_msec() * 0.001
-	if now < _bark_cd and kind != "down":
+	var urgent := kind in ["down", "dash", "cloak", "repulse", "boards_broken", "boss"]
+	if now < _bark_cd and not (urgent and now > _bark_cd - 5.0):
 		return
 	_bark_cd = now + 7.0
 	var body := String(armor_loadout.get("body", "male"))
@@ -1681,6 +2069,10 @@ func bark(kind: String) -> void:
 
 @rpc("any_peer", "call_local", "unreliable")
 func _bark_play(speaker: String, text: String) -> void:
+	# Closed captions: always, recorded or not, for you and anyone nearby.
+	var lp = level.local_player if level else null
+	if lp and is_instance_valid(lp) and (lp == self or lp.global_position.distance_to(global_position) < 30.0):
+		level.hud.show_bark("YOU" if lp == self else display_name, text)
 	var st: AudioStream = Sfx.voice_stream(speaker, text)
 	if st == null:
 		return
@@ -1695,7 +2087,6 @@ func _bark_play(speaker: String, text: String) -> void:
 	p.finished.connect(p.queue_free)
 
 
-@rpc("any_peer", "call_local", "reliable")
 # ---------------------------------------------------------------- PvP
 
 func _overclocked() -> bool:
@@ -1849,6 +2240,7 @@ func _mantle_tick(delta: float) -> void:
 		_was_floor = true
 
 
+@rpc("any_peer", "call_local", "reliable")
 func receive_damage(amount: float) -> void:
 	if Net.sender_id() != 1 or dead or (level and level.cinematic) or Game.cmd.has("god"): # --god: dev flag, take no damage
 		return
@@ -1860,6 +2252,10 @@ func receive_damage(amount: float) -> void:
 	if armor:
 		amount *= 0.75
 	amount *= serum_mult("titan") * Game.difficulty_value("player_damage")
+	if spec == "warden":
+		amount *= 0.85 # Warden passive: plated
+	if perks.has("bulwark"):
+		amount *= 0.75
 	add_grime(amount * 0.002)
 	_since_hurt = 0.0
 	health -= amount
@@ -2021,6 +2417,125 @@ func _chainsword_tick(delta: float, w: Dictionary, revving: bool) -> void:
 		# The blade connects at the cut, not on the click.
 		var cut: float = float(view_model.SWINGS[combo][2][0]) * float(times[combo]) * 0.75
 		get_tree().create_timer(cut).timeout.connect(_chainsword_hit.bind(w, combo))
+
+
+## A revving chain blade (the Sawcarbine's, no fuel): everything in a short
+## cone in front is held on the teeth and ground up; kills come apart.
+func _saw_grind(delta: float, w: Dictionary, reach: float) -> void:
+	var forward := -global_transform.basis.z
+	fx_state = 3
+	shake = maxf(shake, 0.3)
+	_special_tick -= delta
+	_grind_sound_t -= delta
+	if _special_tick > 0.0:
+		return
+	_special_tick = 0.1
+	var hit := false
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z.is_dead():
+			continue
+		var to: Vector3 = z.global_position - global_position
+		to.y = 0.0
+		if to.length() < reach * (1.3 if z.is_boss else 1.0) and forward.dot(to.normalized()) > 0.55:
+			z.server_saw.rpc_id(1, float(w["saw_damage"]) * 0.1, forward, peer_id)
+			Fx.gore(level.fx_root, z.global_position + Vector3.UP * 1.15 * z.size_scale() - to.normalized() * 0.35, -forward + Vector3.UP * 0.4)
+			hit = true
+	if level.pvp:
+		for p in level.get_players():
+			if p == self or p.dead:
+				continue
+			var tp: Vector3 = p.global_position - global_position
+			if absf(tp.y) < 1.5 and Vector2(tp.x, tp.z).length() < reach and forward.dot(Vector3(tp.x, 0, tp.z).normalized()) > 0.55:
+				level.pvp_match.request_damage.rpc_id(1, p.peer_id, 30.0, false, "saw")
+				hit = true
+	view_model.set_grinding(hit)
+	if hit:
+		level.hud.show_hit(false)
+		shake = maxf(shake, 1.8)
+		view_model.add_gore(0.04)
+		if randf() < 0.35:
+			level.hud.blood_splat(0.3)
+		if _grind_sound_t <= 0.0:
+			_grind_sound_t = 0.32
+			Sfx.play_ui("saw_grind", -1.0, 0.05)
+	_make_noise()
+
+
+var _wave_cd := 0.0
+
+
+## The Arc Blade's slash-wave: a crescent of hard light flies ~22 m along the
+## aim and cuts everything in a 1.8 m-wide lane (host decides the hits).
+func _arc_wave(w: Dictionary) -> void:
+	view_model.on_swing()
+	var fwd := -camera.global_transform.basis.z
+	var origin := camera.global_position + fwd * 0.6 + Vector3.DOWN * 0.25
+	level.request_arc_wave.rpc_id(1, origin, fwd, float(w["wave_damage"]), float(w["wave_range"]), float(w["wave_width"]), peer_id)
+	Sfx.play_ui("sword_swing", 2.0, 0.05)
+	Sfx.play_ui("blink", -4.0, 0.1)
+	shake = maxf(shake, 1.4)
+	fire_cooldown = 0.35
+	_make_noise()
+
+
+## Heavy melee weapons (cleaver, sledge, machete): click to swing a combo.
+## Short reach and a narrow arc, but each hit lands hard: hit-stop, a spray of
+## gore, a big shove, and a kill can tear them apart (the "gib" chance).
+func _heavy_melee_tick(w: Dictionary) -> void:
+	if not Input.is_action_pressed("shoot") or fire_cooldown > 0.0:
+		return
+	view_model.on_swing()
+	var combo: int = view_model.swing_index()
+	var t: float = float(view_model.SWING_TIME[combo]) * view_model.swing_scale
+	fire_cooldown = t * 0.82
+	Sfx.play_ui("chainsword_swing" if weapon_id == "sledge" else "sword_swing", -2.0 if combo < 3 else 1.0, 0.08)
+	var cut: float = float(view_model.SWINGS[combo][2][0]) * t * 0.75
+	get_tree().create_timer(cut).timeout.connect(_heavy_melee_hit.bind(w, combo, weapon_id))
+
+
+func _heavy_melee_hit(w: Dictionary, combo: int, id: String) -> void:
+	if dead or weapon_id != id:
+		return
+	var forward := -global_transform.basis.z
+	var arc: float = [0.5, 0.5, 0.75, 0.4][combo] # narrow: you have to aim a melee weapon
+	var mult: float = [1.0, 1.0, 1.3, 1.7][combo]
+	var reach := float(w["range"])
+	var hits := 0
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z.is_dead():
+			continue
+		var to: Vector3 = z.global_position - global_position
+		to.y = 0.0
+		if to.length() < reach * (1.25 if z.is_boss else 1.0) and forward.dot(to.normalized()) > arc:
+			var dmg := float(w["damage"]) * mult
+			var dir := (to.normalized() + forward).normalized()
+			if randf() < float(w.get("gib", 0.5)) or combo == 3:
+				z.server_saw.rpc_id(1, dmg, dir, peer_id) # a kill with this one takes them apart
+				z.server_knock.rpc_id(1, dir, float(w["force"]) * mult, 0.0, peer_id)
+			else:
+				z.server_knock.rpc_id(1, dir, float(w["force"]) * mult, dmg, peer_id)
+			var at: Vector3 = z.global_position + Vector3.UP * 1.3 * z.size_scale()
+			Fx.gore(level.fx_root, at, -forward + Vector3.UP * 0.6)
+			Fx.blood(level.fx_root, at, forward)
+			hits += 1
+	if level.pvp:
+		for p in level.get_players():
+			if p == self or p.dead:
+				continue
+			var tp: Vector3 = p.global_position - global_position
+			if absf(tp.y) < 1.5 and Vector2(tp.x, tp.z).length() < reach + 0.3 and forward.dot(Vector3(tp.x, 0, tp.z).normalized()) > arc:
+				level.pvp_match.request_damage.rpc_id(1, p.peer_id, float(w["damage"]) * 0.55 * mult, false, id)
+				Fx.blood(level.fx_root, p.global_position + Vector3.UP * 1.3, forward)
+				hits += 1
+	if hits > 0:
+		level.hud.show_hit(false)
+		Sfx.play_ui("hit_flesh", 0.0)
+		Sfx.play_ui("slam" if id == "sledge" else "hit_flesh", -6.0, 0.1)
+		shake = maxf(shake, (3.0 if id == "sledge" else 2.0) * mult)
+		view_model.add_gore(0.14)
+		view_model.hitstop(0.07 + 0.03 * combo + (0.05 if id == "sledge" else 0.0))
+		level.hud.blood_splat(0.3 + 0.12 * hits)
+	_make_noise()
 
 
 ## The moment a greatsword swing connects. Each swing of the combo has its own
@@ -2496,7 +3011,7 @@ func _aim_dir(origin: Vector3) -> Vector3:
 
 func _update_third_person(delta: float, w: Dictionary, ads: float) -> void:
 	# Scoped weapons always aim in first person.
-	var want_tp := third_person and not dead and not (str(w.get("scope", false)) != "false" and aiming)
+	var want_tp := (third_person or _ability_tp) and not dead and not (str(w.get("scope", false)) != "false" and aiming)
 	_tp_amount = move_toward(_tp_amount, 1.0 if want_tp else 0.0, delta * 5.0)
 	# In a cutscene the camera is elsewhere: show your whole body (it's in shot).
 	var shown: bool = _tp_amount > 0.5 or (level != null and level.cinematic)

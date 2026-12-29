@@ -23,6 +23,7 @@ var crescendo := false
 var crescendo_t := 0.0
 var _horde_queue := 0
 var _horde_tick := 0.0
+var _warned_climb := false
 var paused := false # true during boss fights
 
 # Which specials appear in each chapter (weights).
@@ -34,11 +35,13 @@ const SPECIALS_BY_CHAPTER := [
 	{"sporer": 2, "needler": 2, "stalker": 2, "wisp": 2},
 ]
 
-const MAX_ALIVE := 34
+## Cap on living infected: grows with difficulty (40 / 52 / 64 / 76).
+var MAX_ALIVE := 40
 
 
 func start() -> void:
 	active = true
+	MAX_ALIVE = 40 + 12 * clampi(Game.difficulty, 0, 3)
 	horde_t = randf_range(110.0, 150.0)
 
 
@@ -51,12 +54,13 @@ func add_intensity(amount: float) -> void:
 func start_crescendo(duration: float) -> void:
 	crescendo = true
 	crescendo_t = duration
-	start_horde(8 + 3 * level.alive_player_count())
+	start_horde(14 + 5 * level.alive_player_count())
 
 
 var final_stand := false # the beacon's lit: one last horde, then nothing new
 
 func start_horde(count: int) -> void:
+	_warned_climb = false
 	_horde_queue += int(round(count * Game.difficulty_value("horde")))
 	level.horde_alert.rpc()
 
@@ -77,14 +81,16 @@ func _physics_process(delta: float) -> void:
 	if _horde_queue > 0:
 		_horde_tick -= delta
 		if _horde_tick <= 0.0 and alive < MAX_ALIVE:
-			_horde_tick = 0.18 # one enemy per tick spreads the spawn cost over many frames
-			var p = level.spawn_point_for_director(15.0, 45.0)
-			if p != null:
-				var kind := "husk"
-				if crescendo and randf() < 0.08:
-					kind = _pick_special()
-				level.spawn_zombie(kind, p, true)
-				_horde_queue -= 1
+			_horde_tick = 0.08 # one or two per tick spreads the spawn cost over many frames
+			# Building a body is the expensive part: when frames are already
+			# running long, spawn one at a time (and less often) instead.
+			var slow := Performance.get_monitor(Performance.TIME_PROCESS) > 0.02
+			if slow:
+				_horde_tick = 0.14
+			for k in (1 if slow else 2):
+				if _horde_queue <= 0:
+					break
+				_spawn_horde_member()
 
 	if crescendo:
 		crescendo_t -= delta
@@ -110,7 +116,7 @@ func _physics_process(delta: float) -> void:
 	if horde_t <= 0.0 and not paused:
 		horde_t = randf_range(130.0, 200.0)
 		if relax_t <= 0.0 and not crescendo:
-			start_horde(8 + players * 3)
+			start_horde(22 + players * 6)
 
 	# Specials
 	special_t -= delta
@@ -121,6 +127,36 @@ func _physics_process(delta: float) -> void:
 			var p = level.spawn_point_for_director(18.0, 45.0)
 			if p != null:
 				level.spawn_zombie(kind, p, true)
+
+
+## One member of a horde. On Nightmare and Dark Matter a share of them come
+## from behind you; in the Halvorsen office some climb the outside wall and
+## come in through the smashed windows of your floor.
+func _spawn_horde_member() -> void:
+	var kind := "husk"
+	if crescendo and randf() < 0.08:
+		kind = _pick_special()
+	elif randf() < 0.12:
+		kind = ["runner", "berserker", "husk", "skitter", "skitter"].pick_random() if Game.difficulty >= 1 else "skitter"
+	var climb: Dictionary = level.office_climb_spot() if randf() < 0.4 else {}
+	if not climb.is_empty():
+		if not _warned_climb:
+			_warned_climb = true
+			level.team_bark.rpc("climbers")
+		level.spawn_zombie(kind, climb["pos"], true, {"climb": true, "climb_xf": climb["xf"], "climb_h": climb["h"], "climb_halfw": 0.9, "climb_win": climb.get("win", -1)})
+		_horde_queue -= 1
+		return
+	var behind_share: float = [0.0, 0.08, 0.3, 0.45][clampi(Game.difficulty, 0, 3)]
+	var p = null
+	if level.holdout_index >= 0 and randf() < 0.75:
+		p = level.spawn_point_fight() # a holdout: they come at you over open ground
+	if p == null and randf() < behind_share:
+		p = level.spawn_point_behind(10.0, 26.0)
+	if p == null:
+		p = level.spawn_point_for_director(15.0, 45.0)
+	if p != null:
+		level.spawn_zombie(kind, p, true)
+		_horde_queue -= 1
 
 
 func _pick_special() -> String:

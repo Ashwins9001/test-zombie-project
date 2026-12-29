@@ -1,6 +1,6 @@
 # Dark Matter
 
-A gritty sci-fi co-op shooter made with [Godot 4.8](https://godotengine.org/) and GDScript. Up to four players fight through a quarantined colony city, up a glacier, through a hospital, across a desert in a war rig, then out to an orbital station and Mars, across six story chapters. Between chapters you buy weapons and supplies. There's also a **free-for-all PvP mode** with class builds, perks and killstreaks ([PvP](#pvp-free-for-all)), and co-op or PvP can run **over Steam** so friends join with one click ([Steam](#playing-over-steam)).
+A gritty sci-fi co-op shooter made with [Godot 4.8](https://godotengine.org/) and GDScript. Up to four players fight through a quarantined colony city, up a glacier, through a hospital, across a desert in a war rig, then out to an orbital station and Mars, across six story chapters, back to back with no shop in between: what you carry is what you find. There's also a **free-for-all PvP mode** with class builds, perks and killstreaks ([PvP](#pvp-free-for-all)), and co-op or PvP can run **over Steam** so friends join with one click ([Steam](#playing-over-steam)).
 
 > *Tethys Colony. Nine days ago the research ship Saint Veyra fell out of orbit onto Harrow Bay. Whatever it carried grows in the dark, and it glows. The quarantine fleet fires on the city at dawn. The evac hydrofoil Marigold is waiting at the docks.*
 
@@ -128,6 +128,10 @@ The zip is bigger than most email limits (Gmail and Outlook cap attachments arou
 
 ## Menu
 
+The main menu is down to: **1 Play Solo · 2 Play with Friends** (Host on Steam / Host by IP / Join expand underneath) **· 3 PvP · 4 Loadout · 5 Difficulty · 6 Settings · 7 Controls**. The version and build number are in the bottom-right corner.
+
+### Older menu notes
+
 The game opens on a title screen: the flickering DARK MATTER title split into cyan and magenta ghosts, an orbital targeting reticle turning slowly behind it, a heartbeat, whispers, the piano score and a **PLAY** button. PLAY cuts through static to the **Bloom terminal**:
 
 * a **command rail** on the left: angled, numbered orders (Deploy Solo, Host Co-op, Join, Armory, Gunsmith, Difficulty, Settings, Controls) that slide out on hover and explain themselves underneath;
@@ -162,8 +166,10 @@ Every key below can be **rebound** in **08 CONTROLS** on the menu (click an acti
 | **Mantle** (climb onto a ledge 0.5-2 m high) | Jump into it, or hold Space against it in the air |
 | Crouch, or **slide** while running | C or Ctrl (pressing it just before landing also works) |
 | Slide-cancel (keep your speed) | Jump during a slide (speed boost), or crouch / sprint |
+| **Dolphin dive** | Sprint, press **Space** to jump, then press **C / Ctrl** while you're still in the air. You launch forward flat out and land in a long belly slide. (Also works off a slide-jump.) |
+| **Class ability** | F (Rocket Boots / Cloak / Repulse, see [Classes](#classes)) |
 | Shoot / aim down sights | Left click / Right click |
-| **Melee** (knife slash) | G |
+| **Melee** (knife slash) | G (heavy melee weapons swing on left click) |
 | Reload | R (guns also reload themselves when empty) |
 | **Infrared sight** (thermal vision; stays on until you turn it off) | Y |
 | **Build a barricade** | B (uses a barricade kit) |
@@ -172,9 +178,9 @@ Every key below can be **rebound** in **08 CONTROLS** on the menu (click an acti
 | Shove | Z / middle mouse |
 | Inspect weapon | V |
 | Use, pick up, revive a teammate (hold) | E |
-| Primary / sidearm / special weapon | 1 / 2 / 3 / mouse wheel |
+| Primary weapons 1-3 / sidearm / special | 1 / 2 / 3 / 4 / 5 / mouse wheel |
 | Trauma kit (hold) / combat stim | H / Q |
-| Frag grenade / firebomb | X / F |
+| Frag grenade / firebomb | X / K (X throws a firebomb once you're out of frags) |
 | Menu (settings, graphics) / fullscreen | Esc / F11 |
 
 **Flying the gunship** (press E at the cockpit door): the mouse steers (the gunship turns to follow your view), W/S forward/back, A/D strafe, Space climb, C/Ctrl descend, Shift boost, left click fires the chin chaingun, **right click fires a missile** (12 on the wing rails; the pods empty as you fire), T switches between the cockpit and a chase camera, E leaves the seat once you've landed (the doors stay shut in flight). Everyone else presses E at the cabin to ride as a door gunner. It flies at a steady 36 km/h (61 with boost). The pilot gets a green helmet display: gun reticle, horizon and pitch ladder, a heading tape, speed, altitude and climb rate, a flight-path marker, and landing cues. In the cockpit view the canopy glass is hidden from the inside so nothing hazes the view.
@@ -185,7 +191,113 @@ Every key below can be **rebound** in **08 CONTROLS** on the menu (click an acti
 
 **Gunplay:** each burst has a learnable recoil pattern (the kick climbs over the first eight shots and drifts right then left), and the sights settle most of the way back when you release the trigger. The first shot of a burst is twice as accurate. Reloads hold the gun steady in a canted pose while the hands work, the gun body jolts on each beat (mag out, mag slapped home, slide racked, shell thumbed in, cylinder flicked shut), and the empty magazine tumbles out of view while the hand fetches a fresh one.
 
+**Stamina and slide-cancelling:** sprinting, jumps, slides and dives use stamina. Slides you chain back to back cost more each time (8, 13, 18...), and a 1.6 s break resets the chain. Cancelling a slide in its first half gives back 40% of its cost, so quick, well-timed cancels are cheap and spamming isn't. The bar under the crosshair is white when you're fine, amber when one more slide or dive would leave you short, and flashing red with EXHAUSTED when you're winded. Exhausted, you can't sprint and you move 15% slower until it refills to 30.
+
+**Carrying weapons:** up to **three primaries and a sidearm** (plus one special). A gun you pick up goes into the first empty primary slot; with all three full, it replaces the one in your hands. A sidearm always replaces your sidearm. Dropped purple wonder cases just hand you a random prototype, with no menu.
+
 Health slowly regenerates up to 60 when you avoid damage for a few seconds. Trauma kits heal the rest. Stims give +40 health and 6 seconds of unlimited stamina.
+
+## Classes (powers)
+
+Pick your power on the **LOADOUT** page. It counts in both the campaign and PvP, and everyone can see it: each class wears its own gear. One key, **F** (rebindable), fires it. The bar above your stamina fills up as it recharges, and it pulses with **READY** when it's full.
+
+| Class | Power (F) | Cooldown | What you see |
+| --- | --- | --- | --- |
+| **Jetstriker** | **Rocket Boots**: the camera pulls out to third person while the boot rockets fling you forward (you can't steer or shoot during the burn), then snaps back to first person | 6 s | calf thrusters flare, a fire trail |
+| **Wraith** | **Cloak**: your body vanishes for 6 s. The infected can't see you at all, even while you shoot or cut them: they don't attack you. Other players see an occasional shimmer. | 20 s | hood and half-cape |
+| **Warden** | **Repulse**: you plant your feet and fling your arms out (third person) while the chest core charges for a second, then a sphere of lightning bursts out of it and throws everything within 7 m back | 14 s | shoulder plates, glowing chest core; takes 15% less damage |
+
+Class gear is hidden in first person (shadow only, like the rest of your body), so nothing hangs in front of the camera.
+
+## Weapons added in 2.2
+
+All original designs, modelled in Blender (`tools/blender/weapons.py`):
+
+- **Ripcord Sawcarbine**: a carbine with a chain blade underneath. Left click fires; hold right click to rev the blade and carve whatever is in front of you. The blade has no fuel and never runs dry.
+- **Vanta Marksman**: a semi-auto marksman rifle with a long scope.
+- **Bulwark LMG**: a 120-round drum.
+- **Kite Machine Pistol**: a full-auto sidearm.
+- **Heavy melee**: the **Butcher Cleaver**, **Breach Sledge** and **Ash Machete**. Short reach and a narrow arc, so you have to aim them, but every hit lands hard: hit-stop, gore, a big shove, and kills often tear the infected apart. They swing in a 4-hit combo.
+- The Chainsword's reach is down to 2.6 m, and the Ripsaw now refuels while you're not using it.
+
+## The Solace Arc Blade
+
+An original hard-light melee weapon: one straight amber blade on an angular hilt with a gold collar. **Left click** swings a 4-hit melee combo (short reach, big hits, kills often cut them apart). **Right click** hurls a crescent **slash-wave** that flies about 22 m and cuts through everything in a 1.8 m lane (1.3 s cooldown).
+
+## Power-ups
+
+Eight power-ups appear along every route, up to three per stretch: Endurance, Quick Hands, Swiftness, Vitality, **Deadeye** (+25% gun damage), **Bulwark** (25% less damage taken), **Scavenger** (refills all ammo) and **Overdrive** (your class ability recharges twice as fast). Each one bobs and spins on a stand, sits in a glowing ground ring and sends a coloured beam of light 14 m up, so you can spot it from down the street. It also shows on the minimap as a star, pinned to the rim when it's out of range.
+
+## The infected (new in 2.2)
+
+- **Hexer** (every chapter): a robed spellcaster that keeps its distance and casts a glowing sigil under you; a second later it erupts, so keep moving. Every third cast it rings you with four of them.
+- **Skitter**: small, starved and fast; it comes in packs inside the hordes.
+- **Shellback**: a hunched brute with bone plate over its chest and head. Shots from the front do about a third of their damage, so flank it.
+- Hordes are much bigger (22 + 6 per player, scaled by difficulty) and come two at a time. On Nightmare and Dark Matter up to 45% of a horde comes from behind you. In the office chapter some of every horde climb the outside walls and come in through the smashed windows.
+- **Holdouts** ("kill them all before you move on") now spawn their waves 14-32 m away, on the same level as you, with a real path in, so they come at you over open ground instead of trickling in from somewhere you can't reach. Any that get stuck or wander off are brought back, and once six or fewer remain they glow red through walls.
+
+## The office tower: climbers and window boards
+
+- **Pathing:** Runners, Skitters, Leapers and Ravagers only sprint straight at you on your own level. When you're a floor up, they follow the stairs like everyone else. Any infected stuck for 4 s, or standing under you with no route left, comes back in up the stair core onto your floor.
+- **Window boards:** every smashed office window can be boarded up from inside (**hold E** at it). Infected that climb the outside wall hang on the sill, clawing at the boards until they break, and then climb in. Hold E again to repair them. Your survivor calls it out when a window is breached.
+
+## High ground
+
+Every route now has **scaffold towers**: a ladder (with an amber lamp) up to a railed deck 5-7 m high, ammo on top and sometimes a power-up.
+
+The Lights Out office tower has five storeys: a central switchback stair core with railings (open, not against a wall), plus an exterior fire escape on the back wall. Half the low and mid-rise buildings on the city streets have a steel ladder up the front, marked by a small amber lamp, so you can take the roof and shoot down.
+
+## Customising your survivor (LOADOUT page)
+
+The Loadout page has two columns:
+- **Power:** your class.
+- **Weapons:** which primary you start every chapter with, a camo for every gun at once, or the Gunsmith for per-gun camos.
+
+Under them, **ARMOUR & APPEARANCE** opens its own page:
+- **Suit:** body, set, paint, camo, trim and visor.
+- **Face & hair:** face, hair, hair colour and facial hair.
+- **Full Armory:** a 3D preview where you can mix pieces from different sets.
+
+**Back to Loadout** returns you.
+
+New in 2.2, all original designs:
+- **Bastion**: layered powered plate, a slab helm with a narrow visor bar, three-tier pauldrons and a hexagonal chest reactor.
+- **Atlas Frame**: a mech exoskeleton, a caged helm with twin optics, hydraulic pistons along every limb and a power spine.
+- **Hair and beards:** Long Waves, Side Braid, Curls and Buzz Fade hairstyles, plus Boxed Beard, Chin Strap and Long Beard. The male frame is broader and heavier, and the female frame has narrower shoulders.
+
+## Voice lines and captions
+
+Your survivor talks as things happen: dashing, cloaking, diving, new guns, power-ups, low ammo, a boss, climbers on the walls, a breached window, an area cleared, and more. Every spoken line in the game is **captioned**: radio and cutscene lines in the subtitle panel, your own and your teammates' lines just above it ("YOU: ..." or their name).
+
+## Scenery
+
+The Ascent is ringed by two real mountain ranges, made of procedural ridged-noise terrain with craggy summits and snowfields (snow sticks to the high, flatter faces). On Mars you can see space through the thin atmosphere: a star field, two small moons and a pale blue point of light low over the horizon.
+
+## Barricades on vehicles
+
+Press B while you're on or right beside the armoured carrier (The Run) and the barricade is bolted to the vehicle, not the road: it rides along as plating across the bay or the tailgate.
+
+## Performance
+
+Hordes build their bodies one or two per tick and slow down further when frames are running long. If the frame rate stays under 45 for five seconds, the game turns off the most expensive effects one at a time (indirect lighting, volumetric fog, SSAO, then 85% render scale) and tells you what it did. This only lasts for the session; your saved settings don't change. Turn it off with `"auto_perf": false` in settings.
+
+## Versions and tests
+
+- **`version.json`** holds the version (`2.2.0`), a **build number** that goes up on every stamped build, the git commit, the build date, the channel (dev or release) and the save format. The menu shows it in the bottom-right corner, the log prints it at start-up, and `project.godot` carries the same version.
+- **`python tools/stamp_build.py --out build/DarkMatter-v2.2`** bumps the build number, records the commit (with a `+` if built from uncommitted changes) and writes `BUILD_INFO.txt` next to the exported game. `--version 2.3.0` starts a new version.
+- **Unit tests:** `godot --headless --path . -s res://tests/run_tests.gd -- --nosteam` (or `tools/run_tests.sh`). They run in about 3 seconds, and the exit code is the number of failures. They check that:
+  - every script compiles;
+  - every function called with `.rpc()` still has its `@rpc` annotation (losing one once stopped enemies doing damage);
+  - the weapon catalog is valid, melee reach is short, and the new models are in `weapons.glb`;
+  - every chapter's infected types and bosses exist;
+  - higher difficulties are never easier;
+  - the 3-primaries + sidearm inventory rule holds;
+  - classes and power-ups are complete;
+  - `version.json` is well formed;
+  - every action has a default key.
+
+  Run them before every build.
+- `CHANGELOG.md` lists what changed in each version.
 
 ## The campaign
 
