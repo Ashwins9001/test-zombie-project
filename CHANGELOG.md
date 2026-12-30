@@ -3,6 +3,33 @@
 Versions follow MAJOR.MINOR.PATCH. Each exported build also gets a build
 number (see `version.json` and `tools/stamp_build.py`).
 
+## 3.0.2
+
+- Kestrel EVA, now with no cutscenes and no fades. You suit up at the rack in first person and walk into an airlock booth beside it. When the squad is in, the door shuts and the light goes red. The chamber vents (hiss, frost mist) while a panel on the wall counts the pressure down. The hatch overhead unlocks, its wheel spins and it swings open onto space, and you climb the ladder out onto the hull yourself. Coming back, you climb down into the lock, the hatch shuts above you, it repressurises, and the inner door opens into the station. You're carried between the station booth and its identical twin under the hull while the doors are shut, keeping your exact position and facing, so nothing jumps. Teammates who don't make it in are brought in after 35 s.
+- Kestrel hatch: the station door model that stood upright on the hull, right where the hatch is (the wall you opened onto), is gone. The deck now has a real opening with a ring coaming and nothing overhead, and a dev probe checks the way up is clear.
+- The Ascent:
+  - The icefall, the ice seal and the glacier ice are a deep glacier blue with only a trace of inner glow (they were brighter than the snow). The face lamps are softer too.
+  - The way into the Listener cavern looked like solid rock but was walkable: two summit cliff meshes ran straight through the passage. They're hollowed out where the cave runs, and the doorway has a hazard-orange frame and a lamp over it.
+- Assets (Blender):
+  - New `tools/blender/audit.py` reports triangles, material slots, loose geometry, zero-area and back-to-back faces for every model.
+  - Every export is now cleaned: triangulated, with zero-area slivers and hidden faces removed. That's 24 per parked car, 116-148 per palm and one on a Bloom growth.
+  - Cars and wrecks get hand LODs at 1/2, 1/4 and 1/8 of the triangles, drawn by distance with no-flicker margins (0-28 m, 28-60 m, 60-110 m, 110 m+). Sharp edges are re-marked on each LOD so the glass doesn't smooth into starbursts.
+- Materials: a new weathered PBR shader on vehicles, wrecks, the station, the gunship, outposts and landmarks:
+  - Separated PBR: paint is a clearcoated dielectric (it was 30-40% metallic) and glass a smooth dielectric (it was up to 60% metallic).
+  - Procedural wear: roughness breakup, grime climbing from the base, dust on upward faces, chipped edges where paint wears through to steel, and micro-scratches in the highlights.
+  - Fewer draw calls: the plain colour slots of each mesh merge into one surface. A wreck goes from 6-7 draw calls to 2, a station rack from 8 to 3, and the gunship hull from 9 to 5.
+- Lighting:
+  - Bloom is kept tight to genuinely bright things: no glow on every pixel, a threshold of 1.0, capped hot cores, and halos that stay close to the light.
+  - Aerial perspective in the fog gives distance some depth.
+  - The daytime sun is lower (34 degrees), for long modelling shadows over a cool sky fill.
+- Performance:
+  - Husk bodies are pooled: 16 are built while the level loads and the pool is topped up in quiet frames, so a horde no longer builds bodies mid-fight.
+  - Every spawn burst (office floors, swarms, final stands, rescues) is capped at 2 new enemies per physics frame and queued past that.
+  - Enemies past 16 m cast no shadow and animate at half rate.
+  - The warm-up set now includes every combat effect, and it is drawn in front of the camera behind the loading cover.
+  - Models and the level and shop scenes are loaded on background threads at startup and kept in memory for the session.
+- All of this round's feedback is in one checklist, `docs/INSTRUCTIONS.md`.
+
 ## 3.0.1
 
 - The Ascent ice climb:

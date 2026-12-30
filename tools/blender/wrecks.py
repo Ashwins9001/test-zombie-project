@@ -240,6 +240,7 @@ def build_wrecks():
     ]
     for ob in obs:
         smooth_by_angle(ob, 40)
+        make_lods(ob) # a road of wrecks: drawn at 1/2, 1/4, 1/8 the triangles further off
     return col
 
 

@@ -1,9 +1,9 @@
 {
-	"version": "3.0.1",
-	"build": 4,
+	"version": "3.0.2",
+	"build": 5,
 	"channel": "release",
-	"commit": "7acc0cb+",
-	"date": "2026-12-29 16:26",
+	"commit": "047d96f+",
+	"date": "2026-12-29 19:26",
 	"engine": "4.8",
 	"save_format": 3
 }

@@ -231,29 +231,9 @@ func _ready() -> void:
 		_intro_when_loaded()
 	if Game.cmd.has("cavetest") and info.has("cave_mouth"): # dev: which visible meshes sit across the view into the cave
 		var a: Vector3 = info["cave_out"]
-		var b: Vector3 = info["cave_mouth"] + (info["cave_mouth"] - info["cave_out"]).normalized() * 2.0
-		for mi in find_children("*", "GeometryInstance3D", true, false):
-			var g := mi as GeometryInstance3D
-			if not g.is_visible_in_tree() or g is GPUParticles3D or g is CPUParticles3D:
-				continue
-			var box: AABB = g.global_transform * g.get_aabb()
-			if _glare_nodes.has(g):
-				continue
-			if box.size.length() > 60.0 and g is MeshInstance3D and (g as MeshInstance3D).mesh:
-				# Big meshes (terrain, cliffs): test the actual triangles.
-				var faces: PackedVector3Array = (g as MeshInstance3D).mesh.get_faces()
-				var xf := g.global_transform
-				var crossed := false
-				for fi in range(0, faces.size(), 3):
-					if Geometry3D.segment_intersects_triangle(a, b, xf * faces[fi], xf * faces[fi + 1], xf * faces[fi + 2]) != null:
-						crossed = true
-						break
-				if crossed:
-					print("[cavetest] TRIANGLES %s size %s" % [g.get_path(), box.size.snapped(Vector3.ONE)])
-				continue
-			if box.intersects_segment(a, b):
-				print("[cavetest] %s  %s  size %s  at %s" % [g.get_path(), (g as MeshInstance3D).mesh.get_class() if g is MeshInstance3D and (g as MeshInstance3D).mesh else "", box.size.snapped(Vector3.ONE * 0.1), box.position.snapped(Vector3.ONE * 0.1)])
-		print("[cavetest] mouth %s from %s" % [info["cave_mouth"], a])
+		_dev_probe_view(a, info["cave_mouth"] + (info["cave_mouth"] - a).normalized() * 2.0, "mouth")
+		if info.has("deep_cave_door"): # and down the passage to the Listeners' cavern
+			_dev_probe_view(info["deep_cave_door"], info["deep_cave_entry"] + Vector3.UP * 1.1, "deep")
 	if Game.cmd.has("crevassetest") and info.has("crevasse"): # dev: list solid props near the ladder bridge
 		var cc: Vector3 = info["crevasse"]["center"]
 		var n := 0
@@ -335,12 +315,103 @@ func _warmup() -> void:
 				(c as Node3D).position = Vector3(i * 3.0, 0, 0)
 		z.free()
 		i += 1
-	Fx.blood(warm, warm.global_position, Vector3.UP)
-	Fx.explosion(warm, warm.global_position)
-	Fx.fire(warm, warm.global_position, 1.0)
-	get_tree().create_timer(2.0).timeout.connect(warm.queue_free)
-	print("[Level] warmed up enemy assets in %d ms" % (Time.get_ticks_msec() - t))
+	var o := warm.global_position
+	Fx.blood(warm, o, Vector3.UP)
+	Fx.explosion(warm, o)
+	Fx.fire(warm, o, 1.0)
+	# ...and the rest of a firefight: hits, tracers, gore, decals, blasts.
+	Fx.impact(warm, o + Vector3(2, 0, 0), Vector3.UP)
+	Fx.tracer(warm, o, o + Vector3(6, 0, 0))
+	Fx.gore(warm, o + Vector3(4, 0, 0), Vector3.UP)
+	Fx.blood_decal(warm, o + Vector3(6, 0, 0))
+	Fx.burst(warm, o + Vector3(8, 0, 0), Color(0.3, 1.0, 0.8))
+	Fx.big_blast(warm, o + Vector3(10, 0, 0))
+	Fx.smoke_trail(warm, Vector3(12, 0, 0))
+	# It stays until the level has settled behind the black cover, sitting in
+	# front of the camera there (see _settle_frames) so everything in it is
+	# actually drawn once and its pipelines are built before you can see.
+	_warm = warm
+	get_tree().create_timer(15.0).timeout.connect(func(): if is_instance_valid(warm): warm.queue_free())
+	var t_pool := Time.get_ticks_msec()
+	for k in BODY_POOL_SIZE:
+		_pool_build_one()
+	print("[Level] warmed up enemy assets in %d ms (pool of %d husk bodies: %.1f ms each)" % [Time.get_ticks_msec() - t, BODY_POOL_SIZE, float(Time.get_ticks_msec() - t_pool) / BODY_POOL_SIZE])
 
+
+## Enemy body pool. Building a body (the ~100 mesh parts of a Humanoid, its
+## growths and lights) is the expensive part of a spawn, a few milliseconds
+## each: done mid-horde, two in a frame is a hitch. So husk bodies, the bulk
+## of every horde, are built ahead: a pool filled while the level loads and
+## topped up one at a time in frames with time to spare. A new husk takes
+## one ready-made (zombie._ready) instead of building it.
+const BODY_POOL_SIZE := 16
+var _warm: Node3D
+var _body_pool: Array = []
+var _pool_seed := 0
+var _pool_t := 0.0
+
+
+func _pool_build_one() -> void:
+	var z := ZombieScript.new()
+	z.zombie_type = "husk"
+	_pool_seed += 1
+	z.look_seed = 7000 + _pool_seed * 131
+	z.stats = Catalog.ENEMIES["husk"]
+	z.scale_f = float(z.stats["scale"])
+	z.level = self
+	z._build_body()
+	var kids: Array = z.get_children()
+	for c in kids:
+		z.remove_child(c)
+	_body_pool.append({"kids": kids, "body": z.body, "floater": z.floater, "phase": z._float_phase})
+	z.free()
+
+
+## A ready-made body for a new enemy, or null (not a husk, pool empty).
+func take_pooled_body(type: String, space_drift: bool):
+	if type != "husk" or space_drift or _body_pool.is_empty():
+		return null
+	return _body_pool.pop_back()
+
+
+func _tick_body_pool(delta: float) -> void:
+	_pool_t -= delta
+	if _pool_t > 0.0 or _body_pool.size() >= BODY_POOL_SIZE:
+		return
+	_pool_t = 0.05
+	if Performance.get_monitor(Performance.TIME_PROCESS) < 0.008: # only when the frame has slack
+		_pool_build_one()
+
+
+func _exit_tree() -> void:
+	for e in _body_pool: # bodies never handed out: not in the tree, free them by hand
+		for c in e["kids"]:
+			if is_instance_valid(c):
+				(c as Node).free()
+	_body_pool.clear()
+
+
+
+## Dev: print every visible mesh that sits across the line of sight a -> b
+## (big meshes such as cliffs are tested triangle by triangle).
+func _dev_probe_view(a: Vector3, b: Vector3, tag: String) -> void:
+	for mi in find_children("*", "GeometryInstance3D", true, false):
+		var g := mi as GeometryInstance3D
+		if not g.is_visible_in_tree() or g is GPUParticles3D or g is CPUParticles3D or _glare_nodes.has(g):
+			continue
+		var box: AABB = g.global_transform * g.get_aabb()
+		if box.size.length() > 60.0 and g is MeshInstance3D and (g as MeshInstance3D).mesh:
+			var faces: PackedVector3Array = (g as MeshInstance3D).mesh.get_faces()
+			var xf := g.global_transform
+			for fi in range(0, faces.size(), 3):
+				var hit = Geometry3D.segment_intersects_triangle(a, b, xf * faces[fi], xf * faces[fi + 1], xf * faces[fi + 2])
+				if hit != null:
+					print("[cavetest:%s] TRIANGLES %s size %s at %s (%.1f m along), node at %s" % [tag, g.get_path(), box.size.snapped(Vector3.ONE), (hit as Vector3).snapped(Vector3.ONE * 0.1), a.distance_to(hit), g.position.snapped(Vector3.ONE * 0.1)])
+					break
+			continue
+		if box.intersects_segment(a, b):
+			print("[cavetest:%s] %s  %s  size %s  at %s" % [tag, g.get_path(), (g as MeshInstance3D).mesh.get_class() if g is MeshInstance3D and (g as MeshInstance3D).mesh else "", box.size.snapped(Vector3.ONE * 0.1), box.position.snapped(Vector3.ONE * 0.1)])
+	print("[cavetest:%s] %s -> %s" % [tag, a, b])
 
 func _dev_burst(dir: String) -> void:
 	for k in 40:
@@ -418,12 +489,13 @@ func _build_environment() -> void:
 	env.ssr_max_steps = 48
 	env.glow_enabled = true
 	env.glow_intensity = 0.7 if not daylight else 0.45
-	env.glow_bloom = 0.05
-	# A wider, filmic bloom: lamps and emissives spread a soft halo over
-	# several blur levels instead of a tight ring. The weights add up to ~2.2,
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = 1.0
+	# Bloom kept tight on the lights: most weight on the small blur levels
+	# (a close halo), little on the wide ones. The weights add up to ~2.05,
 	# about the default's total (levels 3 and 5 at 1.0), so brightness holds.
 	for lv in 7:
-		env.set_glow_level(lv, [0.0, 0.25, 0.75, 0.55, 0.45, 0.2, 0.0][lv])
+		env.set_glow_level(lv, [0.0, 0.35, 0.8, 0.5, 0.3, 0.1, 0.0][lv]) # weight on the small levels: halos stay close to the light
 	var fog_color: Color = chapter["fog_color"]
 	env.fog_enabled = true
 	env.fog_light_color = fog_color.lightened(0.12) if not daylight else fog_color
@@ -441,6 +513,9 @@ func _build_environment() -> void:
 	env.volumetric_fog_emission = fog_color * 0.3 + Color(0.008, 0.01, 0.016) if not daylight else Color.BLACK
 	env.volumetric_fog_anisotropy = 0.6
 	env.volumetric_fog_length = 70.0 if not daylight else 120.0
+	# Aerial perspective: distant things take on the sky's colour through the
+	# fog, so depth reads in layers instead of one flat grey.
+	env.fog_aerial_perspective = 0.3 if daylight else 0.12
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.1 if not daylight else 1.06
 	env.adjustment_saturation = 0.78 if not daylight else 0.95
@@ -490,7 +565,10 @@ func _build_environment() -> void:
 	moon.directional_shadow_fade_start = 0.75
 	moon.shadow_blur = 1.2
 	moon.light_volumetric_fog_energy = 0.4
-	moon.rotation_degrees = Vector3(-38, 35, 0) if not daylight else Vector3(-52, -28, 0)
+	# By day a low sun (34 degrees up): long raking shadows that model the
+	# shapes, and with the sky-lit ambient (cool) filling the shaded side so
+	# it doesn't crush to black.
+	moon.rotation_degrees = Vector3(-38, 35, 0) if not daylight else Vector3(-34, -28, 0)
 	add_child(moon)
 	if not pvp and not chapter.get("space", false):
 		_sky_glare()
@@ -506,8 +584,13 @@ func _clear_air() -> void:
 	env.volumetric_fog_density *= 0.65
 	_vfog_base = env.volumetric_fog_density
 	env.glow_intensity = 0.95 if not daylight else 0.6
-	env.glow_bloom = 0.1
-	env.glow_hdr_threshold = 0.85
+	# Tight bloom: only what's genuinely brighter than white glows (lamps,
+	# signs, muzzle flashes), and its brightest cores are capped, so a lamp
+	# doesn't wash out the brickwork round it. (glow_bloom 0.1 used to bloom
+	# every pixel a little, a grey veil over the whole frame.)
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = 1.0
+	env.glow_hdr_luminance_cap = 8.0
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
 	env.ssr_max_steps = 64
 	env.ssr_fade_in = 0.1
@@ -1374,11 +1457,18 @@ func _intro_when_loaded() -> void:
 func _settle_frames() -> void:
 	var stable := 0
 	var waited := 0.0
+	var cam := get_viewport().get_camera_3d()
+	if is_instance_valid(_warm) and cam:
+		# The warm-up set (one of each enemy and effect), shrunk to fit the
+		# view, 5 m in front of the camera, behind the black cover.
+		_warm.global_transform = cam.global_transform * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 0.12), Vector3(-1.2, -0.4, -5.0))
 	while stable < 15 and waited < 6.0:
 		await get_tree().process_frame
 		var dt := get_process_delta_time()
 		waited += dt
 		stable = stable + 1 if dt < 0.045 else 0
+	if is_instance_valid(_warm):
+		_warm.queue_free()
 
 
 ## A black screen over the first moments of a level (the world loading, the
@@ -2194,10 +2284,49 @@ func spawn_zombie(type: String, pos: Vector3, aggro: bool, extra: Dictionary = {
 	if _final_stand and not extra.has("final"):
 		return # the final stand is one fixed horde: nothing else spawns once the beacon is lit
 	extra.erase("final")
-	_zombie_id += 1
+	var now := bool(extra.get("now", false))
+	extra.erase("now")
+	_zombie_id += 1 # the id (and node name Z<id>) is fixed now, even if it spawns a frame or two later
 	var data := {"type": type, "pos": pos, "aggro": aggro, "seed": randi(), "id": _zombie_id}
 	data.merge(extra)
+	# Staggered: at most SPAWNS_PER_FRAME new enemies a physics frame; a burst
+	# (an office floor, a swarm, a final stand) queues and drains over the
+	# next frames instead of building 10-40 bodies in one.
+	var f := Engine.get_physics_frames()
+	if f != _spawn_frame:
+		_spawn_frame = f
+		_spawned_now = 0
+	if not now and (_spawned_now >= SPAWNS_PER_FRAME or not _spawn_queue.is_empty()):
+		_spawn_queue.append(data)
+		return
+	_spawned_now += 1
 	zombie_spawner.spawn(data)
+
+
+const SPAWNS_PER_FRAME := 2
+var _spawn_queue: Array = []
+var _spawn_frame := -1
+var _spawned_now := 0
+
+
+func _drain_spawn_queue() -> void:
+	if _spawn_queue.is_empty() or not multiplayer.is_server():
+		return
+	var f := Engine.get_physics_frames()
+	if f != _spawn_frame:
+		_spawn_frame = f
+		_spawned_now = 0
+	while not _spawn_queue.is_empty() and _spawned_now < SPAWNS_PER_FRAME:
+		_spawned_now += 1
+		zombie_spawner.spawn(_spawn_queue.pop_front())
+
+
+## A spawn still waiting in the queue (counts as alive for anyone tracking it).
+func zombie_pending(node_name: String) -> bool:
+	for d in _spawn_queue:
+		if "Z%d" % int(d["id"]) == node_name:
+			return true
+	return false
 
 
 ## Host: the Halvorsen office is already occupied - infected standing among
@@ -2932,6 +3061,7 @@ func _tick_lightning(delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_drain_spawn_queue()
 	_tick_gas(delta)
 	if not multiplayer.is_server():
 		return
@@ -3280,7 +3410,7 @@ func _start_boss(index: int) -> void:
 	var pos := Builder.point_at(path, at)
 	var dir := Builder.dir_at(path, at)
 	_boss_event = index
-	spawn_zombie(e["boss"], pos + Vector3.UP * 0.2, true, {"yaw": atan2(dir.x, dir.z)})
+	spawn_zombie(e["boss"], pos + Vector3.UP * 0.2, true, {"yaw": atan2(dir.x, dir.z), "now": true})
 	_boss_node = zombies_root.get_node_or_null("Z%d" % _zombie_id)
 	director.paused = true
 	_boss_intro.rpc(index, pos)
@@ -3612,7 +3742,7 @@ func _tick_rescue(delta: float) -> void:
 	var left := 0
 	for n in _rescue_spawned[rescue_index]:
 		var z = zombies_root.get_node_or_null(n)
-		if z and not z.is_dead():
+		if (z and not z.is_dead()) or (z == null and zombie_pending(n)):
 			left += 1
 	if left != rescue_left:
 		var was := rescue_left
@@ -3883,6 +4013,8 @@ func _tick_lurkers(delta: float) -> void:
 	var best_d := INF
 	for n in _lurkers.duplicate():
 		var z = zombies_root.get_node_or_null(n)
+		if z == null and zombie_pending(n):
+			continue # not spawned yet
 		if z == null or z.is_dead():
 			_lurkers.erase(n)
 			continue
@@ -4320,37 +4452,20 @@ func request_interact(node_name: String) -> void:
 				_tell.rpc_id(sender, "Everyone still alive has to be inside first.")
 		"eva_harness":
 			if eva_state == 0:
+				# Harness and helmet on, in first person; then the airlock booth
+				# beside the rack opens and you walk in (see _tick_airlock).
 				eva_state = -1
-				_eva_suit_up.rpc() # third person: strap in, helmet on, then the airlock cycles
 				director.paused = true
-				get_tree().create_timer(_eva_suit_time()).timeout.connect(func():
-					_eva_begin.rpc()
-					var out: Vector3 = info["eva"]["outside"]
-					var k := 0
-					for p in get_players():
-						if not p.dead:
-							p.teleport_to.rpc_id(p.peer_id, out + Vector3((k % 3 - 1) * 1.5, 0, (k / 3) * 1.5))
-							k += 1)
+				_eva_suit_up.rpc()
+				get_tree().create_timer(1.8).timeout.connect(func(): _airlock_door.rpc(true))
+				_airlock_phase = "out_wait"
+				_airlock_wait = 0.0
 		"eva_weld":
 			_eva_welded.rpc(int(it.data["index"]))
 			if _welds_done >= info["eva"]["welds"].size():
-				# Back in through the airlock: a short black while the lock
-				# cycles (everyone is moved inside under it), no hatch scene.
-				get_tree().create_timer(2.5).timeout.connect(func(): _eva_suit_up.rpc(true))
-				get_tree().create_timer(4.2).timeout.connect(func():
-					_eva_end.rpc()
-					var back: Vector3 = info["eva"]["inside"]
-					var k := 0
-					for p in get_players():
-						if not p.dead:
-							p.teleport_to.rpc_id(p.peer_id, back + Vector3(0, 0, k * 1.2))
-							k += 1
-					director.paused = false
-					get_tree().create_timer(3.5).timeout.connect(_bake_navigation)
-					# Back inside, and the noise drew them: a horde through the opening shutter.
-					get_tree().create_timer(2.5).timeout.connect(func():
-						if not _finished:
-							_start_swarm({"count": 14, "speaker": "VESPER", "text": "Contacts! The whole deck heard you, they're coming through the shutter!"}, float(info["eva"]["blockade"]) - 20.0)))
+				# Back down the hatch into the lock; it cycles when everyone's in.
+				_airlock_phase = "in_wait"
+				_airlock_wait = 0.0
 		"heli_pilot":
 			if heli:
 				heli.request_pilot(sender)
@@ -5497,8 +5612,8 @@ func lava_bomb(at: Vector3) -> void:
 ## from the deck and it hauls you back to the airlock.
 func _eva_tether_limit() -> void:
 	var me = local_player
-	if me == null or not is_instance_valid(me) or me.dead or cinematic:
-		return
+	if me == null or not is_instance_valid(me) or me.dead or cinematic or _airlock_busy:
+		return # (cycling, you may already be back in the station booth)
 	var ex: Node3D = info["eva"]["exterior"]
 	var lp: Vector3 = ex.to_local(me.global_position)
 	if absf(lp.x) > 9.0 or absf(lp.z) > 24.5 or lp.y > 16.0 or lp.y < -4.0:
@@ -5746,7 +5861,9 @@ func _process(delta: float) -> void:
 	_tick_glare()
 	_tick_lightning(delta)
 	_tick_station(delta)
+	_tick_body_pool(delta)
 	_process_eva()
+	_tick_airlock(delta)
 	_tick_thermal(delta)
 	_tick_indoor(delta)
 	_tick_blizzard(delta)
@@ -5865,103 +5982,174 @@ var _welds_done := 0
 var _tether: MeshInstance3D
 
 
-## Everyone: fade to black with the sounds of the harness clipping on, the
-## helmet sealing and the airlock cycling (or, coming back, the reverse).
-func _eva_suit_time() -> float:
-	if Game.cmd.has("evacine"): # dev: play the EVA scenes even headless
-		return 4.0
-	return 2.2 if (Game.cmd.has("skipcutscene") or DisplayServer.get_name() == "headless") else 4.0
+## Everyone: the harness clips on and the helmet seals, in first person and
+## with control kept: the visor frame fades in and its readout boots up.
+@rpc("authority", "call_local", "reliable")
+func _eva_suit_up() -> void:
+	var me = local_player
+	if me and is_instance_valid(me):
+		_eva_prev_tp = me.third_person
+		me.third_person = false
+		Sfx.play_ui("cloth", -2.0)
+		get_tree().create_timer(0.5).timeout.connect(func():
+			_put_harness_on(me)
+			Sfx.play_ui("mag_in", -2.0))
+	get_tree().create_timer(1.1).timeout.connect(func():
+		Sfx.play_ui("helmet_click", 0.0)
+		_visor_on())
+	hud.show_line("VESPER", "Harness on, clip the chest strap, seal the helmet. Good. Into the airlock, I'll cycle it when you're all in.")
+	set_objective_text("Step into the airlock")
+
+
+## Host: the airlock watcher. Going out, it cycles once every survivor still
+## standing is inside the corridor booth; coming back, once they're all down
+## in the lock under the hatch. Anyone who isn't there after a while is
+## brought in, so a co-op squad can't get stuck waiting on one player.
+var _airlock_phase := "" # host: "", "out_wait", "in_wait" or "cycling"
+var _airlock_busy := false # everyone: a cycle is running
+var _airlock_wait := 0.0
+const AIRLOCK_GRACE := 35.0
+
+func _tick_airlock(delta: float) -> void:
+	if not multiplayer.is_server() or _airlock_phase == "" or _airlock_phase == "cycling" or not info.has("eva"):
+		return
+	_airlock_wait += delta
+	var booth: Dictionary = info["eva"]["booth_in" if _airlock_phase == "out_wait" else "booth_out"]
+	if _airlock_phase == "out_wait" and _airlock_wait < 2.6:
+		return # the door is still opening
+	var bx: Transform3D = (booth["node"] as Node3D).global_transform
+	var all_in := true
+	var k := 0
+	for p in get_players():
+		if p.dead or p.downed:
+			continue
+		if not _in_booth(bx, p.global_position):
+			all_in = false
+			if _airlock_wait > AIRLOCK_GRACE: # bring the straggler in
+				p.teleport_to.rpc_id(p.peer_id, bx * Vector3(-0.6 + (k % 3) * 0.6, 0.1, 0.6))
+				k += 1
+	if all_in:
+		_airlock_phase = "cycling"
+		_airlock_cycle.rpc(_welds_done >= info["eva"]["welds"].size())
+
+
+## Inside a booth's chamber or its shaft, but not up in the hatch (its lid
+## swings through there).
+func _in_booth(bx: Transform3D, pos: Vector3) -> bool:
+	var lp := bx.affine_inverse() * pos
+	var hw: float = Builder.AIRLOCK_ROOM.x * 0.5
+	var hd: float = Builder.AIRLOCK_ROOM.z * 0.5
+	return absf(lp.x) < hw and lp.z > -hd and lp.z < hd and lp.y > -0.5 and lp.y < Builder.AIRLOCK_RISE - 0.6
 
 
 @rpc("authority", "call_local", "reliable")
-func _eva_suit_up(returning: bool = false) -> void:
-	if not returning and local_player and is_instance_valid(local_player):
-		_eva_prev_tp = local_player.third_person
-	if not returning and _eva_suit_time() > 2.5:
-		_eva_harness_scene()
-		return
-	var layer := CanvasLayer.new()
-	layer.layer = 40
-	add_child(layer)
-	var black := ColorRect.new()
-	black.color = Color(0, 0, 0, 0)
-	black.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	black.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(black)
-	_airlock_card(layer, returning, 0.35, 1.3)
-	if returning and info["eva"].has("lid"):
-		var lid: Node3D = info["eva"]["lid"]
-		create_tween().tween_property(lid, "rotation:x", 0.0, 1.2)
+func _airlock_door(open: bool) -> void:
+	var door: Node3D = info["eva"]["booth_in"]["door"]
+	var x := 1.45 if open else 0.0
+	create_tween().tween_property(door, "position:x", x, 1.1).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	Sfx.play_3d("door", door.global_position, -2.0)
+
+
+## Everyone: the cycle, played on both booths at once (they're identical):
+## the inner door (or the hatch) shuts, the light goes red, the air is pumped
+## out with frost mist and the panel counting down (or back in, counting up),
+## and while everything is shut you're carried to the other booth, standing
+## and facing exactly as you were. Then the hatch opens onto space (or the
+## inner door onto the station). No camera change, no fade.
+@rpc("authority", "call_local", "reliable")
+func _airlock_cycle(returning: bool) -> void:
+	_airlock_busy = true
+	var e: Dictionary = info["eva"]
+	var bi: Dictionary = e["booth_in"]
+	var bo: Dictionary = e["booth_out"]
+	var booths := [bi, bo]
 	var tw := create_tween()
-	tw.tween_property(black, "color:a", 1.0, 0.5)
-	tw.tween_callback(func(): Sfx.play_ui("pump", -4.0))
-	tw.tween_interval(0.4)
-	tw.tween_callback(func(): Sfx.play_ui("ads", 0.0))
-	tw.tween_interval(0.4)
-	tw.tween_callback(func(): Sfx.play_ui("door", -2.0))
-	tw.tween_interval(1.0)
-	tw.tween_property(black, "color:a", 0.0, 0.7)
-	tw.tween_callback(layer.queue_free)
-
-
-## The airlock readout over the black: the chamber pressure counting down
-## (going out) or back up (coming in), then the door state. Lives on `layer`.
-func _airlock_card(layer: CanvasLayer, returning: bool, delay: float, secs: float) -> void:
-	var cyan := Color(0.4, 0.95, 1.0)
-	var box := VBoxContainer.new()
-	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	box.offset_left = -360
-	box.offset_right = 360
-	box.offset_top = -60
-	box.offset_bottom = 60
-	box.alignment = BoxContainer.ALIGNMENT_CENTER
-	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.modulate.a = 0.0
-	layer.add_child(box)
-	var head := Label.new()
-	head.text = "AIRLOCK  -  " + ("REPRESSURISING" if returning else "HARNESS LOCKED  -  HELMET SEALED  -  DEPRESSURISING")
-	head.add_theme_font_size_override("font_size", 18)
-	head.add_theme_color_override("font_color", cyan * Color(1, 1, 1, 0.8))
-	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(head)
-	var kpa := Label.new()
-	kpa.add_theme_font_size_override("font_size", 40)
-	kpa.add_theme_color_override("font_color", cyan)
-	kpa.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(kpa)
-	var bar := ColorRect.new() # the chamber's pressure as a thin bar
-	bar.color = cyan
-	bar.custom_minimum_size = Vector2(0, 3)
-	bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	box.add_child(bar)
-	var show_p := func(f: float) -> void:
-		var pr := lerpf(0.0, 101.3, f) if returning else lerpf(101.3, 0.0, f)
-		kpa.text = "%05.1f kPa" % pr
-		bar.custom_minimum_size.x = 420.0 * pr / 101.3
-	show_p.call(0.0)
-	var tw := layer.create_tween()
-	tw.tween_interval(delay)
-	tw.tween_property(box, "modulate:a", 1.0, 0.25)
-	tw.tween_method(show_p, 0.0, 1.0, secs).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	if returning:
+		tw.tween_callback(func():
+			for b in booths:
+				var lt := create_tween()
+				lt.tween_property(b["wheel"], "rotation:y", 0.0, 0.01)
+				lt.tween_property(b["lid"], "rotation:x", 0.0, 1.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+				lt.tween_property(b["wheel"], "rotation:y", -TAU * 1.5, 0.8)
+			Sfx.play_ui("door", -2.0)
+			hud.show_line("VESPER", "Hatch is shut. Repressurising."))
+		tw.tween_interval(1.3)
+	else:
+		tw.tween_callback(func():
+			create_tween().tween_property(bi["door"], "position:x", 0.0, 1.0).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+			Sfx.play_ui("door", -3.0))
+		tw.tween_interval(1.1)
 	tw.tween_callback(func():
-		head.text = "PRESSURE EQUAL  -  INNER DOOR OPEN" if returning else "VACUUM  -  OUTER HATCH OPEN"
+		Sfx.play_ui("bolt_up", -4.0)
+		_carry_local_between(bo if returning else bi, bi if returning else bo)
+		for b in booths:
+			_booth_alarm(b, true)
+			(b["mist"] as CPUParticles3D).emitting = not returning
+		Sfx.play_ui("pump", -2.0)
+		Sfx.play_ui("vent_hiss", -6.0))
+	tw.tween_method(func(f: float):
+		var pr := lerpf(0.0, 101.3, f) if returning else lerpf(101.3, 0.0, f)
+		for b in booths:
+			(b["panel"] as Label3D).text = ("REPRESSURISING" if returning else "DEPRESSURISING") + "\n%05.1f kPa" % pr, 0.0, 1.0, 3.0).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_callback(func():
+		for b in booths:
+			(b["mist"] as CPUParticles3D).emitting = false
+			(b["panel"] as Label3D).text = ("PRESSURE EQUAL\nINNER DOOR OPEN" if returning else "VACUUM\nOUTER HATCH OPEN")
 		Sfx.play_ui("bolt_up", -6.0))
-	tw.tween_interval(0.35)
-	tw.tween_property(box, "modulate:a", 0.0, 0.3)
+	if returning:
+		tw.tween_callback(func():
+			for b in booths:
+				_booth_alarm(b, false)
+			create_tween().tween_property(bi["door"], "position:x", 1.45, 1.1).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+			Sfx.play_ui("door", -2.0)
+			_airlock_busy = false
+			_eva_end())
+	else:
+		# The hatch unlocks (the wheel spins) and swings open onto space.
+		tw.tween_callback(func():
+			for b in booths:
+				var lt := create_tween()
+				lt.tween_property(b["wheel"], "rotation:y", TAU * 1.5, 0.8).set_trans(Tween.TRANS_SINE)
+				lt.tween_property(b["lid"], "rotation:x", -1.9, 1.4).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			Sfx.play_ui("ads", -2.0))
+		tw.tween_interval(0.9)
+		tw.tween_callback(func():
+			for b in booths:
+				_booth_alarm(b, false, Color(1.0, 0.6, 0.15))
+			_airlock_busy = false
+			_eva_begin())
+
+
+## The booth's light strips and lamp: red and pulsing while it cycles.
+func _booth_alarm(b: Dictionary, on: bool, idle: Color = Color(0.85, 0.92, 1.0)) -> void:
+	var lamp: OmniLight3D = b["lamp"]
+	var col := Color(1.0, 0.12, 0.08) if on else idle
+	lamp.light_color = col
+	lamp.light_energy = 1.6 if on else 1.3
+	for st in b["strips"]:
+		for m in (st as Node).find_children("*", "MeshInstance3D", true, false) + ([st] if st is MeshInstance3D else []):
+			(m as GeometryInstance3D).material_override = Mat.emissive(col, 3.0 if on else 2.5)
+
+
+## This peer's survivor, from booth a to booth b: same spot, same facing.
+func _carry_local_between(a: Dictionary, b: Dictionary) -> void:
+	var me = local_player
+	if me == null or not is_instance_valid(me) or me.dead:
+		return
+	var ax: Transform3D = (a["node"] as Node3D).global_transform
+	if not _in_booth(ax, me.global_position):
+		return # not in it (left behind, downed outside): the host's watcher handled them
+	me.carry_between(ax, (b["node"] as Node3D).global_transform)
 
 
 var _visor: CanvasLayer
 var _space_spawn_t := 0.0
 var _breath_t := 0.0
 
-@rpc("authority", "call_local", "reliable")
-func _eva_begin() -> void:
-	eva_state = 1
-	# The airlock lid swings open as you go out (your squad sees it from the hull).
-	if info["eva"].has("lid"):
-		var lid: Node3D = info["eva"]["lid"]
-		create_tween().tween_property(lid, "rotation:x", -1.9, 1.4).set_trans(Tween.TRANS_BACK)
-	# Helmet visor: a curved frame and a faint readout while outside.
+## The helmet visor: a curved frame and a faint readout while suited.
+func _visor_on() -> void:
+	if _visor:
+		return
 	_visor = CanvasLayer.new()
 	_visor.layer = 5
 	add_child(_visor)
@@ -5975,7 +6163,8 @@ func _eva_begin() -> void:
 	vr.material = vm
 	_visor.add_child(vr)
 	var read := Label.new()
-	read.text = "O2 96%   SUIT 100%   TETHER LOCKED"
+	read.name = "Readout"
+	read.text = "O2 96%   SUIT 100%   SEAL OK"
 	read.add_theme_font_size_override("font_size", 15)
 	read.add_theme_color_override("font_color", Color(0.4, 0.95, 1.0, 0.8))
 	read.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
@@ -5984,33 +6173,31 @@ func _eva_begin() -> void:
 	read.offset_right = 200
 	read.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_visor.add_child(read)
-	# The helmet boots up as the airlock black lifts: the frame fades in,
-	# the readout types itself out.
+	# The helmet boots up: the frame fades in, the readout types itself out.
 	vr.modulate.a = 0.0
 	read.visible_ratio = 0.0
 	var vt := _visor.create_tween()
-	vt.tween_interval(0.25)
 	vt.tween_property(vr, "modulate:a", 1.0, 0.7).set_trans(Tween.TRANS_SINE)
 	vt.parallel().tween_property(read, "visible_ratio", 1.0, 1.1).set_delay(0.35)
+
+
+@rpc("authority", "call_local", "reliable")
+func _eva_begin() -> void:
+	eva_state = 1
+	_visor_on()
+	var rd = _visor.get_node_or_null("Readout")
+	if rd:
+		(rd as Label).text = "O2 96%   SUIT 100%   TETHER LOCKED"
 	var e: Dictionary = info["eva"]
 	e["harness"].enabled = false
-	# Out on the hull in first person (the visor frames your view), harness
-	# on, control straight back: no hatch cutscene.
+	# The hatch is open above you: climb the ladder out onto the hull.
 	var me = local_player
 	if me and is_instance_valid(me):
-		me.third_person = false
-		me.scripted_stance = -1
-		_put_harness_on(me)
-		if me.camera:
-			me.camera.current = true
-	cinematic = false
-	Sfx.play_ui("door", 0.0)
-	Sfx.play_ui("helmet_click", -2.0)
+		_put_harness_on(me) # (anyone brought in late)
 	Sfx.play_ui("breath", -8.0, 0.1)
-	Sfx.play_ui("rocket_fire", -12.0)
-	hud.show_center("EVA\nTethered to the hull. Weld the three breaches.", 4.0)
+	hud.key_hint("Climb the ladder out through the hatch (W).", 6.0)
 	set_objective_text("Weld the hull breaches shut (0/%d)" % e["welds"].size())
-	hud.show_line("VESPER", "Clip in. You're on a line, you won't drift off. Find the venting panels and torch them shut.")
+	hud.show_line("VESPER", "Hatch is open. Clip in up top, you're on a line, you won't drift off. Find the venting panels and torch them shut.")
 	# A tether from your harness back to the airlock.
 	_tether = MeshInstance3D.new()
 	_tether.mesh = ImmediateMesh.new()
@@ -6035,8 +6222,9 @@ func _eva_welded(index: int) -> void:
 	var total: int = info["eva"]["welds"].size()
 	set_objective_text("Weld the hull breaches shut (%d/%d)" % [_welds_done, total])
 	if _welds_done >= total:
-		hud.show_line("VESPER", "Pressure's holding! Get back in, the command deck is past that door.")
+		hud.show_line("VESPER", "Pressure's holding! Back down the hatch into the airlock, the command deck is past that door.")
 		hud.show_center("HULL SEALED", 2.5)
+		set_objective_text("Climb back down the hatch into the airlock")
 
 
 @rpc("authority", "call_local", "reliable")
@@ -6059,8 +6247,18 @@ func _eva_end() -> void:
 			var tw := create_tween()
 			tw.tween_property(node, "position:y", node.position.y + 6.5, 3.0).set_trans(Tween.TRANS_SINE)
 			tw.tween_callback(node.queue_free)
-	Sfx.play_ui("door", 0.0)
 	set_objective_text("Reach the command deck and engage the warp drive")
+	if multiplayer.is_server():
+		_airlock_phase = ""
+		director.paused = false
+		for z in get_tree().get_nodes_in_group("zombies"): # whatever was still drifting round the hull
+			if z._space_drift and not z.is_dead():
+				z.server_damage(99999.0)
+		get_tree().create_timer(3.5).timeout.connect(_bake_navigation)
+		# Back inside, and the noise drew them: a horde through the opening shutter.
+		get_tree().create_timer(4.5).timeout.connect(func():
+			if not _finished:
+				_start_swarm({"count": 14, "speaker": "VESPER", "text": "Contacts! The whole deck heard you, they're coming through the shutter!"}, float(info["eva"]["blockade"]) - 20.0))
 
 
 ## Kestrel: the way past the breach shutter. Before: the harness rack (with
@@ -6079,6 +6277,12 @@ func _eva_waypoint(me) -> Dictionary:
 				hud.key_hint("The door's sealed: the hull is breached outside.   Go to the ORANGE HARNESS RACK and press E to suit up and go out.", 12.0)
 				hud.show_line("VESPER", "That shutter won't open with the hull venting. Harness rack, on your left. Suit up and go seal it from outside.")
 			return {"pos": hp + Vector3.UP * 0.9, "label": "EVA HARNESS  (E)  -  OPENS THE WAY", "color": orange}
+	if eva_state == -1 and _airlock_phase != "cycling":
+		var bn: Node3D = e["booth_in"]["node"]
+		return {"pos": bn.global_transform * Vector3(0, 1.4, 0), "label": "AIRLOCK", "color": orange}
+	if eva_state == 1 and _welds_done >= e["welds"].size():
+		var bo: Node3D = e["booth_out"]["node"]
+		return {"pos": bo.global_transform * Vector3(0, Builder.AIRLOCK_RISE + 0.6, 0), "label": "AIRLOCK HATCH  -  CLIMB DOWN (S)", "color": orange}
 	if eva_state == 1:
 		var ex: Node3D = e["exterior"]
 		var lp: Vector3 = ex.to_local(me.global_position)
@@ -6094,79 +6298,6 @@ func _eva_waypoint(me) -> Dictionary:
 
 
 var _eva_prev_tp := false
-
-## Everyone (each sees their own survivor): third person, strapping the
-## harness on at the rack, the helmet sealing, then the airlock cycles.
-func _eva_harness_scene() -> void:
-	var me = local_player
-	if me == null or not is_instance_valid(me):
-		return
-	cinematic = true
-	_eva_prev_tp = me.third_person
-	me.third_person = true
-	me.scripted_stance = 6
-	var cam := Camera3D.new()
-	cam.fov = 62.0
-	add_child(cam)
-	# Face the survivor toward the open corridor (away from the rack), then
-	# pan the camera out from a close shot of the straps to a wide one, kept
-	# inside the walls so nothing blocks it.
-	var rack: Vector3 = (info["eva"]["harness"] as Node3D).global_position
-	var away := Vector3(me.global_position.x - rack.x, 0.0, me.global_position.z - rack.z)
-	if away.length() < 0.2:
-		away = -me.global_transform.basis.z
-	away = away.normalized()
-	me.look_at(me.global_position + away, Vector3.UP)
-	var right: Vector3 = away.cross(Vector3.UP).normalized()
-	var chest: Vector3 = me.global_position + Vector3.UP * 1.25
-	var near_shot: Vector3 = chest + away * 1.2 + right * 0.5 + Vector3.UP * 0.1
-	var wide_shot: Vector3 = chest + away * 3.2 - right * 1.4 + Vector3.UP * 0.9
-	cam.global_position = _safe_cam(chest, near_shot)
-	cam.look_at(chest, Vector3.UP)
-	cam.current = true
-	var tw := cam.create_tween() # dies with the camera
-	tw.tween_method(func(f: float):
-		if is_instance_valid(cam):
-			cam.global_position = _safe_cam(chest, near_shot.lerp(wide_shot, f))
-			cam.look_at(chest - Vector3.UP * 0.15 * f, Vector3.UP), 0.0, 1.0, 3.4).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	Sfx.play_ui("cloth", -2.0)
-	get_tree().create_timer(0.9).timeout.connect(func():
-		_put_harness_on(me)
-		Sfx.play_ui("mag_in", -2.0))
-	get_tree().create_timer(1.6).timeout.connect(func(): Sfx.play_ui("helmet_click", 0.0))
-	get_tree().create_timer(2.1).timeout.connect(func(): Sfx.play_ui("pump", -6.0))
-	hud.show_line("VESPER", "Harness on, clip the chest strap, seal the helmet. Good. Cycling the airlock.")
-	# The airlock: a short dip to black while it cycles.
-	var layer := CanvasLayer.new()
-	layer.layer = 40
-	add_child(layer)
-	var black := ColorRect.new()
-	black.color = Color(0, 0, 0, 0)
-	black.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	black.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(black)
-	_airlock_card(layer, false, 3.2, 0.9)
-	var bt := create_tween()
-	bt.tween_interval(2.9)
-	bt.tween_property(black, "color:a", 1.0, 0.4)
-	bt.tween_callback(func():
-		Sfx.play_ui("door", -2.0)
-		cam.queue_free())
-	bt.tween_interval(1.25) # held while the host moves everyone out onto the hull (at 4 s)
-	bt.tween_property(black, "color:a", 0.0, 0.6).set_trans(Tween.TRANS_SINE)
-	bt.tween_callback(layer.queue_free)
-
-
-## A camera spot on the way from `target` to `want`, pulled in short of
-## any wall so the shot is never blocked.
-func _safe_cam(target: Vector3, want: Vector3) -> Vector3:
-	var q := PhysicsRayQueryParameters3D.create(target, want, 1)
-	var hit := get_world_3d().direct_space_state.intersect_ray(q)
-	if hit.is_empty():
-		return want
-	var hp: Vector3 = hit["position"]
-	return hp + (target - hp).normalized() * 0.35
-
 
 ## An orange EVA harness on the body: shoulder straps, chest buckle, belt and
 ## the tether reel on the hip (removed when you come back in).
@@ -6759,36 +6890,83 @@ func _dev_shot(file: String) -> void:
 
 
 func _dev_eva(dir: String) -> void:
+	# Plays the whole EVA the way a player does: suit up at the rack, walk
+	# into the booth, ride the cycle, climb the ladder out, weld, walk back to
+	# the hatch, climb down, ride the cycle back. Logs any camera switch or
+	# full-screen fade along the way (there must be none).
 	await get_tree().create_timer(6.0).timeout
-	request_interact("EvaHarness")
-	await get_tree().create_timer(0.8).timeout
-	_dev_shot(dir + "/eva0.png")
 	var me = local_player
-	print("[EvaTest] suiting: cine=%s stance=%d tp=%s" % [cinematic, me.scripted_stance, me.third_person])
-	await get_tree().create_timer(4.5).timeout
-	print("[EvaTest] outside: cine=%s stance=%d tp=%s harness=%s" % [cinematic, me.scripted_stance, me.third_person, me.body.spine.get_node_or_null("EvaHarness") != null])
-	await get_tree().create_timer(5.5).timeout
-	print("[EvaTest] settled outside: cine=%s stance=%d tp=%s visor=%s" % [cinematic, me.scripted_stance, me.third_person, _visor != null])
-	var w0: Node3D = info["eva"]["welds"][0]["node"]
-	me.look_at(Vector3(w0.global_position.x, me.global_position.y, w0.global_position.z), Vector3.UP)
-	me.head.rotation.x = -0.25
+	var cam0: Camera3D = get_viewport().get_camera_3d()
+	var watch := func(tag: String):
+		var c := get_viewport().get_camera_3d()
+		var fades := 0
+		for n in find_children("*", "CanvasLayer", true, false):
+			if (n as CanvasLayer).layer >= 30 and (n as CanvasLayer).visible:
+				fades += 1
+		print("[EvaTest] %s: cine=%s tp=%s cam_same=%s fade_layers=%d state=%d phase=%s pos=%s" % [tag, cinematic, me.third_person, c == cam0, fades, eva_state, _airlock_phase, me.global_position.snapped(Vector3.ONE * 0.1)])
+	var e: Dictionary = info["eva"]
+	request_interact("EvaHarness")
+	await get_tree().create_timer(1.5).timeout
+	watch.call("suited")
+	print("[EvaTest] harness=%s visor=%s" % [me.body.spine.get_node_or_null("EvaHarness") != null, _visor != null])
+	await get_tree().create_timer(1.5).timeout
+	# Walk to the booth door and in (straight-line moves: the robot's legs).
+	var bi: Node3D = e["booth_in"]["node"]
+	for wp in [Vector3(0, 0.1, 2.6), Vector3(0, 0.1, 0.4)]:
+		var target: Vector3 = bi.global_transform * wp
+		var t := 0.0
+		while Vector2(me.global_position.x - target.x, me.global_position.z - target.z).length() > 0.3 and t < 4.0:
+			var d: Vector3 = target - me.global_position
+			d.y = 0.0
+			me.global_position += d.limit_length(get_physics_process_delta_time() * 3.0)
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+	me.rotation.y = bi.global_rotation.y # face the ladder (the booth's -z)
+	watch.call("in booth")
 	await get_tree().create_timer(1.0).timeout
-	_dev_shot(dir + "/eva1.png")
-	me.head.rotation.x = 0.1
-	me.rotate_y(PI * 0.8)
-	await get_tree().create_timer(0.5).timeout
-	_dev_shot(dir + "/eva2.png")
-	me.view_model.set_welding(true)
-	await get_tree().create_timer(6.0).timeout
-	_dev_shot(dir + "/eva_weld.png")
-	me.view_model.set_welding(false)
+	_dev_shot(dir + "/eva_booth.png")
+	await get_tree().create_timer(6.5).timeout
+	watch.call("cycled out")
+	print("[EvaTest] in the outer lock: %s" % _in_booth((e["booth_out"]["node"] as Node3D).global_transform, me.global_position))
+	# Nothing may block the way out: the line up the shaft, through the open
+	# hatch and 5 m into space, hits no collider and crosses no mesh.
+	var bxf: Transform3D = (e["booth_out"]["node"] as Node3D).global_transform
+	var up_a: Vector3 = bxf * Vector3(0, 1.6, -0.1)
+	var up_b: Vector3 = bxf * Vector3(0, Builder.AIRLOCK_RISE + 5.0, -0.1)
+	var ray := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(up_a, up_b, 1, [me.get_rid()]))
+	print("[EvaTest] hatch clear: ray=%s" % ("clear" if ray.is_empty() else str(ray["collider"].get_path())))
+	_dev_probe_view(up_a, up_b, "hatch")
+	me.head.rotation.x = 0.6
+	_dev_shot(dir + "/eva_hatch_up.png")
+	# Climb: hold W (the ladder climbs and steps off the top).
+	Input.action_press("move_forward")
+	await get_tree().create_timer(3.5).timeout
+	Input.action_release("move_forward")
+	await get_tree().create_timer(1.5).timeout
+	var ex: Node3D = e["exterior"]
+	var lp: Vector3 = ex.to_local(me.global_position)
+	print("[EvaTest] climbed out: on deck=%s local=%s" % [lp.y > -0.2 and lp.y < 2.5, lp.snapped(Vector3.ONE * 0.1)])
+	watch.call("outside")
+	me.head.rotation.x = 0.0
+	_dev_shot(dir + "/eva_out.png")
 	for i in 3:
 		request_interact("EvaWeld%d" % i)
+	await get_tree().create_timer(2.0).timeout
+	print("[EvaTest] welds=%d phase=%s" % [_welds_done, _airlock_phase])
+	# Back to the hatch and down the ladder (S).
+	var bo: Node3D = e["booth_out"]["node"]
+	me.global_position = bo.global_transform * Vector3(0, Builder.AIRLOCK_RISE + 0.4, -0.3)
+	me.rotation.y = bo.global_rotation.y
+	await get_tree().physics_frame
+	Input.action_press("move_back")
+	await get_tree().create_timer(2.5).timeout
+	Input.action_release("move_back")
+	watch.call("down in lock")
 	await get_tree().create_timer(7.0).timeout
-	var hp_now: float = me.health
-	print("[EvaTest] cine=%s stance=%d tp=%s harness=%s ladder=%s" % [cinematic, me.scripted_stance, me.third_person, me.body.spine.get_node_or_null("EvaHarness") != null, info["eva"].has("ladder")])
-	print("[EvaTest] state=%d welds=%d pos=%s" % [eva_state, _welds_done, me.global_position])
-	_dev_shot(dir + "/eva3.png")
+	watch.call("cycled in")
+	print("[EvaTest] in the station booth: %s harness=%s visor=%s" % [_in_booth(bi.global_transform, me.global_position), me.body.spine.get_node_or_null("EvaHarness") != null, _visor != null])
+	print("[EvaTest] state=%d welds=%d" % [eva_state, _welds_done])
+	_dev_shot(dir + "/eva_back.png")
 	_play_warp()
 	await get_tree().create_timer(4.5).timeout
 	_dev_shot(dir + "/warp.png")

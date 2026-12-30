@@ -1183,6 +1183,21 @@ func teleport_to(pos: Vector3) -> void:
 	_cur_pos = pos
 
 
+## Carry this survivor from one room to an identical one (the EVA airlock
+## booths): the same spot and facing inside it, velocity turned with it, so
+## the view doesn't jump at all.
+func carry_between(from_xf: Transform3D, to_xf: Transform3D) -> void:
+	if not is_local:
+		return
+	var rel := to_xf * from_xf.affine_inverse()
+	global_position = rel * global_position
+	rotation.y += rel.basis.get_euler().y
+	velocity = rel.basis * velocity
+	_prev_pos = global_position
+	_cur_pos = global_position
+	_sync_out()
+
+
 func _sync_out() -> void:
 	net_position = global_position
 	net_yaw = rotation.y

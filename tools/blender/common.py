@@ -227,14 +227,86 @@ def smart_uv(ob, angle=66.0):
     bpy.ops.object.mode_set(mode="OBJECT")
 
 
+def game_ready(ob):
+    """Strip what the game never draws usefully, just before export: zero-area
+    faces, loose vertices and edges, and back-to-back face pairs (two faces on
+    the same vertices facing opposite ways: hidden geometry). Vertices are NOT
+    merged by distance: split vertices are how hard edges reach the engine.
+    Returns how many triangles went."""
+    apply_all(ob)
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    before = sum(len(f.verts) - 2 for f in bm.faces) # in triangles
+    bmesh.ops.dissolve_degenerate(bm, dist=1e-5, edges=bm.edges[:])
+    # Triangulate here (beauty), not in the exporter: its fixed split of a
+    # bent quad or a fan of collinear points leaves zero-area slivers.
+    bmesh.ops.triangulate(bm, faces=bm.faces[:], quad_method="BEAUTY", ngon_method="BEAUTY")
+    seen = {}
+    kill = set()
+    for f in bm.faces:
+        if f.calc_area() < 1e-8:
+            kill.add(f)
+            continue
+        key = frozenset(v.index for v in f.verts)
+        other = seen.get(key)
+        if other is not None and f.normal.dot(other.normal) < -0.99:
+            kill.add(f)
+            kill.add(other)
+        else:
+            seen[key] = f
+    if kill:
+        bmesh.ops.delete(bm, geom=list(kill), context="FACES_ONLY")
+    loose_e = [e for e in bm.edges if not e.link_faces]
+    if loose_e:
+        bmesh.ops.delete(bm, geom=loose_e, context="EDGES")
+    loose_v = [v for v in bm.verts if not v.link_faces]
+    if loose_v:
+        bmesh.ops.delete(bm, geom=loose_v, context="VERTS")
+    gone = before - len(bm.faces)
+    bm.to_mesh(ob.data)
+    bm.free()
+    ob.data.update()
+    return gone
+
+
+def make_lods(ob, ratios=(0.5, 0.25, 0.125)):
+    """Hand LODs for a finished mesh: copies named <name>_LOD1.. decimated
+    (edge collapse) to each ratio of the triangles, same materials, same
+    origin. The game draws them by distance (Props: visibility ranges)."""
+    out = []
+    for i, r in enumerate(ratios):
+        lod = ob.copy()
+        lod.data = ob.data.copy()
+        lod.name = "%s_LOD%d" % (ob.name, i + 1)
+        lod.data.name = lod.name
+        for c in ob.users_collection:
+            c.objects.link(lod)
+        mod = lod.modifiers.new("Decimate", "DECIMATE")
+        mod.decimate_type = "COLLAPSE"
+        mod.ratio = r
+        mod.use_collapse_triangulate = True
+        apply_all(lod)
+        # Collapsing drops the sharp-edge marks: flat panels (glass, doors)
+        # would smooth into starbursts. Mark them again from the new angles.
+        smooth_by_angle(lod, 40.0)
+        out.append(lod)
+    return out
+
+
 def export_glb(col, filename):
-    """Export one collection to assets/models/<filename> (modifiers applied)."""
+    """Export one collection to assets/models/<filename> (modifiers applied,
+    then cleaned for the game: see game_ready)."""
     os.makedirs(MODELS, exist_ok=True)
     path = os.path.join(MODELS, filename)
     col.hide_viewport = False
     lc = bpy.context.view_layer.layer_collection.children.get(col.name)
     if lc:
         lc.exclude = False
+    for ob in [o for o in col.objects if o is not None and o.type == "MESH" and not o.hide_render]:
+        ob.hide_viewport = False
+        gone = game_ready(ob)
+        if gone:
+            print("game_ready: %s lost %d bad triangles" % (ob.name, gone))
     bpy.ops.object.select_all(action="DESELECT")
     for ob in [o for o in col.objects if o is not None]:
         if not ob.hide_render:

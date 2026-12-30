@@ -68,6 +68,47 @@ func _ready() -> void:
 	# on laptops with two GPUs. This line shows which one actually got picked.
 	print("[Game] GPU: %s (%s)" % [RenderingServer.get_video_adapter_name(), RenderingServer.get_video_adapter_vendor()])
 	Net.disconnected.connect(func(reason: String): quit_to_menu(reason))
+	_prefetch_assets()
+
+
+# ---------------------------------------------------------------- asset prefetch
+
+## Load times between rounds: every model file and the level and shop scenes
+## start loading on background threads at startup (while you're in the
+## menu), and stay pinned here for the whole session, so no chapter, retry or
+## shop visit waits on the disk for them again. (The level itself is built
+## from code; its procedural materials and meshes are cached in Mat, Props
+## and Humanoid across rounds too.)
+var _prefetch: Array = []
+var _pinned := {}
+
+
+func _prefetch_assets() -> void:
+	if cmd.has("noprefetch"):
+		return
+	var paths: Array = [LEVEL_SCENE, SHOP_SCENE]
+	for f in ResourceLoader.list_directory("res://assets/models/"):
+		if String(f).ends_with(".glb"):
+			paths.append("res://assets/models/" + f)
+	for p in paths:
+		if ResourceLoader.load_threaded_request(p, "", true) == OK:
+			_prefetch.append(p)
+	set_process(true)
+
+
+func _process(_delta: float) -> void:
+	if _prefetch.is_empty():
+		set_process(false)
+		return
+	for p in _prefetch.duplicate():
+		var st := ResourceLoader.load_threaded_get_status(p)
+		if st == ResourceLoader.THREAD_LOAD_LOADED:
+			_pinned[p] = ResourceLoader.load_threaded_get(p)
+			_prefetch.erase(p)
+		elif st == ResourceLoader.THREAD_LOAD_FAILED or st == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			_prefetch.erase(p)
+	if _prefetch.is_empty():
+		print("[Game] prefetched %d assets" % _pinned.size())
 
 
 func _unhandled_input(event: InputEvent) -> void:

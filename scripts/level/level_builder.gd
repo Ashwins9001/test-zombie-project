@@ -1460,6 +1460,11 @@ func _build_eva(e: Dictionary) -> void:
 	harness.global_position = _g(Vector3(KERB - 1.2, 1.2, z + 4.0))
 	var rack := Props.box(base, harness.global_position + Vector3(0, -0.2, 0), Vector3(0.6, 1.8, 0.8), Mat.flat(Color(0.95, 0.5, 0.1), 0.4, 0.3), false)
 	rack.name = "HarnessRack"
+	# The airlock booth in the corridor, beside the rack, its door facing the
+	# middle of the corridor. Its twin hangs under the hull hatch outside;
+	# the cycle carries you from one to the other while the doors are shut.
+	_seg["blocked"].append([z + 6.0, z + 11.0])
+	var booth_in := _airlock_booth(root, Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(KERB - 1.55, 0.0, z + 8.2)), "AirlockIn")
 	# The hull outside: 45 m up, a broad white deck with ribs and antennae.
 	var out := Node3D.new()
 	out.name = "Exterior"
@@ -1470,8 +1475,17 @@ func _build_eva(e: Dictionary) -> void:
 	out.look_at(out.global_position + dirv, Vector3.UP)
 	var hull := Mat.flat(Color(0.9, 0.91, 0.93), 0.25, 0.1)
 	var dark := Mat.flat(Color(0.1, 0.1, 0.12), 0.4, 0.6)
-	Props.box(out, Vector3(0, -0.5, 0), Vector3(16.0, 1.0, 46.0), hull, true)
+	# The deck, in pieces round a real opening for the airlock hatch (1.8 m
+	# square at z = 20): you climb up out of it, so nothing may cover it.
+	var hz := 20.0
+	var ho := AIRLOCK_SHAFT * 0.5 + 0.1
+	Props.box(out, Vector3(0, -0.5, (-23.0 + hz - ho) * 0.5), Vector3(16.0, 1.0, hz - ho + 23.0), hull, true)
+	Props.box(out, Vector3(0, -0.5, (hz + ho + 23.0) * 0.5), Vector3(16.0, 1.0, 23.0 - hz - ho), hull, true)
+	for sx in [-1.0, 1.0]:
+		Props.box(out, Vector3(sx * (8.0 + ho) * 0.5, -0.5, hz), Vector3(8.0 - ho, 1.0, ho * 2.0), hull, true)
 	for k in 8:
+		if absf(-21.0 + k * 6.0 - hz) < 2.0:
+			continue # no rib across the hatch
 		Props.box(out, Vector3(0, 0.15, -21.0 + k * 6.0), Vector3(16.2, 0.3, 0.5), dark, true)
 	for sx in [-1.0, 1.0]:
 		Props.box(out, Vector3(sx * 7.6, 0.6, 0), Vector3(0.12, 1.2, 46.0), Mat.flat(Color(0.95, 0.6, 0.1), 0.5, 0.3), true) # handrails
@@ -1490,34 +1504,12 @@ func _build_eva(e: Dictionary) -> void:
 		var ax := -4.0 + k * 4.0
 		Props.box(out, Vector3(ax, 7.0, -19.0 + k * 1.0), Vector3(0.12, 6.0, 0.12), dark, false)
 		Props.box(out, Vector3(ax, 10.0, -19.0 + k * 1.0), Vector3(0.25, 0.25, 0.25), Mat.emissive(Color(1, 0.2, 0.1), 4.0), false)
-	var hatch_pos := Vector3(0, 0.05, 20.0)
-	Props.model(out, "station.glb", "Hatch_0", hatch_pos, PI)
-	# The airlock: a coaming ring and a lid on a hinge that swings open.
-	Props.cylinder(out, hatch_pos + Vector3(0, 0.15, 0), 0.9, 0.3, dark)
-	var lid_pivot := Node3D.new()
-	out.add_child(lid_pivot)
-	lid_pivot.position = hatch_pos + Vector3(0, 0.32, 0.9)
-	var lid := Props.cylinder(lid_pivot, Vector3(0, 0.0, -0.9), 0.85, 0.1, hull)
-	lid.name = "Lid"
-	Props.box(lid_pivot, Vector3(0, 0.07, -0.9), Vector3(0.9, 0.05, 0.1), Mat.flat(Color(0.95, 0.6, 0.1), 0.5, 0.3), false)
-	# A submarine-style hand-wheel on the lid (it spins when the hatch opens).
-	var hatch_wheel := Node3D.new()
-	hatch_wheel.name = "HatchWheel"
-	lid_pivot.add_child(hatch_wheel)
-	hatch_wheel.position = Vector3(0, 0.16, -0.9)
-	var wheel_mat := Mat.flat(Color(0.85, 0.12, 0.08), 0.4, 0.6)
-	var rim := MeshInstance3D.new()
-	var tm := TorusMesh.new()
-	tm.inner_radius = 0.3
-	tm.outer_radius = 0.36
-	tm.rings = 24
-	rim.mesh = tm
-	rim.material_override = wheel_mat
-	hatch_wheel.add_child(rim)
-	for k in 3:
-		var spoke := Props.box(hatch_wheel, Vector3.ZERO, Vector3(0.66, 0.035, 0.035), wheel_mat, false)
-		spoke.rotation.y = k * PI / 3.0
-	Props.cylinder(hatch_wheel, Vector3(0, -0.05, 0), 0.05, 0.1, wheel_mat)
+	var hatch_pos := Vector3(0, 0.0, hz)
+	# The lock under the hatch: the corridor booth's twin, its floor
+	# AIRLOCK_RISE below the deck so its shaft comes up through the hull.
+	var booth_out := _airlock_booth(out, Transform3D(Basis.IDENTITY, hatch_pos - Vector3(0, AIRLOCK_RISE, 0)), "AirlockOut")
+	var lid_pivot: Node3D = booth_out["lid"]
+	var hatch_wheel: Node3D = booth_out["wheel"]
 	var welds: Array = []
 	var spots := [Vector3(-4.5, 0.05, 8.0), Vector3(4.0, 0.05, -4.0), Vector3(-2.0, 4.1, -14.0)]
 	for i in spots.size():
@@ -1556,7 +1548,143 @@ func _build_eva(e: Dictionary) -> void:
 		it.position = Vector3(0, 0.6, 0)
 		welds.append({"node": it, "fx": sp, "crack": crack, "light": light})
 	info["eva"] = {"harness": harness, "inside": inside, "outside": out.to_global(hatch_pos + Vector3(0, 0.3, -2.5)),
+		"booth_in": booth_in, "booth_out": booth_out,
 		"anchor": out.to_global(hatch_pos + Vector3(0, 1.0, 0)), "welds": welds, "exterior": out, "lid": lid_pivot, "hatch_wheel": hatch_wheel, "ladder": out.to_global(Vector3(0, 0, -9.6)), "at": float(e["at"]), "blockade": float(e["blockade"])}
+
+
+## Kestrel airlock booth (two identical ones are built: in the corridor
+## and under the hull hatch). Local frame: origin on the floor centre, the
+## door in the +z wall, the ladder against the -z side of the shaft, the
+## shaft rising through the ceiling to a hatch AIRLOCK_RISE above the floor
+## (the hull deck, outside). Returns its parts for the cycle in level.gd.
+const AIRLOCK_RISE := 3.4 # floor to the top of the shaft (the hull deck)
+const AIRLOCK_SHAFT := 1.6 # inside width of the shaft
+const AIRLOCK_ROOM := Vector3(2.4, 2.4, 2.6) # inside size of the chamber
+
+func _airlock_booth(parent: Node3D, xf: Transform3D, node_name: String) -> Dictionary:
+	var b := Node3D.new()
+	b.name = node_name
+	parent.add_child(b)
+	b.transform = xf
+	var wall := Mat.surface("corrugated_iron_02", 1.0, Color(0.62, 0.64, 0.67), 0.55, 0.5)
+	var trim := Mat.flat(Color(0.16, 0.17, 0.19), 0.45, 0.7)
+	var hazard := Mat.flat(Color(0.95, 0.6, 0.1), 0.5, 0.3)
+	var hw := AIRLOCK_ROOM.x * 0.5
+	var hd := AIRLOCK_ROOM.z * 0.5
+	var h := AIRLOCK_ROOM.y
+	var t := 0.15
+	var s2 := AIRLOCK_SHAFT * 0.5
+	# Floor (grating look), the side and back walls, the door wall in two
+	# parts round a 1.2 x 2.1 m doorway, and the ceiling round the shaft.
+	Props.box(b, Vector3(0, -0.05, 0), Vector3(AIRLOCK_ROOM.x + t * 2.0, 0.1, AIRLOCK_ROOM.z + t * 2.0), Mat.surface("corrugated_iron_02", 2.0, Color(0.3, 0.31, 0.33), 0.6, 0.7), true)
+	for sx in [-1.0, 1.0]:
+		Props.box(b, Vector3(sx * (hw + t * 0.5), h * 0.5, 0), Vector3(t, h, AIRLOCK_ROOM.z + t * 2.0), wall, true)
+	Props.box(b, Vector3(0, h * 0.5, -hd - t * 0.5), Vector3(AIRLOCK_ROOM.x, h, t), wall, true)
+	for sx in [-1.0, 1.0]:
+		Props.box(b, Vector3(sx * (0.6 + (hw - 0.6) * 0.5), h * 0.5, hd + t * 0.5), Vector3(hw - 0.6, h, t), wall, true)
+	Props.box(b, Vector3(0, 2.1 + (h - 2.1) * 0.5, hd + t * 0.5), Vector3(1.2, h - 2.1, t), wall, true)
+	Props.box(b, Vector3(0, h - 0.02, (-hd + -s2 - 0.1) * 0.5), Vector3(AIRLOCK_ROOM.x + t * 2.0, 0.1, hd - s2 - 0.1), wall, true)
+	Props.box(b, Vector3(0, h - 0.02, (hd + s2 + 0.1) * 0.5), Vector3(AIRLOCK_ROOM.x + t * 2.0, 0.1, hd - s2 - 0.1), wall, true)
+	for sx in [-1.0, 1.0]:
+		Props.box(b, Vector3(sx * (s2 + 0.1 + (hw + t - s2 - 0.1) * 0.5), h - 0.02, 0), Vector3(hw + t - s2 - 0.1, 0.1, AIRLOCK_SHAFT + 0.2), wall, true)
+	# The shaft up to the hatch, and the coaming ring round it (outside it
+	# stands on the hull deck).
+	var sh := AIRLOCK_RISE - h
+	for sx in [-1.0, 1.0]:
+		Props.box(b, Vector3(sx * (s2 + 0.05), h + sh * 0.5, 0), Vector3(0.1, sh, AIRLOCK_SHAFT + 0.2), trim, true)
+		Props.box(b, Vector3(0, h + sh * 0.5, sx * (s2 + 0.05)), Vector3(AIRLOCK_SHAFT, sh, 0.1), trim, true)
+		Props.box(b, Vector3(sx * (s2 + 0.1), AIRLOCK_RISE + 0.15, 0), Vector3(0.2, 0.3, AIRLOCK_SHAFT + 0.4), trim, true)
+		Props.box(b, Vector3(0, AIRLOCK_RISE + 0.15, sx * (s2 + 0.1)), Vector3(AIRLOCK_SHAFT, 0.3, 0.2), trim, true)
+	for sx in [-1.0, 1.0]: # hazard stripes on the coaming top
+		Props.box(b, Vector3(0, AIRLOCK_RISE + 0.305, sx * (s2 + 0.1)), Vector3(AIRLOCK_SHAFT + 0.4, 0.01, 0.08), hazard, false)
+	_ladder(b, Vector3(0, 0, -s2 + 0.08), AIRLOCK_RISE + 0.3, 0.0)
+	# The hatch: a lid hinged on the +z side of the coaming, and a hand-wheel
+	# on its underside you see from below (it spins when it unlocks).
+	var lid_pivot := Node3D.new()
+	lid_pivot.name = "LidPivot"
+	b.add_child(lid_pivot)
+	lid_pivot.position = Vector3(0, AIRLOCK_RISE + 0.34, s2 + 0.2)
+	Props.box(lid_pivot, Vector3(0, 0, -s2 - 0.2), Vector3(AIRLOCK_SHAFT + 0.4, 0.08, AIRLOCK_SHAFT + 0.4), Mat.flat(Color(0.9, 0.91, 0.93), 0.3, 0.2), true)
+	Props.box(lid_pivot, Vector3(0, 0.045, -s2 - 0.2), Vector3(0.9, 0.01, 0.1), hazard, false)
+	var wheel := Node3D.new()
+	wheel.name = "HatchWheel"
+	lid_pivot.add_child(wheel)
+	wheel.position = Vector3(0, -0.12, -s2 - 0.2)
+	var wheel_mat := Mat.flat(Color(0.85, 0.12, 0.08), 0.4, 0.6)
+	var rim := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.3
+	tm.outer_radius = 0.36
+	tm.rings = 24
+	rim.mesh = tm
+	rim.material_override = wheel_mat
+	wheel.add_child(rim)
+	for k in 3:
+		var spoke := Props.box(wheel, Vector3.ZERO, Vector3(0.66, 0.035, 0.035), wheel_mat, false)
+		spoke.rotation.y = k * PI / 3.0
+	Props.cylinder(wheel, Vector3(0, 0.05, 0), 0.05, 0.1, wheel_mat)
+	# The inner door: a slab that slides sideways over the outside of the
+	# door wall. Closed to start with.
+	var door := Props.box(b, Vector3(0, 1.05, hd + t + 0.06), Vector3(1.4, 2.2, 0.1), Mat.surface("corrugated_iron_02", 1.0, Color(0.5, 0.52, 0.55), 0.5, 0.6), true)
+	door.name = "Door"
+	Props.box(door, Vector3(0, 0.25, 0.06), Vector3(0.5, 0.35, 0.02), Mat.flat(Color(0.05, 0.07, 0.08), 0.1, 0.2), false) # window
+	Props.box(door, Vector3(0, -0.9, 0.06), Vector3(1.3, 0.12, 0.02), hazard, false)
+	Props.box(door, Vector3(0, 0.25, -0.06), Vector3(0.5, 0.35, 0.02), Mat.flat(Color(0.05, 0.07, 0.08), 0.1, 0.2), false)
+	# Light strips along the ceiling edges (they turn red while it cycles),
+	# the lamp, a handrail, and the pressure panel by the ladder.
+	var strips: Array = []
+	for sx in [-1.0, 1.0]:
+		var st := Props.box(b, Vector3(sx * (hw - 0.05), h - 0.12, 0), Vector3(0.06, 0.06, AIRLOCK_ROOM.z - 0.3), Mat.emissive(Color(0.85, 0.92, 1.0), 2.5), false)
+		strips.append(st)
+	var lamp := OmniLight3D.new()
+	lamp.light_color = Color(0.85, 0.92, 1.0)
+	lamp.light_energy = 1.3
+	lamp.omni_range = 4.5
+	lamp.shadow_enabled = false
+	lamp.position = Vector3(0, h - 0.4, 0.4)
+	b.add_child(lamp)
+	for sx in [-1.0, 1.0]:
+		Props.box(b, Vector3(sx * (hw - 0.06), 1.05, 0), Vector3(0.05, 0.05, AIRLOCK_ROOM.z - 0.6), trim, false)
+	Props.box(b, Vector3(-hw + 0.03, 1.55, -0.6), Vector3(0.04, 0.5, 0.7), Mat.flat(Color(0.03, 0.04, 0.05), 0.2, 0.3), false)
+	var panel := Label3D.new()
+	panel.font = preload("res://assets/fonts/Oswald.ttf")
+	panel.font_size = 40
+	panel.pixel_size = 0.004
+	panel.modulate = Color(0.4, 0.95, 1.0)
+	panel.outline_size = 0
+	panel.text = "AIRLOCK\n101.3 kPa"
+	panel.position = Vector3(-hw + 0.06, 1.58, -0.6)
+	panel.rotation.y = PI * 0.5
+	b.add_child(panel)
+	# Vents in the floor corners: frost mist when the air is pumped out.
+	var mist := CPUParticles3D.new()
+	mist.emitting = false
+	mist.amount = 40
+	mist.lifetime = 1.6
+	mist.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	mist.emission_box_extents = Vector3(hw - 0.2, 0.05, hd - 0.2)
+	mist.direction = Vector3.UP
+	mist.spread = 30.0
+	mist.initial_velocity_min = 0.6
+	mist.initial_velocity_max = 1.4
+	mist.gravity = Vector3(0, 0.2, 0)
+	mist.scale_amount_min = 1.0
+	mist.scale_amount_max = 2.5
+	var mq := QuadMesh.new()
+	mq.size = Vector2(0.35, 0.35)
+	var mm := StandardMaterial3D.new()
+	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mm.albedo_texture = Mat.radial_texture(1.0)
+	mm.albedo_color = Color(0.8, 0.9, 1.0, 0.18)
+	mq.material = mm
+	mist.mesh = mq
+	mist.position = Vector3(0, 0.1, 0)
+	b.add_child(mist)
+	for p in [Vector3(-hw + 0.3, 0.005, hd - 0.3), Vector3(hw - 0.3, 0.005, -hd + 0.3)]:
+		Props.box(b, p, Vector3(0.4, 0.01, 0.4), trim, false) # vent grilles
+	return {"node": b, "door": door, "lid": lid_pivot, "wheel": wheel, "strips": strips, "lamp": lamp, "panel": panel, "mist": mist}
 
 
 ## Holdout chapter: a steel security shutter across the street. It rolls up
@@ -3159,7 +3287,7 @@ func _crevasse(node: Node3D, cz: float, gap: float) -> void:
 	# The walls: not two flat sheets but a jumble of leaning ice slabs, each
 	# row stepping in toward the middle as it drops, so the crack narrows into
 	# a V and swallows the light. Deep blue near the lip, near black below.
-	var ice_hi := Mat.flat(Color(0.5, 0.72, 0.88), 0.06, 0.0)
+	var ice_hi := Mat.flat(Color(0.38, 0.56, 0.72), 0.12, 0.0)
 	var ice_mid := Mat.flat(Color(0.18, 0.36, 0.55), 0.1, 0.0)
 	var ice_lo := Mat.flat(Color(0.04, 0.09, 0.16), 0.3, 0.0)
 	for side in [1.0, -1.0]:
@@ -3511,7 +3639,7 @@ func _mountain_props(length: float) -> void:
 				Props.box(root, Vector3(x + 1.8, 0.35, z + 0.6), Vector3(0.9, 0.7, 0.6), Mat.surface("rusty_metal_02", 1.0, Color(0.55, 0.45, 0.15), 0.7, 0.6), true)
 		z -= rng.randf_range(9.0, 15.0)
 	# Blue glacier ice showing through the snow, and crevasse cracks.
-	var ice := Mat.flat(Color(0.55, 0.75, 0.9), 0.08, 0.0)
+	var ice := Mat.flat(Color(0.34, 0.5, 0.64), 0.16, 0.0)
 	var crack := Mat.flat(Color(0.05, 0.12, 0.2), 0.3, 0.0)
 	var iz := -8.0
 	while iz > -length + 6.0:
@@ -3592,7 +3720,7 @@ func _summit_climb() -> void:
 	for k in 4: # work lights bolted to the face
 		var lamp := OmniLight3D.new()
 		lamp.light_color = Color(1.0, 0.85, 0.6)
-		lamp.light_energy = 1.6
+		lamp.light_energy = 1.1 # was 1.6, and the ice threw it straight back
 		lamp.omni_range = 7.0
 		lamp.position = Vector3(0, 2.0 + k * 4.0, 1.2)
 		root.add_child(lamp)
@@ -3617,17 +3745,20 @@ func _summit_climb() -> void:
 func _icefall(CH: float) -> void:
 	var ice := StandardMaterial3D.new()
 	ice.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ice.albedo_color = Color(0.55, 0.8, 1.0, 0.78)
-	ice.roughness = 0.1
-	ice.metallic_specular = 1.0
+	# Deep glacier blue, darker than the snow round it: it was glowing like a
+	# lamp (emission, strong rim and backlight on a pale albedo). Now only a
+	# trace of inner glow; the light it shows is what the lamps put on it.
+	ice.albedo_color = Color(0.26, 0.47, 0.66, 0.84)
+	ice.roughness = 0.2
+	ice.metallic_specular = 0.6
 	ice.rim_enabled = true
-	ice.rim = 0.7
-	ice.rim_tint = 0.7
+	ice.rim = 0.22
+	ice.rim_tint = 0.6
 	ice.emission_enabled = true
-	ice.emission = Color(0.12, 0.35, 0.6)
-	ice.emission_energy_multiplier = 0.6
+	ice.emission = Color(0.04, 0.12, 0.22)
+	ice.emission_energy_multiplier = 0.25
 	ice.backlight_enabled = true
-	ice.backlight = Color(0.3, 0.6, 0.9)
+	ice.backlight = Color(0.08, 0.18, 0.3)
 	var nt := NoiseTexture2D.new()
 	nt.width = 256
 	nt.height = 256
@@ -3642,8 +3773,8 @@ func _icefall(CH: float) -> void:
 	ice.normal_texture = nt
 	ice.uv1_scale = Vector3(1, 4, 1)
 	var deep := ice.duplicate() as StandardMaterial3D # the old blue ice in the hollows
-	deep.albedo_color = Color(0.22, 0.48, 0.8, 0.9)
-	deep.emission = Color(0.05, 0.2, 0.45)
+	deep.albedo_color = Color(0.1, 0.24, 0.42, 0.92)
+	deep.emission = Color(0.02, 0.07, 0.15)
 	# The backing sheet: dark blue ice glazed over the rock.
 	var sheet := MeshInstance3D.new()
 	var sbm := BoxMesh.new()
@@ -3834,7 +3965,7 @@ func _cave(F: float = INF) -> void:
 		cm.bottom_radius = 0.0
 		cm.height = rng.randf_range(0.5, 1.3)
 		ic.mesh = cm
-		ic.material_override = Mat.flat(Color(0.75, 0.88, 1.0), 0.05, 0.0)
+		ic.material_override = Mat.flat(Color(0.48, 0.63, 0.78), 0.12, 0.0)
 		ic.position = Vector3(-2.1 + k * 0.7, 4.6 - cm.height * 0.5, F + 0.05)
 		root.add_child(ic)
 	_flare(Vector3(-3.2, 0, F + 1.0))
@@ -3845,15 +3976,15 @@ func _cave(F: float = INF) -> void:
 	# crystal shards pushing out round its rim so the edge is ragged.
 	var ice_mat := StandardMaterial3D.new()
 	ice_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ice_mat.albedo_color = Color(0.62, 0.85, 1.0, 0.62)
-	ice_mat.roughness = 0.12
-	ice_mat.metallic_specular = 1.0
+	ice_mat.albedo_color = Color(0.32, 0.53, 0.72, 0.7)
+	ice_mat.roughness = 0.18
+	ice_mat.metallic_specular = 0.6
 	ice_mat.rim_enabled = true
-	ice_mat.rim = 0.6
-	ice_mat.rim_tint = 0.8
+	ice_mat.rim = 0.25
+	ice_mat.rim_tint = 0.7
 	ice_mat.emission_enabled = true
-	ice_mat.emission = Color(0.2, 0.45, 0.7)
-	ice_mat.emission_energy_multiplier = 0.5
+	ice_mat.emission = Color(0.05, 0.14, 0.25)
+	ice_mat.emission_energy_multiplier = 0.3
 	var nt := NoiseTexture2D.new()
 	nt.width = 256
 	nt.height = 256
@@ -3871,7 +4002,7 @@ func _cave(F: float = INF) -> void:
 	ice_wall.name = "IceSeal"
 	info["ice_seal"] = ice_wall
 	var shard_mat := ice_mat.duplicate() as StandardMaterial3D
-	shard_mat.albedo_color = Color(0.75, 0.92, 1.0, 0.8)
+	shard_mat.albedo_color = Color(0.42, 0.62, 0.8, 0.8)
 	for k in 16: # crystals round the rim (children of the seal: they go when it breaks)
 		var t := float(k) / 16.0
 		var edge_p: Vector2
@@ -3893,7 +4024,7 @@ func _cave(F: float = INF) -> void:
 		cr.rotation = Vector3(rng.randf_range(-0.6, 0.6), rng.randf() * TAU, atan2(-edge_p.x, edge_p.y) + rng.randf_range(-0.5, 0.5))
 	var cave_glow := OmniLight3D.new() # light inside the cave, shining through the ice
 	cave_glow.light_color = Color(0.4, 0.75, 1.0)
-	cave_glow.light_energy = 2.0
+	cave_glow.light_energy = 1.1
 	cave_glow.omni_range = 7.0
 	cave_glow.position = Vector3(0, 2.2, -2.2)
 	ice_wall.add_child(cave_glow)
@@ -4097,7 +4228,21 @@ func _deep_cave(cz: float, rock: Material) -> Vector3:
 		homes.append(_root_xf() * hp)
 	info["listener_homes"] = homes
 	info["deep_cave_entry"] = _root_xf() * Vector3(ax, 0.5, c0)
+	info["deep_cave_door"] = _root_xf() * Vector3(ax, 1.6, z0 + 4.0) # in the cache chamber, looking down passage A
 	_sign("SURVEY TUNNEL K-2  -  CONTROL ROOM >", Vector3(ax - 1.55, 2.4, z0 - 3.0), PI * 0.5, Color(1.0, 0.6, 0.2))
+	# Frame the doorway so it reads as a way in, not a dark patch of wall:
+	# steel posts and a header in hazard orange, and a caged lamp over it.
+	var frame_mat := Mat.flat(Color(0.9, 0.5, 0.1), 0.45, 0.6)
+	for sx in [-1.0, 1.0]:
+		Props.box(root, Vector3(ax + sx * 1.33, 1.6, z0 + 1.1), Vector3(0.18, 3.2, 0.18), frame_mat, false)
+	Props.box(root, Vector3(ax, 3.29, z0 + 1.1), Vector3(2.84, 0.18, 0.18), frame_mat, false)
+	Props.box(root, Vector3(ax, 3.55, z0 + 1.2), Vector3(0.35, 0.18, 0.2), Mat.emissive(Color(1.0, 0.75, 0.45), 3.0), false)
+	var door_lamp := OmniLight3D.new()
+	door_lamp.light_color = Color(1.0, 0.75, 0.45)
+	door_lamp.light_energy = 1.4
+	door_lamp.omni_range = 6.0
+	door_lamp.position = Vector3(ax, 3.3, z0 + 1.5) # spills into the mouth of the passage and onto the chamber floor
+	root.add_child(door_lamp)
 	# Passage B to the control room.
 	var b1 := c1 - 16.0
 	_cave_hall(Vector3(bx, 0, (c1 + b1) * 0.5), Vector3(3.2, 3.4, c1 - b1), dark_rock, floor_mat)
@@ -4147,14 +4292,22 @@ func _deep_cave(cz: float, rock: Material) -> Vector3:
 	for corner in [Vector3(cxm - cw, -3.0, c1 - 20.0), Vector3(cxm + cw, 14.0, c1 - 20.0), Vector3(rcx - rw, -3.0, r1 - 10.0), Vector3(rcx + rw, 14.0, r1 - 10.0)]:
 		b = b.expand(_root_xf() * corner)
 	info["bounds"] = b
-	# From outside: the mountain closes over all of it.
+	# From outside: the mountain closes over all of it. The rock is hollowed
+	# out wherever the cave runs through it (passages, cavern, control room),
+	# or its crags would stand across the passages: open to walk through but
+	# looking like a dead end.
+	var holes := [AABB(Vector3(ax - 1.7, -0.2, a1 - 0.5), Vector3(3.4, 3.7, z0 - a1 + 1.0)),
+		AABB(Vector3(cxm - cw * 0.5, -0.2, c1), Vector3(cw, ch + 0.2, c0 - c1)),
+		AABB(Vector3(bx - 1.7, -0.2, b1 - 0.5), Vector3(3.4, 3.7, c1 - b1 + 1.0)),
+		AABB(Vector3(rcx - rw * 0.5, -0.2, r1), Vector3(rw, rh + 0.2, r0 - r1)),
+		AABB(Vector3(-7.0, -0.2, cz - 6.0), Vector3(14.0, 5.5, 12.0))] # and the cache chamber
 	var cm_mesh := Props.model_mesh("cliffs.glb", "Cliff_3")
 	if cm_mesh:
 		for spec in [[Vector3(4.0, -1.0, a1 + 6.0), Vector3(2.4, 1.0, 3.2)], [Vector3(-2.0, -1.0, c1 - 4.0), Vector3(2.4, 1.1, 2.6)]]:
 			var mi := MeshInstance3D.new()
-			mi.mesh = cm_mesh
 			mi.position = spec[0]
 			mi.scale = spec[1]
+			mi.mesh = Props.carve(cm_mesh, mi.transform, holes)
 			for si in mi.mesh.get_surface_count():
 				var sm2 := mi.mesh.surface_get_material(si)
 				mi.set_surface_override_material(si, _snow_mat if sm2 and sm2.resource_name == "CliffSnow" else _cliff_rock())

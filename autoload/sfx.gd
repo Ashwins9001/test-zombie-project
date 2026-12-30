@@ -244,6 +244,7 @@ func _generate_all() -> void:
 	_add("distant_scream", 2, _distant_scream)
 	_add("swarm_roar", 2, _swarm_roar)
 	_add("missile", 2, _rocket_whoosh)
+	_add("vent_hiss", 1, _vent_hiss)
 	_add_loop("static_loop", _static_loop())
 	_add_loop("dread_loop", _dread_loop())
 	_add_loop("surf_loop", _surf_loop())
@@ -481,6 +482,20 @@ func _whoosh() -> PackedFloat32Array:
 		lp += (n - lp) * (0.05 + t * 1.2)
 		lp2 += (lp - lp2) * 0.3
 		b[i] = (lp - lp2) * sin(PI * t / 0.25) * 1.6
+	return b
+
+
+## An airlock venting: a bright hiss that swells, then thins out as the
+## pressure falls (3 s).
+func _vent_hiss() -> PackedFloat32Array:
+	var b := _buffer(3.0)
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var n := randf() * 2.0 - 1.0
+		lp += (n - lp) * 0.35
+		var env := minf(t / 0.15, 1.0) * pow(1.0 - t / 3.0, 1.6)
+		b[i] = (n - lp) * env * 0.5
 	return b
 
 

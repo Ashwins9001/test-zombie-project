@@ -132,6 +132,7 @@ static func _model_car(parent: Node3D, pos: Vector3, rot_y: float, color: Color,
 	mi.name = "Body"
 	mi.mesh = mesh
 	vis.add_child(mi)
+	add_lods(mi, "cars.glb", "Car_%d" % variant)
 	var hood_mesh := model_mesh("cars.glb", "Car_%d_Hood" % variant)
 	if hood_mesh:
 		var hood := MeshInstance3D.new()
@@ -156,10 +157,11 @@ static func paint_car(body: Node3D, burned: bool) -> void:
 		map = {"Paint": Mat.surface("rusty_metal_02", 1.5, Color(0.22, 0.19, 0.17), 0.85, 0.6),
 			"Glass": Mat.flat(Color(0.02, 0.02, 0.02), 0.9), "Lamp": Mat.flat(Color(0.05, 0.05, 0.05), 0.8),
 			"Tail": Mat.flat(Color(0.06, 0.03, 0.03), 0.8), "Chrome": Mat.flat(Color(0.12, 0.11, 0.1), 0.8, 0.5),
-			"Rubber": Mat.flat(Color(0.02, 0.02, 0.02), 1.0)}
+			"Rubber": Mat.flat(Color(0.02, 0.02, 0.02), 1.0),
+			"Palette": Mat.surface("rusty_metal_02", 1.5, Color(0.1, 0.09, 0.08), 0.95, 0.4)} # the merged trim, chrome and tyres, charred
 	else:
 		map = {"Paint": Mat.paint(body.get_meta("paint", Color(0.4, 0.4, 0.42))), "Glass": Mat.glass()}
-	for n in ["Visual/Body", "Visual/Hood"]:
+	for n in ["Visual/Body", "Visual/Body/LOD1", "Visual/Body/LOD2", "Visual/Body/LOD3", "Visual/Hood"]:
 		var mi := body.get_node_or_null(n) as MeshInstance3D
 		if mi == null:
 			continue
@@ -356,11 +358,76 @@ static func model_mesh(file: String, variant: String) -> Mesh:
 		if ResourceLoader.exists(path):
 			var inst: Node = (load(path) as PackedScene).instantiate()
 			for mi in inst.find_children("*", "MeshInstance3D", true, false):
-				d[String(mi.name)] = (mi as MeshInstance3D).mesh
+				d[String(mi.name)] = Mat.weather_mesh(file, (mi as MeshInstance3D).mesh) # weathered PBR, slots merged
 				_model_offsets[String(mi.name)] = (mi as Node3D).position # pivots, e.g. a car hood's hinge
 			inst.free()
 		_model_meshes[file] = d
 	return _model_meshes[file].get(variant, null)
+
+
+## A copy of `mesh` with every triangle that lies inside one of `holes`
+## removed (boxes in the parent's space; `xf` places the mesh there). Used to
+## hollow a big rock mesh out where a cave runs through it, so you don't see
+## its inside faces across the passage. Materials are kept.
+static func carve(mesh: Mesh, xf: Transform3D, holes: Array) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	for si in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(si)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		if idx.is_empty():
+			idx.resize(verts.size())
+			for i in verts.size():
+				idx[i] = i
+		var keep := PackedInt32Array()
+		for t in range(0, idx.size(), 3):
+			var a := xf * verts[idx[t]]
+			var b := xf * verts[idx[t + 1]]
+			var c := xf * verts[idx[t + 2]]
+			var inside := false
+			for h in holes:
+				var box: AABB = h
+				if box.has_point((a + b + c) / 3.0) or (box.has_point(a) and box.has_point(b)) or (box.has_point(b) and box.has_point(c)) or (box.has_point(a) and box.has_point(c)):
+					inside = true
+					break
+			if not inside:
+				keep.append(idx[t])
+				keep.append(idx[t + 1])
+				keep.append(idx[t + 2])
+		if keep.is_empty():
+			continue
+		arrays[Mesh.ARRAY_INDEX] = keep
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		out.surface_set_material(out.get_surface_count() - 1, mesh.surface_get_material(si))
+	return out
+
+
+## Hand LODs (tools/blender common.make_lods: <variant>_LOD1..3 at 1/2, 1/4
+## and 1/8 of the triangles): drawn as children of `mi` by distance, each
+## only inside its own range, so a road of cars costs a fraction as much
+## past the first few. Hysteresis margins stop them flickering on a border.
+const LOD_RANGES := [28.0, 60.0, 110.0]
+
+static func add_lods(mi: MeshInstance3D, file: String, variant: String) -> void:
+	if model_mesh(file, variant + "_LOD1") == null:
+		return
+	mi.visibility_range_end = LOD_RANGES[0]
+	mi.visibility_range_end_margin = 2.0
+	for i in 3:
+		var m := model_mesh(file, "%s_LOD%d" % [variant, i + 1])
+		if m == null:
+			break
+		var lod := MeshInstance3D.new()
+		lod.name = "LOD%d" % (i + 1)
+		lod.mesh = m
+		lod.visibility_range_begin = LOD_RANGES[i]
+		lod.visibility_range_begin_margin = 2.0
+		if i < 2:
+			lod.visibility_range_end = LOD_RANGES[i + 1]
+			lod.visibility_range_end_margin = 2.0
+		if i == 2:
+			lod.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF # 110 m+: past the shadow range anyway
+		mi.add_child(lod)
 
 
 ## Place a model variant. col = collider size (x, y, z; box from the ground
@@ -396,6 +463,7 @@ static func model(parent: Node3D, file: String, variant: String, pos: Vector3, r
 	cs.position.y = col.y * 0.5
 	body.add_child(cs)
 	body.add_child(mi)
+	add_lods(mi, file, variant)
 	parent.add_child(body)
 	return body
 

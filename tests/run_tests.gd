@@ -182,6 +182,57 @@ func test_weapon_models_exist() -> void:
 		check(names.has(part), "weapons.glb has %s" % part)
 
 
+func test_vehicle_lods() -> void:
+	# Cars and wrecks carry hand LODs, each lighter than the last, and the
+	# placed model draws them by distance.
+	var PropsS = load("res://scripts/level/props.gd")
+	for pair in [["cars.glb", "Car_0"], ["cars.glb", "Car_2"], ["wrecks.glb", "Wreck_0"], ["wrecks.glb", "Wreck_1"]]:
+		var prev: int = 1 << 30
+		for i in 4:
+			var m: Mesh = PropsS.model_mesh(pair[0], pair[1] + ("" if i == 0 else "_LOD%d" % i))
+			check(m != null, "%s has %s LOD%d" % [pair[0], pair[1], i])
+			if m == null:
+				break
+			var tris := 0
+			for si in m.get_surface_count():
+				tris += (m.surface_get_arrays(si)[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
+			check(tris < prev, "%s LOD%d is lighter (%d tris)" % [pair[1], i, tris])
+			prev = tris
+	var holder := Node3D.new()
+	var w: Node3D = PropsS.model(holder, "wrecks.glb", "Wreck_0", Vector3.ZERO, 0.0, 1.0, Vector3(2, 1.5, 4.7))
+	var mi: MeshInstance3D = null
+	for c in w.get_children():
+		if c is MeshInstance3D:
+			mi = c
+	check(mi != null and mi.get_child_count() == 3 and mi.visibility_range_end > 0.0, "a placed wreck draws 3 LODs by distance")
+	holder.free()
+
+
+func test_weathered_models() -> void:
+	# Weathered sets merge their plain flat-colour slots into one palette
+	# surface; surfaces the game swaps by name keep their names.
+	var PropsS = load("res://scripts/level/props.gd")
+	var raw: PackedScene = load("res://assets/models/wrecks.glb")
+	var inst := raw.instantiate()
+	var orig := 0
+	for mi in inst.find_children("Wreck_1", "MeshInstance3D", true, false):
+		orig = (mi as MeshInstance3D).mesh.get_surface_count()
+	inst.free()
+	var m: Mesh = PropsS.model_mesh("wrecks.glb", "Wreck_1")
+	check(m != null and m.get_surface_count() < orig, "Wreck_1: %d material slots merged to %d" % [orig, m.get_surface_count() if m else -1])
+	var names := []
+	for si in m.get_surface_count():
+		names.append(m.surface_get_material(si).resource_name)
+	check("Palette" in names, "Wreck_1 has a palette surface")
+	var car: Mesh = PropsS.model_mesh("cars.glb", "Car_0")
+	var cn := []
+	for si in car.get_surface_count():
+		cn.append(car.surface_get_material(si).resource_name)
+	check("Paint" in cn and "Glass" in cn, "Car_0 keeps its Paint and Glass surfaces for per-car paint (%s)" % [cn])
+	var shader: Shader = load("res://assets/shaders/weathered.gdshader")
+	check(shader != null and shader.get_shader_uniform_list().size() >= 10, "weathered shader compiles")
+
+
 func test_enemy_catalog_and_campaign() -> void:
 	for id in Catalog.ENEMIES:
 		var e: Dictionary = Catalog.ENEMIES[id]

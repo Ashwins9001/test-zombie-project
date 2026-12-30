@@ -117,6 +117,11 @@ var _home := Vector3.ZERO # where a Listener wanders
 var _listen_t := 0.0 # seconds left on the last thing it heard
 var lod_far := false # far from the camera: drawn by the level's CrowdLOD MultiMesh instead
 var _lod_t := 0.0
+const MID_DISTANCE := 16.0
+var _lod_mid := false # 16 m+: no shadow, half-rate animation
+var _anim_acc := 0.0
+var _anim_flip := false
+var _shadow_parts: Array = []
 
 
 func setup(data: Dictionary, lvl) -> void:
@@ -176,8 +181,19 @@ func _ready() -> void:
 		cs.shape = capsule
 		cs.position.y = capsule.height * 0.5
 	add_child(cs)
+	var pooled = level.take_pooled_body(zombie_type, _space_drift) if level and level.has_method("take_pooled_body") else null
 	if flying:
 		_build_wisp()
+	elif pooled != null:
+		# A body the level built ahead (its pool): just move it in. Its look
+		# came from its own seed, so a pooled husk may look different on each
+		# peer; behaviour and animation timing still follow look_seed.
+		for c in pooled["kids"]:
+			add_child(c)
+		body = pooled["body"]
+		body.scale = Vector3.ONE * scale_f
+		floater = pooled["floater"]
+		_float_phase = pooled["phase"]
 	else:
 		_build_body()
 	growl_t = randf_range(1.0, 8.0)
@@ -686,6 +702,19 @@ func _visual_tick(delta: float) -> void:
 		if far != lod_far:
 			lod_far = far
 			body.visible = not far
+		# Middle distance: still drawn in full, but no shadow (each of the ~100
+		# parts is a draw call per shadow cascade, and at 16 m+ the shadow of
+		# a figure is a smudge) and animated every other frame.
+		var mid := cam != null and not is_boss and global_position.distance_to(cam.global_position) * zoom > MID_DISTANCE
+		if mid != _lod_mid:
+			_lod_mid = mid
+			if _shadow_parts.is_empty(): # the parts that cast one to begin with (not the eyes and glows)
+				for g in body.find_children("*", "GeometryInstance3D", true, false):
+					if (g as GeometryInstance3D).cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
+						_shadow_parts.append(g)
+			for g in _shadow_parts:
+				if is_instance_valid(g):
+					(g as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if mid else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	if zombie_type == "phaser":
 		if _vis_pos != Vector3.ZERO and _vis_pos.distance_to(global_position) > 3.0:
 			_blink_fx(_vis_pos)
@@ -714,13 +743,18 @@ func _visual_tick(delta: float) -> void:
 		if hit_tick != _seen_hit:
 			_seen_hit = hit_tick
 			body.flinch = 0.6
-		if anim_pose == CLIMB_POSE: # clawing up a wall
-			body.pose = Humanoid.Pose.NORMAL
-			body.animate(delta, 0.0)
-			body.pose_climb(global_position.y * 1.2)
-		else:
-			body.pose = anim_pose
-			body.animate(delta, anim_speed if not floater else 0.0)
+		_anim_acc += delta
+		_anim_flip = not _anim_flip
+		if not _lod_mid or _anim_flip: # (middle distance: every other frame, with both frames' time)
+			var adt := _anim_acc
+			_anim_acc = 0.0
+			if anim_pose == CLIMB_POSE: # clawing up a wall
+				body.pose = Humanoid.Pose.NORMAL
+				body.animate(adt, 0.0)
+				body.pose_climb(global_position.y * 1.2)
+			else:
+				body.pose = anim_pose
+				body.animate(adt, anim_speed if not floater else 0.0)
 		if floater and state != State.DEAD:
 			var ft := Time.get_ticks_msec() * 0.001 + _float_phase
 			body.rotation = Vector3(sin(ft * 0.6) * 0.35, 0.0, cos(ft * 0.45) * 0.3)

@@ -14,8 +14,9 @@ GODOT=".../Godot_v4.8-stable_win64_console.exe"
 for c in 0 1 2 3 4 5; do "$GODOT" --headless --path . --quit-after 4000 -- --nosteam --solo --chapter=$c --god --debug --skipcutscene; done
 # 3. Test robots: each must reach its end state
 --chapter=3 --autobrief --autodrive --debug   # The Run: truck reaches state 4 (arrived) at ~968 m
---chapter=4 --eva_test=DIR --evacine --start_at=200  # Kestrel: welds=3, state=2, cine=false, stance=-1
+--chapter=4 --eva_test=DIR --start_at=200     # Kestrel: walks into the airlock, climbs out, welds 3, climbs back; cam_same=true fade_layers=0 throughout, ends in the station booth, state=2
 --chapter=1 --climbtest                        # Ascent: on_top=true, hunter_ticks=0
+--chapter=1 --cavetest                         # Ascent: nothing listed across the cave mouth or down the Listener passage
 --chapter=0 --endtest --fsclear                # final stand clears, chapter complete
 --chapter=5 --endtest --fsclear                # Mars final stand, CAMPAIGN_COMPLETE
 --chapter=0 --abilitytest / --meleetest        # every class power and melee weapon fires and kills
@@ -99,7 +100,7 @@ Model checks are done in Blender (live MCP or `blender --background`): render ea
 * Unit tests: 664 checks, 0 failed. The one fewer check is `test_rpc_annotations`: the removed `@rpc _eva_return_scene` no longer counts.
 * All six chapters boot and run headless with no script errors.
 * `--autodrive` (carrier): arrives at the survey station (state 4, 968 m). `--autodrive --vehicle=vireo` runs the whole route.
-* `--eva_test --evacine`: suiting `cine=true tp=true` -> outside `cine=false stance=-1 tp=false harness=true visor=true` -> welds 3/3, state 2, harness off, back inside. No hatch scene.
+* `--eva_test` (3.0.2 airlock): suited in first person -> in the booth -> cycled into the outer lock -> `hatch clear: ray=clear` -> climbed out onto the deck -> welds 3/3 -> down the ladder -> cycled back into the station booth, state 2, harness and visor off. `cam_same=true fade_layers=0` at every step. See `docs/INSTRUCTIONS.md` for this round.
 * `--climbtest`: on_top=true, hunter_ticks=0.
 * Models checked in Blender from gameplay angles: `wrecks.glb` (four visible wheels on every variant, from standing and from above) and `carrier.glb` (the driver-eye render looks out through the windscreen).
 * Not checkable headless: the on-screen look of SMAA, soft shadows, bloom and camera bob. Check those in a normal play session.

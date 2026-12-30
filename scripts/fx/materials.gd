@@ -297,3 +297,163 @@ static func splat_texture(variant: int) -> Texture2D:
 	var tex := ImageTexture.create_from_image(img)
 	_cache[key] = tex
 	return tex
+
+
+# ---------------------------------------------------------------- weathering
+
+## How worn each modelled set is (0 clean .. 1 derelict). Files not listed
+## (characters, weapons, foliage, rock) keep their own materials.
+const WEAR_BY_FILE := {"wrecks.glb": 0.95, "cars.glb": 0.45, "carrier.glb": 0.55,
+	"rides.glb": 0.35, "station.glb": 0.3, "gunship.glb": 0.45, "ferris.glb": 0.75, "mars.glb": 0.5,
+	"lifeguard.glb": 0.65, "cathedral.glb": 0.6}
+## Surfaces the game finds by name to swap per instance (car paint, the
+## carrier's glass, heli hull...): never merged away, still weathered.
+const NAMED_SURFACES := ["Paint", "Glass", "Hull", "Lens", "Olive", "CliffSnow", "SerumGlow"]
+const _GLASS_WORDS := ["Glass"]
+const _PAINT_WORDS := ["Paint", "Teal", "Red", "Yellow", "Accent", "Hull", "White", "Warn", "Panel", "Armor"]
+const _METAL_WORDS := ["Chrome", "Metal", "Trim", "Steel", "Lead"]
+const _RUBBER_WORDS := ["Rubber", "Tire", "Tyre", "Pad"]
+const _CHAR_WORDS := ["Burnt", "Corrosion", "Scorch", "Undercarriage"]
+
+static var _weather_shader: Shader
+
+
+static func _has_word(name: String, words: Array) -> bool:
+	for w in words:
+		if name.contains(w):
+			return true
+	return false
+
+
+## PBR values for a flat glTF material, separated by what it is: paint is a
+## dielectric with a clearcoat (it was 30-40% metallic), glass a smooth
+## dielectric (it was up to 60% metallic), bare metal fully metallic, rubber
+## and char rough. Returns [albedo, roughness, metallic, paint, clearcoat].
+static func _pbr_of(name: String, m: BaseMaterial3D, wear: float) -> Array:
+	var col := m.albedo_color
+	var r := m.roughness
+	var mt := m.metallic
+	var pnt := 0.0
+	var cc := 0.0
+	if _has_word(name, _METAL_WORDS) or mt >= 0.7:
+		mt = 1.0 if mt >= 0.7 or name.contains("Chrome") else maxf(mt, 0.6)
+	elif _has_word(name, _RUBBER_WORDS):
+		mt = 0.0
+		r = maxf(r, 0.88)
+	elif _has_word(name, _CHAR_WORDS):
+		mt = minf(mt, 0.1)
+		r = maxf(r, 0.9)
+	elif _has_word(name, _PAINT_WORDS):
+		mt = 0.0
+		pnt = 1.0
+		cc = clampf(0.7 - wear, 0.0, 0.5) # fresh paint shines; old paint has lost its coat
+		r = clampf(r, 0.3, 0.9)
+	return [col, r, mt, pnt, cc]
+
+
+static func weather_noise() -> Texture2D:
+	if _cache.has("wnoise"):
+		return _cache["wnoise"]
+	var fn := FastNoiseLite.new()
+	fn.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	fn.frequency = 0.012
+	fn.fractal_octaves = 5
+	fn.seed = 1337
+	var t := NoiseTexture2D.new()
+	t.width = 256
+	t.height = 256
+	t.seamless = true
+	t.generate_mipmaps = true
+	t.noise = fn
+	_cache["wnoise"] = t
+	return t
+
+
+## One weathered material (see assets/shaders/weathered.gdshader), cached by
+## its values so identical surfaces across every prop share it.
+static func weathered(name: String, col: Color, rough: float, metal: float, pnt: float, cc: float, wear: float, palette: bool = false) -> ShaderMaterial:
+	var key := "w|%s|%s|%.2f|%.2f|%.1f|%.2f|%.2f|%s" % [name, col, rough, metal, pnt, cc, wear, palette]
+	if _cache.has(key):
+		return _cache[key]
+	if _weather_shader == null:
+		_weather_shader = load("res://assets/shaders/weathered.gdshader")
+	var m := ShaderMaterial.new()
+	m.shader = _weather_shader
+	m.resource_name = name
+	m.set_shader_parameter("vertex_palette", palette)
+	m.set_shader_parameter("albedo", col)
+	m.set_shader_parameter("roughness", rough)
+	m.set_shader_parameter("metallic", metal)
+	m.set_shader_parameter("paint", pnt)
+	m.set_shader_parameter("clearcoat", cc)
+	m.set_shader_parameter("wear", wear)
+	m.set_shader_parameter("noise_tex", weather_noise())
+	_cache[key] = m
+	return m
+
+
+## A model's mesh with game materials: each opaque flat-colour surface gets
+## the weathered shader with separated PBR values; the ones nothing looks up
+## by name are merged into ONE palette surface (colour per vertex, PBR in
+## CUSTOM0), so a wreck with seven material slots is two or three draw calls.
+## Glass becomes a proper dielectric; glowing and see-through surfaces stay
+## as they are. Files not in WEAR_BY_FILE come back unchanged.
+static func weather_mesh(file: String, mesh: Mesh) -> Mesh:
+	if not WEAR_BY_FILE.has(file) or mesh == null:
+		return mesh
+	var wear: float = WEAR_BY_FILE[file]
+	var out := ArrayMesh.new()
+	var pal_v := PackedVector3Array()
+	var pal_n := PackedVector3Array()
+	var pal_c := PackedColorArray()
+	var pal_p := PackedFloat32Array()
+	var pal_i := PackedInt32Array()
+	for si in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(si)
+		var src := mesh.surface_get_material(si)
+		var name := src.resource_name if src else ""
+		var bm := src as BaseMaterial3D
+		var plain := bm != null and bm.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and bm.albedo_texture == null and not bm.emission_enabled
+		if bm != null and _has_word(name, _GLASS_WORDS) and bm.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+			var g := flat(bm.albedo_color.darkened(0.2), 0.05, 0.0).duplicate() as StandardMaterial3D
+			g.metallic_specular = 0.6
+			g.resource_name = name
+			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			out.surface_set_material(out.get_surface_count() - 1, g)
+			continue
+		if not plain or arrays[Mesh.ARRAY_INDEX] == null or (arrays[Mesh.ARRAY_INDEX] as PackedInt32Array).is_empty():
+			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			out.surface_set_material(out.get_surface_count() - 1, src)
+			continue
+		var pbr := _pbr_of(name, bm, wear)
+		if name in NAMED_SURFACES:
+			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			out.surface_set_material(out.get_surface_count() - 1, weathered(name, pbr[0], pbr[1], pbr[2], pbr[3], pbr[4], wear))
+			continue
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var nrms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		var base := pal_v.size()
+		pal_v.append_array(verts)
+		pal_n.append_array(nrms)
+		var c: Color = pbr[0]
+		for k in verts.size():
+			pal_c.append(c)
+			pal_p.append(pbr[1])
+			pal_p.append(pbr[2])
+			pal_p.append(pbr[3])
+			pal_p.append(pbr[4])
+		for k in idx.size():
+			pal_i.append(idx[k] + base)
+	if not pal_v.is_empty():
+		var a := []
+		a.resize(Mesh.ARRAY_MAX)
+		a[Mesh.ARRAY_VERTEX] = pal_v
+		a[Mesh.ARRAY_NORMAL] = pal_n
+		a[Mesh.ARRAY_COLOR] = pal_c
+		a[Mesh.ARRAY_CUSTOM0] = pal_p
+		a[Mesh.ARRAY_INDEX] = pal_i
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+		out.surface_set_material(out.get_surface_count() - 1, weathered("Palette", Color.WHITE, 0.6, 0.0, 0.0, 0.0, wear, true))
+	out.resource_name = mesh.resource_name
+	return out

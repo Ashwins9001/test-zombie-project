@@ -130,9 +130,11 @@ def pickup():
 sedan()
 hatch()
 pickup()
-for ob in col.objects:
+for ob in list(col.objects):
     if not ob.hide_render:
         smooth_by_angle(ob, 35.0)
+        if not ob.name.endswith("_Hood"):
+            make_lods(ob) # parked cars line every street: cheaper further off
 if os.environ.get("HARROW_EXPORT", "1") == "1":
     export_glb(col, "cars.glb")
 for i, name in enumerate(("Car_0", "Car_1", "Car_2")):
