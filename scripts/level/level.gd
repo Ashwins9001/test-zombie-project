@@ -1252,7 +1252,23 @@ func _add_blizzard_extras() -> void:
 	dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	dm.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
-	dm.albedo_color = Color(0.95, 0.97, 1.0, 0.22)
+	dm.albedo_color = Color(0.95, 0.97, 1.0, 0.16)
+	# Soft wisps, not hard-edged bars: a radial falloff stretched along the
+	# streak, and they fade out close to the lens.
+	var wisp := GradientTexture2D.new()
+	wisp.fill = GradientTexture2D.FILL_RADIAL
+	wisp.fill_from = Vector2(0.5, 0.5)
+	wisp.fill_to = Vector2(0.5, 0.0)
+	var wg := Gradient.new()
+	wg.set_color(0, Color(1, 1, 1, 1))
+	wg.set_color(1, Color(1, 1, 1, 0))
+	wisp.gradient = wg
+	wisp.width = 64
+	wisp.height = 64
+	dm.albedo_texture = wisp
+	dm.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
+	dm.distance_fade_min_distance = 0.6
+	dm.distance_fade_max_distance = 3.5
 	dq.material = dm
 	_bliz_drift.draw_pass_1 = dq
 	add_child(_bliz_drift)
@@ -1627,7 +1643,7 @@ const TIPS := [
 ]
 
 func _start_tutorial() -> void:
-	if Game.settings.get("tips_done", false) or DisplayServer.get_name() == "headless":
+	if Game.settings.get("tips_done", false) or DisplayServer.get_name() == "headless" or Game.cmd.has("demo"):
 		return
 	var layer := CanvasLayer.new()
 	layer.layer = 6
@@ -2218,6 +2234,8 @@ func _try_spawn_players(force: bool = false) -> void:
 				var t = local_player.interact_target
 				print("[Test] wonder case target: ", t.name if t and is_instance_valid(t) else "none")
 				request_interact("WonderCase")))
+	if Game.cmd.has("demo") and multiplayer.is_server(): # dev: README captures, a pack of infected comes at you every few seconds
+		_demo_packs()
 	if Game.cmd.has("wonderfire"): # dev/test flag: --wonderfire=blackhole|control|freeze fires it at the nearest infected and reports
 		get_tree().create_timer(8.0).timeout.connect(func():
 			var d0 := Builder.progress_of(path, local_player.global_position)
@@ -6971,3 +6989,28 @@ func _dev_eva(dir: String) -> void:
 	await get_tree().create_timer(4.5).timeout
 	_dev_shot(dir + "/warp.png")
 	get_tree().quit()
+
+
+## Dev (--demo, for README captures): packs of the chapter's infected come at
+## the local player from 14-24 m ahead, so a hands-off recording has a fight in it.
+## --demo_types=husk,runner picks the kinds.
+func _demo_packs() -> void:
+	await get_tree().create_timer(float(Game.cmd.get("demo_delay", 4.0))).timeout
+	var kinds := String(Game.cmd.get("demo_types", "husk")).split(",")
+	while is_inside_tree():
+		if local_player and is_instance_valid(local_player) and not cinematic:
+			var alive := 0
+			for z in get_tree().get_nodes_in_group("zombies"):
+				if not z.is_dead():
+					alive += 1
+			if alive < 10:
+				var fwd: Vector3 = -local_player.global_transform.basis.z
+				fwd.y = 0.0
+				fwd = fwd.normalized()
+				for i in 4:
+					var sp: Vector3 = local_player.global_position + fwd * randf_range(14.0, 24.0) + fwd.cross(Vector3.UP) * randf_range(-5.0, 5.0)
+					var nav := NavigationServer3D.map_get_closest_point(get_world_3d().navigation_map, sp)
+					if nav != Vector3.ZERO and nav.distance_to(sp) < 3.0:
+						sp = nav
+					spawn_zombie(kinds[i % kinds.size()], sp + Vector3.UP * 0.3, true, {"now": true})
+		await get_tree().create_timer(5.0).timeout

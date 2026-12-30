@@ -3717,14 +3717,18 @@ func _summit_climb() -> void:
 	_icefall(CH)
 	var climb := _interactable("IceClimb", Vector3(0, 1.2, 1.2), "ice_climb", "Draw your ice axes and climb", 0.0, true)
 	climb.radius = 4.5
-	for k in 4: # work lights bolted to the face
+	for k in 4: # work lights bolted to the face, either side of the climbing line
+		# (they used to hang right on the line, so the climber's camera went
+		# straight through each one and the ice blew out to white)
+		var side := -2.8 if k % 2 == 0 else 2.8
 		var lamp := OmniLight3D.new()
 		lamp.light_color = Color(1.0, 0.85, 0.6)
-		lamp.light_energy = 1.1 # was 1.6, and the ice threw it straight back
+		lamp.light_energy = 0.9
+		lamp.light_specular = 0.3
 		lamp.omni_range = 7.0
-		lamp.position = Vector3(0, 2.0 + k * 4.0, 1.2)
+		lamp.position = Vector3(side, 2.0 + k * 4.0, 1.4)
 		root.add_child(lamp)
-		Props.box(root, Vector3(0, 2.0 + k * 4.0, 0.15), Vector3(0.3, 0.2, 0.2), Mat.emissive(Color(1.0, 0.85, 0.6), 4.0), false)
+		Props.box(root, Vector3(side, 2.0 + k * 4.0, 0.3), Vector3(0.3, 0.2, 0.2), Mat.emissive(Color(1.0, 0.85, 0.6), 2.0), false)
 	_sign("SAINT VEYRA CACHE  -  ICE FACE  -  16 M", Vector3(-6.5, 3.0, 0.3), 0.0, Color(1.0, 0.6, 0.2))
 	info["summit"] = {"xf": cliff.transform, "h": CH}
 	# The cave sits back from the cliff edge, on the plateau.
@@ -3882,8 +3886,10 @@ func _icefall(CH: float) -> void:
 	for k in 3:
 		var gl := OmniLight3D.new()
 		gl.light_color = Color(0.35, 0.7, 1.0)
-		gl.light_energy = 1.4
-		gl.omni_range = 8.0
+		gl.light_energy = 0.45 # the climber's face passes within a metre of these: keep it a glow, not a hotspot
+		gl.light_specular = 0.0
+		gl.omni_range = 7.0
+		gl.omni_attenuation = 1.6
 		gl.position = Vector3(rng.randf_range(-2.5, 2.5), 3.0 + k * 5.0, -0.2)
 		root.add_child(gl)
 	# Mist rolling off the foot of the fall.

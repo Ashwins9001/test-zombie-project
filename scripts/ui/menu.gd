@@ -89,6 +89,29 @@ func _ready() -> void:
 			get_viewport().get_texture().get_image().save_png(gdir + "/gs_%02d_%s.png" % [i, b[0]])
 		get_tree().quit()
 		return
+	if Game.cmd.has("demo_loadout"): # dev (README capture, with --nosave): the armoury, one suit after another
+		await get_tree().create_timer(2.0).timeout
+		_go_setup(false)
+		await get_tree().create_timer(2.0).timeout
+		_open_armory()
+		var looks := [
+			{"set": "ranger", "body": "male", "helmet": "none", "hair": 1, "face": 1, "paint": 0, "visor": 1},
+			{"set": "vanguard", "body": "female", "helmet": "none", "hair": 0, "face": 0, "paint": 3, "visor": 0},
+			{"set": "wolf", "body": "male", "helmet": "wolf", "hair": 2, "face": 2, "paint": 1, "visor": 2},
+			{"set": "shade", "body": "female", "helmet": "none", "hair": 3, "face": 1, "paint": 1, "visor": 4},
+			{"set": "synchro", "body": "female", "helmet": "synchro", "hair": 5, "face": 2, "paint": 7, "visor": 3}]
+		for extra in ["bastion", "atlas"]:
+			if extra in Armory.SET_ORDER:
+				looks.append({"set": extra, "body": "male", "helmet": extra, "hair": 0, "face": 0, "paint": 2, "visor": 1})
+		while is_inside_tree():
+			for lk in looks:
+				for k in lk:
+					_loadout[k] = lk[k]
+				for slot in Armory.SLOTS:
+					_loadout[slot] = lk["set"]
+				_loadout["helmet"] = lk["helmet"]
+				_loadout_changed()
+				await get_tree().create_timer(1.6).timeout
 	if Game.cmd.has("menu_shot"): # dev: --menu_shot=C:/dir saves title.png and setup.png, then quits
 		var dir := String(Game.cmd["menu_shot"])
 		await get_tree().create_timer(4.0).timeout

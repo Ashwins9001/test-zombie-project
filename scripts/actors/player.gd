@@ -515,6 +515,8 @@ func _physics_process(delta: float) -> void:
 	if is_local and _head_base != Vector3.ZERO:
 		head.position = _head_base
 	if is_local:
+		if Game.cmd.has("demo"):
+			_dev_demo(delta)
 		_prev_pos = global_position
 		_local_physics(delta)
 		_cur_pos = global_position
@@ -3353,9 +3355,12 @@ func start_ice_climb() -> void:
 	_ice_mantle_t = -1.0
 	_headlamp = SpotLight3D.new() # a headlamp: a warm cone on the ice ahead
 	_headlamp.light_color = Color(1.0, 0.93, 0.8)
-	_headlamp.light_energy = 3.0
-	_headlamp.spot_range = 9.0
-	_headlamp.spot_angle = 28.0
+	_headlamp.light_energy = 0.4 # the ice is half a metre from the lens and mirror-shiny: keep the hotspot from blowing out at arm's length
+	_headlamp.light_specular = 0.12
+	_headlamp.spot_range = 7.0
+	_headlamp.spot_angle = 32.0
+	_headlamp.spot_angle_attenuation = 1.6
+	_headlamp.spot_attenuation = 1.4
 	_headlamp.shadow_enabled = false
 	camera.add_child(_headlamp)
 	if tp_gun and is_instance_valid(tp_gun):
@@ -3887,3 +3892,39 @@ func _update_tp_gun() -> void:
 	body.spine.add_child(tp_gun)
 	tp_gun.position = Vector3(0.1, 0.42, -0.3)
 	tp_gun.scale = Vector3.ONE * 1.1
+
+
+## Dev: --demo turns the local player into a hands-off demo gunner for README
+## captures: it turns smoothly to the nearest infected in range and fires.
+## --demo_walk also walks forward between targets.
+var _demo_t := 0.0
+func _dev_demo(delta: float) -> void:
+	_demo_t += delta
+	var best: Node3D = null
+	var bd := 45.0
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if not is_instance_valid(z) or z.is_dead():
+			continue
+		var d := global_position.distance_to(z.global_position)
+		if d < bd:
+			bd = d
+			best = z
+	var fire := false
+	if best:
+		var eye := head.global_position
+		var dir := (best.global_position + Vector3.UP * 1.1 - eye).normalized()
+		var want_yaw := atan2(-dir.x, -dir.z)
+		var want_pitch := asin(clampf(dir.y, -1.0, 1.0))
+		var k := 1.0 - exp(-7.0 * delta)
+		rotation.y = lerp_angle(rotation.y, want_yaw, k)
+		head.rotation.x = lerpf(head.rotation.x, want_pitch, k)
+		fire = absf(wrapf(rotation.y - want_yaw, -PI, PI)) < 0.12
+	elif Game.cmd.has("demo_walk"):
+		Input.action_press("move_forward")
+	if best and Game.cmd.has("demo_walk"):
+		Input.action_release("move_forward")
+	# Tap the trigger so semi-automatics fire too.
+	if fire and int(_demo_t * 8.0) % 2 == 0:
+		Input.action_press("shoot")
+	else:
+		Input.action_release("shoot")

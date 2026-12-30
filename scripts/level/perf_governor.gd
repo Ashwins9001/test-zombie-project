@@ -17,8 +17,8 @@ var _cool := 8.0 # give loading hitches time to pass first
 func _process(delta: float) -> void:
 	if not bool(Game.settings.get("auto_perf", true)) or _step >= STEPS.size():
 		return
-	if DisplayServer.get_name() == "headless":
-		return
+	if DisplayServer.get_name() == "headless" or not Engine.get_write_movie_path().is_empty():
+		return # (a Movie Maker recording runs slower than real time on purpose)
 	_cool -= delta
 	if _cool > 0.0:
 		return

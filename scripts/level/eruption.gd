@@ -57,7 +57,7 @@ func _cutscene() -> void:
 	var top := volcano_top()
 	_summit_blast(top) # the plume stays on the horizon for the rest of the chapter
 	_darken_sky()
-	var skip: bool = Game.cmd.has("skipcutscene") or (DisplayServer.get_name() == "headless" and not Game.cmd.has("forcecutscene"))
+	var skip: bool = (Game.cmd.has("skipcutscene") and not Game.cmd.has("eruptioncine")) or (DisplayServer.get_name() == "headless" and not Game.cmd.has("forcecutscene"))
 	if skip:
 		return
 	level.cinematic = true

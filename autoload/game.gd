@@ -364,6 +364,8 @@ func load_settings() -> void:
 
 
 func save_settings() -> void:
+	if cmd.has("nosave"): # dev: recordings and tests never touch your saved settings
+		return
 	var cfg := ConfigFile.new()
 	for key in settings.keys():
 		cfg.set_value("settings", key, settings[key])

@@ -3,6 +3,25 @@
 Versions follow MAJOR.MINOR.PATCH. Each exported build also gets a build
 number (see `version.json` and `tools/stamp_build.py`).
 
+## 3.0.3
+
+- The Ascent ice climb no longer blows out to white:
+  - The four work lamps hung right on the climbing line, so your camera went straight through each one. They now sit either side of the line, dimmer, with softer housings.
+  - The cold lights behind the ice are a third as bright, with no specular glints.
+  - The headlamp is gentler on ice half a metre from your face.
+- The Ascent blizzard: spindrift streaks are soft wisps that fade near the lens instead of hard white bars.
+- README rewritten for 3.0:
+  - A table of contents.
+  - Gameplay GIFs of every chapter, the class powers, melee, a wonder weapon and the Armory.
+  - A gallery of Blender model renders.
+  - Every script described as it works now: no shop between chapters, the airlock, the body pool and spawn throttle, LODs, the weathered shader, and the scripts the old README missed.
+  - The full list of dev flags and test robots.
+- Dev:
+  - `tools/capture_gifs.py` records the README GIFs hands-off (Movie Maker mode plus the test robots, then ffmpeg).
+  - `tools/blender/render_gallery.py` renders the model gallery.
+  - New flags: `--demo` (a hands-off gunner, with packs of infected coming at you), `--demo_loadout`, `--nosave` (never touches your settings), `--eruptioncine`.
+  - Auto performance stays off while recording a movie.
+
 ## 3.0.2
 
 - Kestrel EVA, now with no cutscenes and no fades. You suit up at the rack in first person and walk into an airlock booth beside it. When the squad is in, the door shuts and the light goes red. The chamber vents (hiss, frost mist) while a panel on the wall counts the pressure down. The hatch overhead unlocks, its wheel spins and it swings open onto space, and you climb the ladder out onto the hull yourself. Coming back, you climb down into the lock, the hatch shuts above you, it repressurises, and the inner door opens into the station. You're carried between the station booth and its identical twin under the hull while the doors are shut, keeping your exact position and facing, so nothing jumps. Teammates who don't make it in are brought in after 35 s.
